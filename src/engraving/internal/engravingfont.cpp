@@ -257,14 +257,6 @@ static const struct GlyphWithAlternates {
       std::string("noteheadBlackOversized"),
       SymId::noteheadBlackOversized
     },
-    { std::string("noteheadHalf"),
-      std::string("noteheadHalfOversized"),
-      SymId::noteheadHalfOversized
-    },
-    { std::string("noteheadWhole"),
-      std::string("noteheadWholeOversized"),
-      SymId::noteheadWholeOversized
-    },
     { std::string("noteheadDoubleWhole"),
       std::string("noteheadDoubleWholeOversized"),
       SymId::noteheadDoubleWholeOversized
@@ -272,6 +264,58 @@ static const struct GlyphWithAlternates {
     { std::string("noteheadDoubleWholeSquare"),
       std::string("noteheadDoubleWholeSquareOversized"),
       SymId::noteheadDoubleWholeSquareOversized
+    },
+    { std::string("noteheadHalf"),
+      std::string("noteheadHalfOversized"),
+      SymId::noteheadHalfOversized
+    },
+    { std::string("noteheadSlashDiamondWhite"),
+      std::string("noteheadSlashDiamondWhiteOversized"),
+      SymId::noteheadSlashDiamondWhiteOversized
+    },
+    { std::string("noteheadSlashHorizontalEnds"),
+      std::string("noteheadSlashHorizontalEndsOversized"),
+      SymId::noteheadSlashHorizontalEndsOversized
+    },
+    { std::string("noteheadSlashHorizontalEndsMuted"),
+      std::string("noteheadSlashHorizontalEndsMutedOversized"),
+      SymId::noteheadSlashHorizontalEndsMutedOversized
+    },
+    { std::string("noteheadSlashVerticalEnds"),
+      std::string("noteheadSlashVerticalEndsOversized"),
+      SymId::noteheadSlashVerticalEndsOversized
+    },
+    { std::string("noteheadSlashVerticalEndsMuted"),
+      std::string("noteheadSlashVerticalEndsMutedOversized"),
+      SymId::noteheadSlashVerticalEndsMutedOversized
+    },
+    { std::string("noteheadSlashVerticalEndsSmall"),
+      std::string("noteheadSlashVerticalEndsSmallOversized"),
+      SymId::noteheadSlashVerticalEndsSmallOversized
+    },
+    { std::string("noteheadSlashWhiteDoubleWhole"),
+      std::string("noteheadSlashWhiteDoubleWholeOversized"),
+      SymId::noteheadSlashWhiteDoubleWholeOversized
+    },
+    { std::string("noteheadSlashWhiteHalf"),
+      std::string("noteheadSlashWhiteHalfOversized"),
+      SymId::noteheadSlashWhiteHalfOversized
+    },
+    { std::string("noteheadSlashWhiteMuted"),
+      std::string("noteheadSlashWhiteMutedOversized"),
+      SymId::noteheadSlashWhiteMutedOversized
+    },
+    { std::string("noteheadSlashWhiteWhole"),
+      std::string("noteheadSlashWhiteWholeOversized"),
+      SymId::noteheadSlashWhiteWholeOversized
+    },
+    { std::string("noteheadSlashX"),
+      std::string("noteheadSlashXOversized"),
+      SymId::noteheadSlashXOversized
+    },
+    { std::string("noteheadWhole"),
+      std::string("noteheadWholeOversized"),
+      SymId::noteheadWholeOversized
     },
     { std::string("noteheadDoubleWhole"),
       std::string("noteheadDoubleWholeAlt"),

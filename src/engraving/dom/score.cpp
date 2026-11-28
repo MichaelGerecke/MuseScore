@@ -4652,17 +4652,50 @@ SymId Score::resolveSym(SymId id) const
     case SymId::noteheadBlack:
         oversizedId = SymId::noteheadBlackOversized;
         break;
-    case SymId::noteheadHalf:
-        oversizedId = SymId::noteheadHalfOversized;
-        break;
-    case SymId::noteheadWhole:
-        oversizedId = SymId::noteheadWholeOversized;
-        break;
     case SymId::noteheadDoubleWhole:
         oversizedId = SymId::noteheadDoubleWholeOversized;
         break;
     case SymId::noteheadDoubleWholeSquare:
         oversizedId = SymId::noteheadDoubleWholeSquareOversized;
+        break;
+    case SymId::noteheadHalf:
+        oversizedId = SymId::noteheadHalfOversized;
+        break;
+    case SymId::noteheadSlashDiamondWhite:
+        oversizedId = SymId::noteheadSlashDiamondWhiteOversized;
+        break;
+    case SymId::noteheadSlashHorizontalEnds:
+        oversizedId = SymId::noteheadSlashHorizontalEndsOversized;
+        break;
+    case SymId::noteheadSlashHorizontalEndsMuted:
+        oversizedId = SymId::noteheadSlashHorizontalEndsMutedOversized;
+        break;
+    case SymId::noteheadSlashVerticalEnds:
+        oversizedId = SymId::noteheadSlashVerticalEndsOversized;
+        break;
+    case SymId::noteheadSlashVerticalEndsMuted:
+        oversizedId = SymId::noteheadSlashVerticalEndsMutedOversized;
+        break;
+    case SymId::noteheadSlashVerticalEndsSmall:
+        oversizedId = SymId::noteheadSlashVerticalEndsSmallOversized;
+        break;
+    case SymId::noteheadSlashWhiteDoubleWhole:
+        oversizedId = SymId::noteheadSlashWhiteDoubleWholeOversized;
+        break;
+    case SymId::noteheadSlashWhiteHalf:
+        oversizedId = SymId::noteheadSlashWhiteHalfOversized;
+        break;
+    case SymId::noteheadSlashWhiteMuted:
+        oversizedId = SymId::noteheadSlashWhiteMutedOversized;
+        break;
+    case SymId::noteheadSlashWhiteWhole:
+        oversizedId = SymId::noteheadSlashWhiteWholeOversized;
+        break;
+    case SymId::noteheadSlashX:
+        oversizedId = SymId::noteheadSlashXOversized;
+        break;
+    case SymId::noteheadWhole:
+        oversizedId = SymId::noteheadWholeOversized;
         break;
     default:
         return id;
