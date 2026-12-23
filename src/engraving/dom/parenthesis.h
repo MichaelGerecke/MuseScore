@@ -63,10 +63,21 @@ public:
     Parenthesis* matchingParenthesis();
     const Parenthesis* matchingParenthesis() const;
 
+    struct ScopedPairSyncGuard {
+        ScopedPairSyncGuard();
+        ~ScopedPairSyncGuard();
+        ScopedPairSyncGuard(const ScopedPairSyncGuard&) = delete;
+        ScopedPairSyncGuard& operator=(const ScopedPairSyncGuard&) = delete;
+    private:
+        bool m_prev = false;
+    };
+
     PropertyValue getProperty(Pid) const override;
     bool setProperty(Pid, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid) const override;
     Sid getPropertyStyle(Pid) const override;
+    void undoChangeProperty(Pid pid, const PropertyValue& val, PropertyFlags ps) override;
+    using EngravingItem::undoChangeProperty;
     void triggerLayout() const override;
 
     bool isEditable() const override { return true; }
@@ -77,6 +88,9 @@ public:
     std::vector<PointF> gripsPositions(const EditData& = EditData()) const override;
 
     void startEdit(EditData& ed) override;
+    void startDrag(EditData& ed) override;
+    RectF drag(EditData& ed) override;
+    void endDrag(EditData& ed) override;
     void startDragGrip(EditData& ed) override;
     void dragGrip(EditData& ed) override;
     void endDragGrip(EditData& ed) override;

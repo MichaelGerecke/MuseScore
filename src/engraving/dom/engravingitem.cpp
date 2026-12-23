@@ -2744,7 +2744,13 @@ void EngravingItem::setHasLeftParenthesis(bool v, bool addToLinked, bool generat
             score()->undoAddElement(paren, addToLinked);
         }
     } else {
-        score()->undoRemoveElement(m_leftParenthesis, addToLinked);
+        Parenthesis* paren = m_leftParenthesis;
+        for (EngravingObject* ee : paren->linkList()) {
+            EngravingItem* e = static_cast<EngravingItem*>(ee);
+            if (e == paren || addToLinked) {
+                score()->doUndoRemoveElement(e);
+            }
+        }
         assert(m_leftParenthesis == nullptr);
     }
 }
@@ -2773,7 +2779,13 @@ void EngravingItem::setHasRightParenthesis(bool v, bool addToLinked, bool genera
             score()->undoAddElement(paren, addToLinked);
         }
     } else {
-        score()->undoRemoveElement(m_rightParenthesis, addToLinked);
+        Parenthesis* paren = m_rightParenthesis;
+        for (EngravingObject* ee : paren->linkList()) {
+            EngravingItem* e = static_cast<EngravingItem*>(ee);
+            if (e == paren || addToLinked) {
+                score()->doUndoRemoveElement(e);
+            }
+        }
         assert(m_rightParenthesis == nullptr);
     }
 }

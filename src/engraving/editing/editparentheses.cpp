@@ -351,6 +351,11 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
         return;
     }
 
+    Parenthesis::ScopedPairSyncGuard guard;
+
+    if (applySyncPair) {
+        paren->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, syncPair);
+    }
     paren->undoSetVisible(visible);
     paren->undoChangeProperty(Pid::AUTOPLACE, autoplace);
     paren->undoChangeProperty(Pid::OFFSET, offset);
@@ -362,9 +367,6 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
     }
     paren->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, topExtension);
     paren->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, bottomExtension);
-    if (applySyncPair) {
-        paren->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, syncPair);
-    }
 
     auto applyStyled = [paren](Pid pid, const PropertyValue& val, PropertyFlags flags) {
         if (flags == PropertyFlags::STYLED) {
@@ -465,6 +467,49 @@ void EditParentheses::syncParenthesisToPartner(Parenthesis* target, const Parent
 
     const ParenthesisState state = ParenthesisState::capture(source);
     state.applyPropertiesTo(target, /*applySyncPair*/ false);
+}
+
+void EditParentheses::setParenthesisSyncPair(const std::vector<Parenthesis*>& parens, bool sync)
+{
+    std::set<const Parenthesis*> selectedSet;
+    for (Parenthesis* paren : parens) {
+        if (paren) {
+            selectedSet.insert(paren);
+        }
+    }
+
+    std::set<const Parenthesis*> processed;
+    for (Parenthesis* paren : parens) {
+        if (!paren || processed.count(paren) > 0) {
+            continue;
+        }
+
+        Parenthesis* partner = paren->matchingParenthesis();
+        processed.insert(paren);
+        if (partner) {
+            processed.insert(partner);
+        }
+
+        if (!sync) {
+            paren->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, false);
+            continue;
+        }
+
+        if (partner) {
+            const bool partnerSelected = selectedSet.count(partner) > 0;
+            if (partnerSelected) {
+                // Both sides selected: deterministically use the left parenthesis as reference
+                Parenthesis* ref = (paren->direction() == DirectionH::LEFT) ? paren : partner;
+                Parenthesis* target = (ref == paren) ? partner : paren;
+                syncParenthesisToPartner(target, ref);
+            } else {
+                // Single side selected: adopt all properties from the matching partner
+                syncParenthesisToPartner(paren, partner);
+            }
+        }
+
+        paren->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, true);
+    }
 }
 
 void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style)

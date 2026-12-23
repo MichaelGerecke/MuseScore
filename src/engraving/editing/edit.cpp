@@ -1710,13 +1710,31 @@ void Score::deleteItem(EngravingItem* el)
     case ElementType::PARENTHESIS: {
         Parenthesis* paren = toParenthesis(el);
         EngravingItem* owner = el->ownershipParentItem();
-        if (owner && owner->findParenthesisGroup(paren)) {
-            EditParentheses::removeSingleGroupParenthesis(owner, paren);
-        } else if (owner && owner->isChord() && toChord(owner)->findNoteParenthesisInfo(paren)) {
-            EditChord::removeSingleChordParenthesis(toChord(owner), paren);
-        } else {
-            undoRemoveElement(el);
+        if (owner) {
+            if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
+                if (paren->syncPair() && paren->matchingParenthesis()) {
+                    EditParentheses::removeElementsFromParenthesisGroup(owner, group->elements(), true, paren->generated());
+                } else {
+                    EditParentheses::removeSingleGroupParenthesis(owner, paren);
+                }
+                break;
+            }
+            if (owner->isChord()) {
+                if (const NoteParenthesisInfo* info = toChord(owner)->findNoteParenthesisInfo(paren)) {
+                    if (paren->syncPair() && paren->matchingParenthesis()) {
+                        for (Note* note : info->notes()) {
+                            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
+                            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+                        }
+                        EditChord::removeChordParentheses(toChord(owner), info->notes(), true, paren->generated());
+                    } else {
+                        EditChord::removeSingleChordParenthesis(toChord(owner), paren);
+                    }
+                    break;
+                }
+            }
         }
+        undoRemoveElement(el);
     }
     break;
     case ElementType::STAVE_SHARING_CHANGE:
@@ -2503,6 +2521,15 @@ void Score::cmdDeleteSelection()
                         }
                         for (EngravingObject* se : linkedSpanners) {
                             deletedSpanners.insert(toSpanner(se));
+                        }
+                    }
+                } else if (e->isParenthesis()) {
+                    const Parenthesis* paren = toParenthesis(e);
+                    if (paren->syncPair()) {
+                        if (const Parenthesis* partner = paren->matchingParenthesis()) {
+                            for (EngravingObject* pe : partner->linkList()) {
+                                deletedElements.insert(pe);
+                            }
                         }
                     }
                 }
@@ -4916,10 +4943,24 @@ void Score::undoRemoveElement(EngravingItem* element, bool removeLinked)
     }
 
     // Must run before doUndoRemoveElement detaches ownershipParent() to dummy
+    Parenthesis* pairedPartnerToRemove = nullptr;
     if (element->isParenthesis()) {
-        if (EngravingItem* owner = element->ownershipParentItem(); owner && owner->findParenthesisGroup(toParenthesis(element))) {
-            EditParentheses::removeSingleGroupParenthesis(owner, toParenthesis(element), removeLinked);
-            return;
+        Parenthesis* paren = toParenthesis(element);
+        if (EngravingItem* owner = paren->ownershipParentItem()) {
+            if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
+                if (paren->syncPair() && paren->matchingParenthesis()) {
+                    EditParentheses::removeElementsFromParenthesisGroup(owner, group->elements(), removeLinked, paren->generated());
+                } else {
+                    EditParentheses::removeSingleGroupParenthesis(owner, paren, removeLinked);
+                }
+                return;
+            }
+            if (paren->syncPair()) {
+                Parenthesis* partner = paren->matchingParenthesis();
+                if (partner && (partner == owner->leftParen() || partner == owner->rightParen())) {
+                    pairedPartnerToRemove = partner;
+                }
+            }
         }
     } else if (const ParenthesisGroup* group = element->elementParenthesisGroup()) {
         if (EngravingItem* owner = element->ownershipParentItem()) {
@@ -4943,6 +4984,10 @@ void Score::undoRemoveElement(EngravingItem* element, bool removeLinked)
                 e->setOwnershipParent(0);   // systems will be regenerated upon redo, so detach
             }
         }
+    }
+
+    if (pairedPartnerToRemove && pairedPartnerToRemove->ownershipParentItem()) {
+        undoRemoveElement(pairedPartnerToRemove, removeLinked);
     }
 
     if (element->isMeasureRepeat()) {

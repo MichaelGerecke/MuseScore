@@ -49,7 +49,30 @@ public:
     bool startAutoplace = true;
     double startHeight = 0.0;
     bool hasDragData = false;
+
+    Parenthesis* syncedPartner = nullptr;
+    Spatium partnerStartTopExtension = 0.0_sp;
+    Spatium partnerStartBottomExtension = 0.0_sp;
+    PointF partnerStartOffset;
+    bool partnerStartAutoplace = true;
 };
+
+bool isExcludedFromPairSync(Pid pid)
+{
+    switch (pid) {
+    case Pid::HORIZONTAL_DIRECTION:
+    case Pid::GENERATED:
+    case Pid::EXCLUDE_FROM_OTHER_PARTS:
+    case Pid::SELECTED:
+    case Pid::TRACK:
+    case Pid::VOICE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+thread_local bool s_pairSyncGuardActive = false;
 
 std::shared_ptr<ParenthesisEditData> ensureParenthesisEditData(Parenthesis* paren, EditData& ed)
 {
@@ -258,6 +281,36 @@ Sid Parenthesis::getPropertyStyle(Pid pid) const
     return EngravingItem::getPropertyStyle(pid);
 }
 
+Parenthesis::ScopedPairSyncGuard::ScopedPairSyncGuard()
+    : m_prev(s_pairSyncGuardActive)
+{
+    s_pairSyncGuardActive = true;
+}
+
+Parenthesis::ScopedPairSyncGuard::~ScopedPairSyncGuard()
+{
+    s_pairSyncGuardActive = m_prev;
+}
+
+void Parenthesis::undoChangeProperty(Pid pid, const PropertyValue& val, PropertyFlags ps)
+{
+    EngravingItem::undoChangeProperty(pid, val, ps);
+
+    if (s_pairSyncGuardActive || isExcludedFromPairSync(pid)) {
+        return;
+    }
+
+    Parenthesis* partner = matchingParenthesis();
+    if (!partner) {
+        return;
+    }
+
+    if (pid == Pid::PARENTHESIS_SYNC_PAIR || m_syncPair) {
+        ScopedPairSyncGuard guard;
+        partner->undoChangeProperty(pid, val, ps);
+    }
+}
+
 void Parenthesis::triggerLayout() const
 {
     if (const EngravingItem* owner = ownershipParentItem()) {
@@ -315,6 +368,84 @@ void Parenthesis::startEdit(EditData& ed)
     ensureParenthesisEditData(this, ed);
 }
 
+void Parenthesis::startDrag(EditData& ed)
+{
+    if (!isMovable()) {
+        return;
+    }
+
+    std::shared_ptr<ParenthesisEditData> ped = ensureParenthesisEditData(this, ed);
+    ped->startOffset = offset();
+    ped->startAutoplace = autoplace();
+    ped->hasDragData = true;
+
+    Parenthesis* partner = m_syncPair ? matchingParenthesis() : nullptr;
+    // Skip live partner sync when partner is also selected (dragged by its own group) to avoid double-applying evtDelta
+    ped->syncedPartner = (partner && !partner->selected()) ? partner : nullptr;
+    if (ped->syncedPartner) {
+        ped->partnerStartOffset = ped->syncedPartner->offset();
+        ped->partnerStartAutoplace = ped->syncedPartner->autoplace();
+    }
+
+    if (ed.modifiers & AltModifier) {
+        setAutoplace(false);
+        if (ped->syncedPartner) {
+            ped->syncedPartner->setAutoplace(false);
+        }
+    }
+}
+
+RectF Parenthesis::drag(EditData& ed)
+{
+    if (!isMovable()) {
+        return RectF();
+    }
+
+    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
+    Parenthesis* partner = (ped && ped->hasDragData) ? ped->syncedPartner : nullptr;
+    const RectF partnerR0 = partner ? partner->canvasBoundingRect() : RectF();
+
+    RectF r = EngravingItem::drag(ed);
+    if (partner) {
+        partner->setOffset(offset());
+        r = r.united(partnerR0).united(partner->canvasBoundingRect());
+    }
+    return r;
+}
+
+void Parenthesis::endDrag(EditData& ed)
+{
+    if (!isMovable()) {
+        return;
+    }
+
+    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
+    if (ped && ped->hasDragData) {
+        const PointF finalOffset = offset();
+        const bool finalAutoplace = autoplace();
+
+        setOffset(ped->startOffset);
+        setAutoplace(ped->startAutoplace);
+
+        if (Parenthesis* partner = ped->syncedPartner) {
+            partner->setOffset(ped->partnerStartOffset);
+            partner->setAutoplace(ped->partnerStartAutoplace);
+        }
+
+        ped->hasDragData = false;
+        ped->syncedPartner = nullptr;
+
+        if (finalOffset != ped->startOffset) {
+            undoChangeProperty(Pid::OFFSET, finalOffset);
+        }
+        if (finalAutoplace != ped->startAutoplace) {
+            undoChangeProperty(Pid::AUTOPLACE, finalAutoplace);
+        }
+    }
+
+    score()->hideAnchors();
+}
+
 void Parenthesis::startDragGrip(EditData& ed)
 {
     std::shared_ptr<ParenthesisEditData> ped = ensureParenthesisEditData(this, ed);
@@ -325,15 +456,32 @@ void Parenthesis::startDragGrip(EditData& ed)
     ped->startHeight = ldata()->height > 0.0 ? ldata()->height.value() : ldata()->bbox().height();
     ped->hasDragData = true;
 
+    ped->syncedPartner = m_syncPair ? matchingParenthesis() : nullptr;
+    if (ped->syncedPartner) {
+        ped->partnerStartTopExtension = ped->syncedPartner->topExtension();
+        ped->partnerStartBottomExtension = ped->syncedPartner->bottomExtension();
+        ped->partnerStartOffset = ped->syncedPartner->offset();
+        ped->partnerStartAutoplace = ped->syncedPartner->autoplace();
+    }
+
     if (ed.curGrip == Grip::MIDDLE && (ed.modifiers & AltModifier)) {
         setAutoplace(false);
+        if (ped->syncedPartner) {
+            ped->syncedPartner->setAutoplace(false);
+        }
     }
 }
 
 void Parenthesis::dragGrip(EditData& ed)
 {
+    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
+    Parenthesis* partner = (ped && ped->hasDragData) ? ped->syncedPartner : (m_syncPair ? matchingParenthesis() : nullptr);
+
     if (ed.curGrip == Grip::MIDDLE) {
         setOffset(offset() + ed.delta);
+        if (partner) {
+            partner->setOffset(offset());
+        }
         triggerLayout();
         return;
     }
@@ -344,7 +492,6 @@ void Parenthesis::dragGrip(EditData& ed)
     }
 
     constexpr double MIN_CLAMPED_HEIGHT_SP = 0.25;
-    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
 
     if (ed.curGrip == Grip::START) {
         double nextTop = m_topExtension.val() - ed.delta.y() / scale;
@@ -358,6 +505,9 @@ void Parenthesis::dragGrip(EditData& ed)
             nextTop = std::max(nextTop, minTop);
         }
         m_topExtension = Spatium(nextTop);
+        if (partner) {
+            partner->setTopExtension(m_topExtension);
+        }
     } else if (ed.curGrip == Grip::END) {
         double nextBottom = m_bottomExtension.val() + ed.delta.y() / scale;
         if (ped && ped->hasDragData && ped->startHeight > 0.0) {
@@ -370,6 +520,9 @@ void Parenthesis::dragGrip(EditData& ed)
             nextBottom = std::max(nextBottom, minBottom);
         }
         m_bottomExtension = Spatium(nextBottom);
+        if (partner) {
+            partner->setBottomExtension(m_bottomExtension);
+        }
     } else {
         UNREACHABLE;
         return;
@@ -391,7 +544,16 @@ void Parenthesis::endDragGrip(EditData& ed)
         m_bottomExtension = ped->startBottomExtension;
         setOffset(ped->startOffset);
         setAutoplace(ped->startAutoplace);
+
+        if (Parenthesis* partner = ped->syncedPartner) {
+            partner->setTopExtension(ped->partnerStartTopExtension);
+            partner->setBottomExtension(ped->partnerStartBottomExtension);
+            partner->setOffset(ped->partnerStartOffset);
+            partner->setAutoplace(ped->partnerStartAutoplace);
+        }
+
         ped->hasDragData = false;
+        ped->syncedPartner = nullptr;
 
         if (finalTopExtension != ped->startTopExtension) {
             undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, finalTopExtension);

@@ -81,6 +81,7 @@
 #include "engraving/dom/measurerepeat.h"
 #include "engraving/dom/mscore.h"
 #include "engraving/dom/page.h"
+#include "engraving/dom/parenthesis.h"
 #include "engraving/dom/part.h"
 #include "engraving/dom/pitchspelling.h"
 #include "engraving/dom/realizedharmony.h"
@@ -4004,7 +4005,20 @@ void NotationInteraction::nudge(MoveDirection d, bool quickly, const std::vector
     const bool horizontal = d == MoveDirection::Left || d == MoveDirection::Right;
     const muse::Orientation orientation = horizontal ? muse::Orientation::Horizontal : muse::Orientation::Vertical;
 
+    std::set<const EngravingItem*> handled;
     for (EngravingItem* el : elements) {
+        if (handled.count(el) > 0) {
+            continue;
+        }
+        if (el->isParenthesis()) {
+            const Parenthesis* paren = toParenthesis(el);
+            if (paren->syncPair()) {
+                if (const Parenthesis* partner = paren->matchingParenthesis()) {
+                    handled.insert(partner);
+                }
+            }
+        }
+
         const double step = nudgeDistance(el, quickly, gridRaster(el, orientation));
 
         switch (d) {

@@ -83,6 +83,7 @@ public:
                                                  bool syncLinked = true);
     static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
     static void syncParenthesisToPartner(Parenthesis* target, const Parenthesis* source);
+    static void setParenthesisSyncPair(const std::vector<Parenthesis*>& parens, bool sync);
 
     static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
