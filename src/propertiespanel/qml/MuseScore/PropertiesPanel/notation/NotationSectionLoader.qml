@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -49,6 +49,7 @@ import "ambituses"
 import "images"
 import "chordsymbols"
 import "brackets"
+import "breaths"
 import "timesignatures"
 import "bends"
 import "tremolobars"
@@ -90,7 +91,9 @@ Loader {
             case PropertiesPanelAbstractModel.TYPE_NOTEHEAD: return noteComp
             case PropertiesPanelAbstractModel.TYPE_STEM: return noteComp
             case PropertiesPanelAbstractModel.TYPE_HOOK: return noteComp
+            case PropertiesPanelAbstractModel.TYPE_NOTEDOT: return noteComp
             case PropertiesPanelAbstractModel.TYPE_FERMATA: return fermataComp
+            case PropertiesPanelAbstractModel.TYPE_BREATH_NOTATION: return breathComp
             case PropertiesPanelAbstractModel.TYPE_GLISSANDO: return glissandoComp
             case PropertiesPanelAbstractModel.TYPE_VIBRATO: return vibratoComp
             case PropertiesPanelAbstractModel.TYPE_SLUR:
@@ -174,6 +177,15 @@ Loader {
         id: fermataComp
         FermataSettings { 
             model: root.model as FermataSettingsModel
+            navigationPanel: root.navigationPanel
+            navigationRowStart: root.navigationRowStart
+        }
+    }
+
+    Component {
+        id: breathComp
+        BreathSettings {
+            model: root.model as BreathSettingsModel
             navigationPanel: root.navigationPanel
             navigationRowStart: root.navigationRowStart
         }

@@ -82,6 +82,7 @@ void ParenthesisSettingsModel::createProperties()
         onSyncPairChanged(newValue);
     });
     m_style = buildPropertyItem(Pid::PARENTHESIS_STYLE);
+    m_useSmuflSymbol = buildPropertyItem(Pid::PARENTHESIS_USE_SMUFL_SYMBOL);
     m_topExtension = buildPropertyItem(Pid::PARENTHESIS_TOP_EXTENSION, [this](const Pid pid, const QVariant& newValue) {
         onExtensionChanged(pid, newValue);
     });
@@ -118,6 +119,7 @@ void ParenthesisSettingsModel::createProperties()
     m_curvature = buildRoundPropertyItem(Pid::PARENTHESIS_CURVATURE);
     m_bracketLineWidth = buildBracketPropertyItem(Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
     m_bracketHookLen = buildBracketPropertyItem(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+    m_bracketHookPos = buildBracketPropertyItem(Pid::BRACKET_HOOK_POS);
 }
 
 void ParenthesisSettingsModel::requestElements()
@@ -138,14 +140,24 @@ void ParenthesisSettingsModel::loadProperties()
     loadPropertyItem(m_topExtension);
     loadPropertyItem(m_bottomExtension);
     loadSyncPair();
+    loadUseSmuflSymbol();
     updateVerticalExtension();
     updateMinExtensions();
 
-    loadPropertyItem(m_midWidth, m_roundParentheses);
-    loadPropertyItem(m_endWidth, m_roundParentheses);
-    loadPropertyItem(m_curvature, m_roundParentheses);
-    loadPropertyItem(m_bracketLineWidth, m_bracketParentheses);
-    loadPropertyItem(m_bracketHookLen, m_bracketParentheses);
+    // Clear Sid on Show-more geometry items so PropertyView renders revert-only arrows instead of the 3-dot style menu
+    auto loadRevertOnly = [this](PropertyItem* item, const QList<EngravingItem*>& elements) {
+        loadPropertyItem(item, elements);
+        if (item) {
+            item->setStyleId(Sid::NOSTYLE);
+        }
+    };
+
+    loadRevertOnly(m_midWidth, m_roundParentheses);
+    loadRevertOnly(m_endWidth, m_roundParentheses);
+    loadRevertOnly(m_curvature, m_roundParentheses);
+    loadRevertOnly(m_bracketLineWidth, m_bracketParentheses);
+    loadRevertOnly(m_bracketHookLen, m_bracketParentheses);
+    loadRevertOnly(m_bracketHookPos, m_bracketParentheses);
 }
 
 void ParenthesisSettingsModel::onNotationChanged(const PropertyIdSet& changedPropertyIdSet, const StyleIdSet& changedStyleIdSet)
@@ -165,6 +177,7 @@ void ParenthesisSettingsModel::onNotationChanged(const PropertyIdSet& changedPro
     static const PropertyIdSet MONITORED_PROPERTIES {
         Pid::HAS_PARENTHESES,
         Pid::PARENTHESIS_STYLE,
+        Pid::PARENTHESIS_USE_SMUFL_SYMBOL,
         Pid::PARENTHESIS_SYNC_PAIR,
         Pid::PARENTHESIS_TOP_EXTENSION,
         Pid::PARENTHESIS_BOTTOM_EXTENSION,
@@ -172,7 +185,8 @@ void ParenthesisSettingsModel::onNotationChanged(const PropertyIdSet& changedPro
         Pid::PARENTHESIS_END_WIDTH,
         Pid::PARENTHESIS_CURVATURE,
         Pid::PARENTHESIS_BRACKET_LINE_WIDTH,
-        Pid::PARENTHESIS_BRACKET_HOOK_LEN
+        Pid::PARENTHESIS_BRACKET_HOOK_LEN,
+        Pid::BRACKET_HOOK_POS
     };
 
     for (Pid pid : MONITORED_PROPERTIES) {
@@ -282,6 +296,29 @@ void ParenthesisSettingsModel::loadSyncPair()
 
     m_syncPair->updateCurrentValue(value);
     m_syncPair->setIsModified(hasFalse);
+}
+
+void ParenthesisSettingsModel::loadUseSmuflSymbol()
+{
+    if (!m_useSmuflSymbol) {
+        return;
+    }
+
+    // Only expose "Use SMuFL symbol" when every selected parenthesis supports SMuFL glyphs
+    const bool allSupportSmufl = !m_elementList.isEmpty()
+                                 && std::all_of(m_elementList.cbegin(), m_elementList.cend(), [](const EngravingItem* item) {
+        return item && item->isParenthesis() && toParenthesis(item)->supportsSmuflSymbol();
+    });
+
+    if (!allSupportSmufl) {
+        m_useSmuflSymbol->setIsVisible(false);
+        m_useSmuflSymbol->setIsEnabled(false);
+        return;
+    }
+
+    loadPropertyItem(m_useSmuflSymbol);
+    m_useSmuflSymbol->setIsVisible(true);
+    m_useSmuflSymbol->setStyleId(Sid::NOSTYLE);
 }
 
 void ParenthesisSettingsModel::onSyncPairChanged(const QVariant& newValue)
@@ -479,6 +516,11 @@ PropertyItem* ParenthesisSettingsModel::style() const
     return m_style;
 }
 
+PropertyItem* ParenthesisSettingsModel::useSmuflSymbol() const
+{
+    return m_useSmuflSymbol;
+}
+
 PropertyItem* ParenthesisSettingsModel::topExtension() const
 {
     return m_topExtension;
@@ -537,4 +579,9 @@ PropertyItem* ParenthesisSettingsModel::bracketLineWidth() const
 PropertyItem* ParenthesisSettingsModel::bracketHookLen() const
 {
     return m_bracketHookLen;
+}
+
+PropertyItem* ParenthesisSettingsModel::bracketHookPos() const
+{
+    return m_bracketHookPos;
 }

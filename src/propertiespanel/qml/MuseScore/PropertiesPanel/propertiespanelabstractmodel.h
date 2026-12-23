@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -90,6 +90,7 @@ public:
         TYPE_NOTEHEAD,
         TYPE_STEM,
         TYPE_HOOK,
+        TYPE_NOTEDOT,
         TYPE_FERMATA,
         TYPE_TEMPO,
         TYPE_A_TEMPO,
@@ -97,6 +98,7 @@ public:
         TYPE_GLISSANDO,
         TYPE_BARLINE,
         TYPE_BREATH,
+        TYPE_BREATH_NOTATION,
         TYPE_MARKER,
         TYPE_SECTIONBREAK,
         TYPE_JUMP,
@@ -284,7 +286,9 @@ private:
                                                                          const QVariant& newValue)> onPropertyChangedCallBack = nullptr,
                           std::function<void(const mu::engraving::Sid styleId,
                                              const
-                                             QVariant& newValue)> onStyleChangedCallBack = nullptr,
+                                             QVariant
+                                             &
+                                             newValue)> onStyleChangedCallBack = nullptr,
                           std::function<void(const mu::engraving::Pid propertyId)> onPropertyResetCallBack = nullptr);
 
     mu::engraving::Sid styleIdByPropertyId(const mu::engraving::Pid pid) const;

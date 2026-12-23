@@ -41,6 +41,10 @@ Column {
     readonly property bool isUniformRound: Boolean(root.model) && root.model.hasRoundParentheses && !root.model.hasBracketParentheses
     readonly property bool isUniformBracket: Boolean(root.model) && !root.model.hasRoundParentheses && root.model.hasBracketParentheses
     readonly property bool isMixedStyle: Boolean(root.model) && root.model.hasRoundParentheses && root.model.hasBracketParentheses
+    readonly property bool isUniformSmufl: Boolean(root.model)
+                                           && root.model.useSmuflSymbol.isVisible
+                                           && !root.model.useSmuflSymbol.isUndefined
+                                           && Boolean(root.model.useSmuflSymbol.value)
 
     objectName: "ParenthesisSettings"
 
@@ -90,6 +94,18 @@ Column {
         navigationRowStart: syncPairCheckBox.navigation.row + 1
     }
 
+    PropertyCheckBox {
+        id: useSmuflSymbolCheckBox
+
+        visible: propertyItem ? propertyItem.isVisible : false
+        text: qsTrc("propertiespanel", "Use SMuFL symbol")
+        propertyItem: root.model ? root.model.useSmuflSymbol : null
+
+        navigation.name: "UseSmuflSymbol"
+        navigation.panel: root.navigationPanel
+        navigation.row: parenthesisStyle.navigationRowEnd + 1
+    }
+
     PropertyView {
         id: verticalExtension
 
@@ -98,7 +114,7 @@ Column {
 
         navigationName: "ParenthesisVerticalExtension"
         navigationPanel: root.navigationPanel
-        navigationRowStart: parenthesisStyle.navigationRowEnd + 1
+        navigationRowStart: useSmuflSymbolCheckBox.navigation.row + 1
         navigationRowEnd: bottomExtensionControl.navigation.row
 
         onRequestResetToDefault: {
@@ -187,7 +203,7 @@ Column {
         width: parent.width
 
         isExpanded: false
-        visible: root.isUniformRound || root.isUniformBracket || root.isMixedStyle
+        visible: !root.isUniformSmufl && (root.isUniformRound || root.isUniformBracket || root.isMixedStyle)
         title: isExpanded ? qsTrc("propertiespanel", "Show less") : qsTrc("propertiespanel", "Show more")
 
         navigation.name: "ParenthesisAdvancedSettings"

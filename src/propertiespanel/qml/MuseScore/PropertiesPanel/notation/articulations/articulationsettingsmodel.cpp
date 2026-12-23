@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -23,6 +23,7 @@
 
 #include "engraving/dom/articulation.h"
 #include "engraving/dom/tapping.h"
+#include "engraving/editing/editparentheses.h"
 
 #include "log.h"
 #include "translation.h"
@@ -111,7 +112,7 @@ QList<EngravingItem*> ArticulationSettingsModel::parenthesesTargetElements() con
 {
     QList<EngravingItem*> targets;
     for (EngravingItem* item : m_elementList) {
-        if (item && item->type() == ElementType::ARTICULATION) {
+        if (EditParentheses::canHaveParentheses(item)) {
             targets.push_back(item);
         }
     }

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -25,8 +25,10 @@
 #include "notation/notes/noteheads/noteheadsettingsmodel.h"
 #include "notation/notes/chords/chordsettingsmodel.h"
 #include "notation/notes/beams/beamsettingsmodel.h"
+#include "notation/notes/dots/dotsettingsmodel.h"
 #include "notation/notes/hooks/hooksettingsmodel.h"
 #include "notation/notes/stems/stemsettingsmodel.h"
+#include "notation/breaths/breathsettingsmodel.h"
 #include "notation/fermatas/fermatasettingsmodel.h"
 #include "notation/tempos/temposettingsmodel.h"
 #include "notation/lines/glissandosettingsmodel.h"
@@ -102,6 +104,8 @@ PropertiesPanelAbstractModel* PropertiesPanelModelFactory::newPropertiesPanelLis
         return new StemSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_HOOK:
         return new HookSettingsModel(parent, iocCtx, repository);
+    case PropertiesPanelModelType::TYPE_NOTEDOT:
+        return new DotSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_BEAM:
         return new BeamSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_FERMATA:
@@ -232,6 +236,8 @@ PropertiesPanelAbstractModel* PropertiesPanelModelFactory::newPropertiesPanelLis
         return new ParenthesisSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_BREATH:
         return new BreathPlaybackModel(parent, iocCtx, repository);
+    case PropertiesPanelModelType::TYPE_BREATH_NOTATION:
+        return new BreathSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_ARPEGGIO:
         return new ArpeggioPlaybackModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_UNDEFINED:

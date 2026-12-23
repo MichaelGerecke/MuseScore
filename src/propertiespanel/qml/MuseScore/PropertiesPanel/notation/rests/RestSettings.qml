@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -68,5 +68,14 @@ Column {
 
         propertyItem: root.restModel ? root.restModel.alignWithOtherRests : null
         text: qsTrc("propertiespanel", "Align with other rests in the same voice")
+    }
+
+    ParenthesesSection {
+        id: parenthesesSection
+
+        propertyItem: root.restModel ? root.restModel.parentheses : null
+
+        navigationPanel: root.navigationPanel
+        navigationRowStart: alignWithOtherRests.navigation.row + 1
     }
 }

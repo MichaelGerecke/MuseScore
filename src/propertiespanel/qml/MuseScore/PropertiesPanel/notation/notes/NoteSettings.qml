@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -50,6 +50,10 @@ Column {
     readonly property StemSettingsModel stemModel: model ? model.modelByType(PropertiesPanelAbstractModel.TYPE_STEM) : null
     readonly property HookSettingsModel hookModel: model ? model.modelByType(PropertiesPanelAbstractModel.TYPE_HOOK) : null
     readonly property BeamSettingsModel beamModel: model ? model.modelByType(PropertiesPanelAbstractModel.TYPE_BEAM) : null
+    readonly property DotSettingsModel dotModel: model ? model.modelByType(PropertiesPanelAbstractModel.TYPE_NOTEDOT) : null
+    readonly property bool isRestDotOnly: Boolean(dotModel) && !dotModel.isEmpty
+                                          && (!headModel || headModel.isEmpty)
+                                          && (!chordModel || chordModel.isEmpty)
     
     PropertiesPanelTabBar {
         id: tabBar
@@ -63,12 +67,14 @@ Column {
             case PropertiesPanelAbstractModel.TYPE_STEM: return 1
             case PropertiesPanelAbstractModel.TYPE_HOOK: return 1
             case PropertiesPanelAbstractModel.TYPE_BEAM: return 2
+            case PropertiesPanelAbstractModel.TYPE_NOTEDOT: return 3
             }
 
             return 0
         }
 
         PropertiesPanelTabButton {
+            visible: !root.isRestDotOnly
             text: root.headModel?.title ?? ""
             maxWidth: tabBar.truncatedItemWidth
 
@@ -78,7 +84,7 @@ Column {
         }
 
         PropertiesPanelTabButton {
-            visible: root.headModel ? !root.headModel.isTrillCueNote : true
+            visible: !root.isRestDotOnly && (root.headModel ? !root.headModel.isTrillCueNote : true)
             text: root.stemModel ? root.stemModel.title : ""
             maxWidth: tabBar.truncatedItemWidth
 
@@ -88,13 +94,23 @@ Column {
         }
 
         PropertiesPanelTabButton {
-            visible: root.headModel ? !root.headModel.isTrillCueNote : true
+            visible: !root.isRestDotOnly && (root.headModel ? !root.headModel.isTrillCueNote : true)
             text: root.beamModel ? root.beamModel.title : ""
             maxWidth: tabBar.truncatedItemWidth
 
             navigation.name: "BeamTab"
             navigation.panel: root.navigationPanel
             navigation.row: root.navigationRowStart + 2
+        }
+
+        PropertiesPanelTabButton {
+            visible: root.isRestDotOnly || (root.headModel ? !root.headModel.isTrillCueNote : true)
+            text: root.dotModel ? root.dotModel.title : ""
+            maxWidth: tabBar.truncatedItemWidth
+
+            navigation.name: "DotTab"
+            navigation.panel: root.navigationPanel
+            navigation.row: root.navigationRowStart + 3
         }
     }
 
@@ -132,6 +148,15 @@ Column {
 
             navigationPanel: root.navigationPanel
             navigationRowStart: root.navigationRowStart + 3000
+        }
+
+        DotSettings {
+            height: implicitHeight
+
+            dotModel: root.dotModel
+
+            navigationPanel: root.navigationPanel
+            navigationRowStart: root.navigationRowStart + 4000
         }
     }
 }

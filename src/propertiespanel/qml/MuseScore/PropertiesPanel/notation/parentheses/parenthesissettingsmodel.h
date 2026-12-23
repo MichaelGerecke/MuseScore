@@ -40,6 +40,7 @@ class ParenthesisSettingsModel : public PropertiesPanelAbstractModel
 
     Q_PROPERTY(mu::propertiespanel::PropertyItem * syncPair READ syncPair CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * style READ style CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * useSmuflSymbol READ useSmuflSymbol CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * topExtension READ topExtension CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * bottomExtension READ bottomExtension CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * verticalExtension READ verticalExtension CONSTANT)
@@ -54,12 +55,14 @@ class ParenthesisSettingsModel : public PropertiesPanelAbstractModel
     Q_PROPERTY(mu::propertiespanel::PropertyItem * curvature READ curvature CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * bracketLineWidth READ bracketLineWidth CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * bracketHookLen READ bracketHookLen CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * bracketHookPos READ bracketHookPos CONSTANT)
 
 public:
     explicit ParenthesisSettingsModel(QObject* parent, const muse::modularity::ContextPtr& iocCtx, IElementRepositoryService* repository);
 
     PropertyItem* syncPair() const;
     PropertyItem* style() const;
+    PropertyItem* useSmuflSymbol() const;
     PropertyItem* topExtension() const;
     PropertyItem* bottomExtension() const;
     PropertyItem* verticalExtension() const;
@@ -74,6 +77,7 @@ public:
     PropertyItem* curvature() const;
     PropertyItem* bracketLineWidth() const;
     PropertyItem* bracketHookLen() const;
+    PropertyItem* bracketHookPos() const;
 
     Q_INVOKABLE void resetVerticalExtension();
 
@@ -92,6 +96,7 @@ private:
     void updateFilteredParentheses();
     std::vector<mu::engraving::Parenthesis*> pairedParentheses() const;
     void loadSyncPair();
+    void loadUseSmuflSymbol();
     void onSyncPairChanged(const QVariant& newValue);
     void onExtensionChanged(mu::engraving::Pid pid, const QVariant& newValue);
     void updateVerticalExtension();
@@ -99,6 +104,7 @@ private:
 
     PropertyItem* m_syncPair = nullptr;
     PropertyItem* m_style = nullptr;
+    PropertyItem* m_useSmuflSymbol = nullptr;
     PropertyItem* m_topExtension = nullptr;
     PropertyItem* m_bottomExtension = nullptr;
     PropertyItem* m_verticalExtension = nullptr;
@@ -108,6 +114,7 @@ private:
     PropertyItem* m_curvature = nullptr;
     PropertyItem* m_bracketLineWidth = nullptr;
     PropertyItem* m_bracketHookLen = nullptr;
+    PropertyItem* m_bracketHookPos = nullptr;
 
     QList<mu::engraving::EngravingItem*> m_roundParentheses;
     QList<mu::engraving::EngravingItem*> m_bracketParentheses;

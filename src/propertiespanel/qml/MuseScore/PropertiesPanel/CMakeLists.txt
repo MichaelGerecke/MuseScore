@@ -1,4 +1,4 @@
-﻿# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: GPL-3.0-only
 # MuseScore-Studio-CLA-applies
 #
 # MuseScore Studio
@@ -78,6 +78,8 @@ qt_add_qml_module(propertiespanel_qml
         notation/bends/bendsettingsmodel.h
         notation/brackets/bracketsettingsmodel.cpp
         notation/brackets/bracketsettingsmodel.h
+        notation/breaths/breathsettingsmodel.cpp
+        notation/breaths/breathsettingsmodel.h
         notation/chordsymbols/chordsymbolsettingsmodel.cpp
         notation/chordsymbols/chordsymbolsettingsmodel.h
         notation/clefs/clefsettingsmodel.cpp
@@ -156,6 +158,8 @@ qt_add_qml_module(propertiespanel_qml
         notation/notes/beams/beamsettingsmodel.h
         notation/notes/chords/chordsettingsmodel.cpp
         notation/notes/chords/chordsettingsmodel.h
+        notation/notes/dots/dotsettingsmodel.cpp
+        notation/notes/dots/dotsettingsmodel.h
         notation/notes/hooks/hooksettingsmodel.cpp
         notation/notes/hooks/hooksettingsmodel.h
         notation/notes/noteheads/noteheadgroupsmodel.cpp
@@ -219,7 +223,6 @@ qt_add_qml_module(propertiespanel_qml
         internal/ipropertiespanelpopupcontroller.h
         internal/propertiespanelpopupcontroller.cpp
         internal/propertiespanelpopupcontroller.h
-        types/accidentaltypes.h
         types/ambitustypes.h
         types/articulationtypes.h
         types/barlinetypes.h
@@ -291,6 +294,7 @@ qt_add_qml_module(propertiespanel_qml
         notation/beams/BeamTypeSelector.qml
         notation/bends/BendSettings.qml
         notation/brackets/BracketSettings.qml
+        notation/breaths/BreathSettings.qml
         notation/chordsymbols/ChordSymbolSettings.qml
         notation/clefs/ClefSettings.qml
         notation/dynamics/DynamicsSettings.qml
@@ -348,6 +352,7 @@ qt_add_qml_module(propertiespanel_qml
         notation/NotationMultiElementView.qml
         notation/NotationSingleElementView.qml
         notation/notes/beams/BeamSettings.qml
+        notation/notes/dots/DotSettings.qml
         notation/notes/internal/NoteheadGroupSelector.qml
         notation/notes/internal/NoteheadTypeSelector.qml
         notation/notes/noteheads/HeadSettings.qml
@@ -410,6 +415,7 @@ target_include_directories(propertiespanel_qml PRIVATE
     notation/beams
     notation/bends
     notation/brackets
+    notation/breaths
     notation/chordsymbols
     notation/clefs
     notation/dynamics
@@ -431,6 +437,7 @@ target_include_directories(propertiespanel_qml PRIVATE
     notation/notes
     notation/notes/beams
     notation/notes/chords
+    notation/notes/dots
     notation/notes/hooks
     notation/notes/noteheads
     notation/notes/stems
