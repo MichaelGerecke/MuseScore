@@ -27,6 +27,7 @@
 
 #include "note.h"
 
+#include <algorithm>
 #include <cassert>
 
 #include "translation.h"
@@ -1812,6 +1813,19 @@ bool Note::acceptDrop(EditData& data) const
         return true;
     case ElementType::BAGPIPE_EMBELLISHMENT:
         return noteType() == NoteType::NORMAL;
+    case ElementType::PARENTHESIS:
+        // Only articulation-filtered prototypes are handled here, any other parenthesis keeps the default routing
+        if (toParenthesis(e)->paletteTargetType() == ElementType::ARTICULATION) {
+            const Chord* ch = chord();
+            if (!ch) {
+                return false;
+            }
+            const std::vector<Articulation*>& articulations = ch->articulations();
+            return std::any_of(articulations.begin(), articulations.end(), [](const Articulation* a) {
+                return EditParentheses::canHaveParentheses(a);
+            });
+        }
+        break;
     case ElementType::ACTION_ICON: {
         switch (toActionIcon(e)->actionType()) {
         case ActionIconType::ACCIACCATURA:
@@ -2149,6 +2163,16 @@ EngravingItem* Note::drop(Transaction& tx, EditData& data)
 
     case ElementType::CHORDLINE:
         toChordLine(e)->setNote(this);
+        return ch->drop(tx, data);
+
+    case ElementType::PARENTHESIS:
+        if (toParenthesis(e)->paletteTargetType() == ElementType::ARTICULATION) {
+            const std::vector<EngravingItem*> articulations(ch->articulations().begin(), ch->articulations().end());
+            const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisPrototype(articulations, toParenthesis(e));
+            delete e;
+            data.dropElement = nullptr;
+            return applied.empty() ? nullptr : applied.front();
+        }
         return ch->drop(tx, data);
 
     default:

@@ -268,10 +268,36 @@ ParenthesesMode resolveApplyMode(const Parenthesis* prototype, std::optional<Par
     if (mode.has_value()) {
         return *mode;
     }
+    if (prototype->paletteMode() != ParenthesesMode::NONE) {
+        return prototype->paletteMode();
+    }
     if (prototype->syncPair()) {
         return ParenthesesMode::BOTH;
     }
     return prototype->direction() == DirectionH::RIGHT ? ParenthesesMode::RIGHT : ParenthesesMode::LEFT;
+}
+
+bool parenthesisTargetsArticulation(const Parenthesis* paren)
+{
+    const EngravingItem* owner = paren->ownershipParentItem();
+    if (!owner) {
+        return false;
+    }
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
+        return !group->empty() && group->elements().front()->isArticulationFamily();
+    }
+    return owner->isArticulationFamily();
+}
+
+bool matchesPaletteTargetType(const EngravingItem* el, ElementType targetType)
+{
+    if (targetType == ElementType::INVALID) {
+        return true;
+    }
+    if (targetType == ElementType::ARTICULATION) {
+        return el->isArticulationFamily() || (el->isParenthesis() && parenthesisTargetsArticulation(toParenthesis(el)));
+    }
+    return el->type() == targetType;
 }
 
 bool haveSameSyncedProperties(const Parenthesis* a, const Parenthesis* b)
@@ -972,6 +998,13 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
                                                                      const Parenthesis* prototype,
                                                                      std::optional<ParenthesesMode> mode)
 {
+    return applyParenthesisPrototype(items, prototype, mode);
+}
+
+std::vector<EngravingItem*> EditParentheses::applyParenthesisPrototype(const std::vector<EngravingItem*>& items,
+                                                                       const Parenthesis* prototype,
+                                                                       std::optional<ParenthesesMode> mode)
+{
     std::vector<EngravingItem*> result;
     if (!prototype) {
         return result;
@@ -982,13 +1015,14 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
         return result;
     }
 
+    const ElementType paletteTargetType = prototype->paletteTargetType();
     const bool applyAsPair = resolvedMode == ParenthesesMode::BOTH;
     std::vector<Note*> notes;
     std::vector<Articulation*> articulations;
     std::set<const Parenthesis*> handledParens;
 
     for (EngravingItem* el : items) {
-        if (!canHaveParentheses(el)) {
+        if (!canHaveParentheses(el) || !matchesPaletteTargetType(el, paletteTargetType)) {
             continue;
         }
         if (el->isParenthesis()) {

@@ -65,6 +65,12 @@ public:
     bool syncPair() const { return m_syncPair; }
     void setSyncPair(bool val) { m_syncPair = val; }
 
+    //! Palette prototype metadata. Regular score parentheses keep the defaults (never serialized)
+    ParenthesesMode paletteMode() const { return m_paletteMode; }
+    void setPaletteMode(ParenthesesMode mode) { m_paletteMode = mode; }
+    ElementType paletteTargetType() const { return m_paletteTargetType; }
+    void setPaletteTargetType(ElementType type) { m_paletteTargetType = type; }
+
     Parenthesis* matchingParenthesis();
     const Parenthesis* matchingParenthesis() const;
 
@@ -140,6 +146,8 @@ private:
     Spatium m_bracketHookLen = 0.35_sp;
     bool m_syncPair = true;
     bool m_followParentColor = false;
+    ParenthesesMode m_paletteMode = ParenthesesMode::NONE;
+    ElementType m_paletteTargetType = ElementType::INVALID;
 };
 
 class ParenthesisGroup

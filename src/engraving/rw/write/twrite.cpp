@@ -2663,11 +2663,15 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
 
     xml.startElement(item);
     writeProperty(item, xml, Pid::HORIZONTAL_DIRECTION);
-    if (ctx.clipboardmode() && item->isStyled(Pid::PARENTHESIS_STYLE)) {
+
+    const bool writeExplicitStyle = (ctx.clipboardmode() || item->paletteMode() != ParenthesesMode::NONE)
+                                    && item->isStyled(Pid::PARENTHESIS_STYLE);
+    if (writeExplicitStyle) {
         xml.tag(propertyName(Pid::PARENTHESIS_STYLE), TConv::toXml(item->parenthesisStyle()));
     } else {
         writeProperty(item, xml, Pid::PARENTHESIS_STYLE, true);
     }
+
     writeProperty(item, xml, Pid::PARENTHESIS_TOP_EXTENSION);
     writeProperty(item, xml, Pid::PARENTHESIS_BOTTOM_EXTENSION);
     writeProperty(item, xml, Pid::PARENTHESIS_MID_WIDTH);
@@ -2683,6 +2687,13 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
     } else {
         writeProperty(item, xml, Pid::PARENTHESIS_SYNC_PAIR);
     }
+    if (item->paletteMode() != ParenthesesMode::NONE) {
+        xml.tag("paletteMode", TConv::toXml(item->paletteMode()));
+    }
+    if (item->paletteTargetType() != ElementType::INVALID) {
+        xml.tag("paletteTargetType", TConv::toXml(item->paletteTargetType()));
+    }
+
     writeItemProperties(item, xml, ctx);
     xml.endElement();
 }

@@ -157,6 +157,8 @@ Parenthesis::Parenthesis(const Parenthesis& p)
     m_bracketHookLen = p.m_bracketHookLen;
     m_syncPair = p.m_syncPair;
     m_followParentColor = p.m_followParentColor;
+    m_paletteMode = p.m_paletteMode;
+    m_paletteTargetType = p.m_paletteTargetType;
 }
 
 PropertyValue Parenthesis::getProperty(Pid pid) const

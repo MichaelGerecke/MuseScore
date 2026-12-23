@@ -92,6 +92,9 @@ public:
     static std::vector<EngravingItem*> applyParenthesisToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
                                                                const Parenthesis* prototype,
                                                                std::optional<ParenthesesMode> mode = std::nullopt);
+    //! Same as above, for callers without a Transaction reference
+    static std::vector<EngravingItem*> applyParenthesisPrototype(const std::vector<EngravingItem*>& items, const Parenthesis* prototype,
+                                                                 std::optional<ParenthesesMode> mode = std::nullopt);
 
     static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
