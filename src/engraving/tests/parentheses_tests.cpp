@@ -50,9 +50,12 @@
 #include "engraving/dom/figuredbass.h"
 #include "engraving/dom/fingering.h"
 #include "engraving/dom/fret.h"
+#include "engraving/dom/glissando.h"
+#include "engraving/dom/gradualtempochange.h"
 #include "engraving/dom/guitarbend.h"
 #include "engraving/dom/hairpin.h"
 #include "engraving/dom/hammeronpulloff.h"
+#include "engraving/dom/harmonicmark.h"
 #include "engraving/dom/harmony.h"
 #include "engraving/dom/harppedaldiagram.h"
 #include "engraving/dom/hook.h"
@@ -60,7 +63,9 @@
 #include "engraving/dom/instrumentname.h"
 #include "engraving/dom/jump.h"
 #include "engraving/dom/keysig.h"
+#include "engraving/dom/laissezvib.h"
 #include "engraving/dom/layoutbreak.h"
+#include "engraving/dom/letring.h"
 #include "engraving/dom/lyrics.h"
 #include "engraving/dom/marker.h"
 #include "engraving/dom/masterscore.h"
@@ -71,16 +76,25 @@
 #include "engraving/dom/mmrestrange.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/notedot.h"
+#include "engraving/dom/noteline.h"
 #include "engraving/dom/ornament.h"
+#include "engraving/dom/ottava.h"
+#include "engraving/dom/palmmute.h"
 #include "engraving/dom/parenthesis.h"
 #include "engraving/dom/part.h"
+#include "engraving/dom/partialtie.h"
+#include "engraving/dom/pedal.h"
+#include "engraving/dom/pickscrape.h"
 #include "engraving/dom/playcounttext.h"
 #include "engraving/dom/playtechannotation.h"
+#include "engraving/dom/rasgueado.h"
 #include "engraving/dom/rehearsalmark.h"
 #include "engraving/dom/rest.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/sig.h"
+#include "engraving/dom/slur.h"
 #include "engraving/dom/soundflag.h"
+#include "engraving/dom/spanner.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftext.h"
 #include "engraving/dom/stavesharinglabel.h"
@@ -93,12 +107,17 @@
 #include "engraving/dom/tapping.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/text.h"
+#include "engraving/dom/textline.h"
+#include "engraving/dom/tie.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/dom/tremolosinglechord.h"
 #include "engraving/dom/tremolotwochord.h"
 #include "engraving/dom/trill.h"
 #include "engraving/dom/tripletfeel.h"
 #include "engraving/dom/tuplet.h"
+#include "engraving/dom/vibrato.h"
+#include "engraving/dom/volta.h"
+#include "engraving/dom/whammybar.h"
 
 #include "engraving/editing/addremoveelement.h"
 #include "engraving/editing/editdata.h"
@@ -4002,16 +4021,16 @@ TEST_F(Engraving_ParenthesesTests, ornamentFermataAndBreathParenthesesLayoutAndT
     // Child accidental with parens stays horizontally centered over the ornament
     EXPECT_NEAR(accPage.center().x(), ornSymCenter.center().x(), 0.25 * orn->spatium());
 
-    // Trill spanner, TrillSegment and Trill::ornament() must be rejected by canHaveParentheses
+    // Trill spanner & TrillSegment are supported (Block 2), while Trill::ornament() remains rejected
     Trill* trill = Factory::createTrill(score->dummy());
     trill->setTrack(0);
     trill->setTick(m1->tick());
     trill->setTick2(m2->tick());
     score->addElement(trill);
     score->doLayout();
-    EXPECT_FALSE(EditParentheses::canHaveParentheses(trill));
+    EXPECT_TRUE(EditParentheses::canHaveParentheses(trill));
     if (!trill->spannerSegments().empty()) {
-        EXPECT_FALSE(EditParentheses::canHaveParentheses(trill->spannerSegments().front()));
+        EXPECT_TRUE(EditParentheses::canHaveParentheses(trill->spannerSegments().front()));
     }
     if (trill->ornament()) {
         EXPECT_FALSE(EditParentheses::canHaveParentheses(trill->ornament()));
@@ -5245,7 +5264,7 @@ TEST_F(Engraving_ParenthesesTests, phase3NonSpannerEnablementStyleAndExclusions)
         { ElementType::TEMPO_TEXT, Sid::parenthesisStyleTempoAndExpression },
         { ElementType::EXPRESSION, Sid::parenthesisStyleTempoAndExpression },
         { ElementType::TRIPLET_FEEL, Sid::parenthesisStyleTempoAndExpression },
-        { ElementType::TUPLET, Sid::parenthesisStyleNotesAndRests },
+        { ElementType::TUPLET, Sid::parenthesisStyleLinesAndSlurs },
         { ElementType::ARPEGGIO, Sid::parenthesisStyleLinesAndSlurs },
         { ElementType::CHORD_BRACKET, Sid::parenthesisStyleLinesAndSlurs },
         { ElementType::STAFF_TEXT, Sid::parenthesisStyleOther },
@@ -5283,25 +5302,13 @@ TEST_F(Engraving_ParenthesesTests, phase3NonSpannerEnablementStyleAndExclusions)
             << "Wrong style Sid for ElementType " << static_cast<int>(elType);
     }
 
-    // Excluded structure/frame/sub-text types and Spanners must remain rejected in Block 1
+    // Excluded structure/frame/sub-text types must remain rejected
     for (ElementType excludedType : {
         ElementType::TEXT,
         ElementType::INSTRUMENT_NAME,
         ElementType::MEASURE_NUMBER,
         ElementType::MMREST_RANGE,
-        ElementType::STAVE_SHARING_LABEL,
-        // ElementType::GUITAR_BEND_TEXT,
-        // ElementType::HAMMER_ON_PULL_OFF_TEXT,
-        // ElementType::TAPPING_TEXT,
-        ElementType::HAIRPIN,
-        ElementType::SLUR,
-        ElementType::TIE,
-        ElementType::OTTAVA,
-        ElementType::PEDAL,
-        ElementType::VOLTA,
-        ElementType::TEXTLINE,
-        ElementType::GLISSANDO,
-        ElementType::TRILL
+        ElementType::STAVE_SHARING_LABEL
     }) {
         std::unique_ptr<EngravingItem> item(Factory::createItem(excludedType, score->dummy()));
         ASSERT_TRUE(item);
@@ -5608,4 +5615,512 @@ TEST_F(Engraving_ParenthesesTests, systemObjectParenthesesReplicationHideEmptySt
     EXPECT_TRUE(tempo0->leftParen() && tempo0->rightParen());
     EXPECT_TRUE(tempo2->leftParen() && tempo2->rightParen());
     EXPECT_TRUE(tempoEx->leftParen() && tempoEx->rightParen());
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3SpannerAndSlurTieEnablementAndCategorySid)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    const std::vector<std::pair<ElementType, Sid> > enabledSpanners {
+        { ElementType::HAIRPIN, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::PEDAL, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::OTTAVA, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::VOLTA, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::TEXTLINE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::GRADUAL_TEMPO_CHANGE, Sid::parenthesisStyleTempoAndExpression },
+        { ElementType::TRILL, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::VIBRATO, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::LET_RING, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::PALM_MUTE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::WHAMMY_BAR, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::PICK_SCRAPE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::RASGUEADO, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::HARMONIC_MARK, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::GLISSANDO, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::NOTELINE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::LYRICSLINE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::GUITAR_BEND, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::SLUR, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::TIE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::PARTIAL_TIE, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::LAISSEZ_VIB, Sid::parenthesisStyleLinesAndSlurs },
+    };
+
+    for (const auto& [elType, expectedSid] : enabledSpanners) {
+        std::unique_ptr<EngravingItem> item(Factory::createItem(elType, score->dummy()));
+        ASSERT_TRUE(item) << "Failed to create ElementType " << static_cast<int>(elType);
+        EXPECT_TRUE(EditParentheses::canHaveParentheses(item.get())) << "ElementType " << static_cast<int>(elType);
+
+        std::unique_ptr<Parenthesis> probe(Factory::createParenthesis(item.get()));
+        EXPECT_EQ(probe->getPropertyStyle(Pid::PARENTHESIS_STYLE), expectedSid)
+            << "Wrong style Sid for ElementType " << static_cast<int>(elType);
+    }
+
+    // GuitarBendHold is owned by GuitarBend
+    std::unique_ptr<GuitarBend> probeBend(toGuitarBend(Factory::createItem(ElementType::GUITAR_BEND, score->dummy())));
+    std::unique_ptr<GuitarBendHold> probeHold(new GuitarBendHold(probeBend.get()));
+    EXPECT_TRUE(EditParentheses::canHaveParentheses(probeHold.get()));
+    std::unique_ptr<Parenthesis> holdParenProbe(Factory::createParenthesis(probeHold.get()));
+    EXPECT_EQ(holdParenProbe->getPropertyStyle(Pid::PARENTHESIS_STYLE), Sid::parenthesisStyleLinesAndSlurs);
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3SpannerOwnershipInteractionPasteAndRoundtrip)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+    score->setNoteRest(m1->first(SegmentType::ChordRest), 0, NoteVal(60), Fraction(1, 2));
+    score->setNoteRest(m1->findSegmentR(SegmentType::ChordRest, Fraction(1, 2)), 0, NoteVal(64), Fraction(1, 2));
+    score->setNoteRest(m2->first(SegmentType::ChordRest), 0, NoteVal(64), Fraction(1, 2));
+    score->doLayout();
+
+    Chord* c1 = m1->findChord(m1->tick(), 0);
+    Chord* c2 = m1->findChord(m1->tick() + Fraction(1, 2), 0);
+    Chord* c3 = m2->findChord(m2->tick(), 0);
+    ASSERT_TRUE(c1 && c2 && c3);
+
+    auto addSpan = [&](ElementType type) -> Spanner* {
+        Spanner* sp = toSpanner(Factory::createItem(type, score->dummy()));
+        sp->setTrack(0);
+        sp->setTrack2(0);
+        sp->setTick(m1->tick());
+        sp->setTick2(m2->tick());
+        score->addElement(sp);
+        return sp;
+    };
+
+    Hairpin* hp = toHairpin(addSpan(ElementType::HAIRPIN));
+    hp->setHairpinType(HairpinType::CRESC_HAIRPIN);
+    Hairpin* crescLine = toHairpin(addSpan(ElementType::HAIRPIN));
+    crescLine->setHairpinType(HairpinType::CRESC_LINE);
+    Spanner* pedal = addSpan(ElementType::PEDAL);
+    Spanner* ottava = addSpan(ElementType::OTTAVA);
+    Spanner* trill = addSpan(ElementType::TRILL);
+
+    Slur* slur = toSlur(Factory::createItem(ElementType::SLUR, score->dummy()));
+    slur->setTrack(0);
+    slur->setTrack2(0);
+    slur->setStartElement(c1);
+    slur->setEndElement(c2);
+    slur->setTick(c1->tick());
+    slur->setTick2(c2->tick());
+    score->addElement(slur);
+
+    Tie* tie = Factory::createTie(c2->notes().front());
+    tie->setTrack(0);
+    tie->setTrack2(0);
+    tie->setStartNote(c2->notes().front());
+    tie->setEndNote(c3->notes().front());
+    score->addElement(tie);
+    score->doLayout();
+
+    const std::vector<Spanner*> liveSpanners { hp, crescLine, pedal, ottava, trill, slur, tie };
+    std::vector<EngravingItem*> segTargets;
+    for (Spanner* sp : liveSpanners) {
+        ASSERT_FALSE(sp->spannerSegments().empty()) << sp->typeName();
+        SpannerSegment* seg = sp->frontSegment();
+        EXPECT_EQ(EditParentheses::canonicalTarget(seg), static_cast<EngravingItem*>(sp));
+        EXPECT_TRUE(EditParentheses::canHaveParentheses(seg));
+        segTargets.push_back(seg);
+    }
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize spanners"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, segTargets);
+    });
+    score->doLayout();
+
+    for (Spanner* sp : liveSpanners) {
+        ASSERT_TRUE(sp->leftParen() && sp->rightParen()) << sp->typeName();
+        EXPECT_EQ(sp->leftParen()->ownershipParentItem(), static_cast<EngravingItem*>(sp));
+        EXPECT_EQ(sp->leftParen()->matchingParenthesis(), sp->rightParen());
+        EXPECT_TRUE(sp->leftParen()->syncPair());
+        EXPECT_EQ(sp->leftParen()->layoutParent(), static_cast<EngravingItem*>(sp->frontSegment()));
+        EXPECT_EQ(sp->rightParen()->layoutParent(), static_cast<EngravingItem*>(sp->backSegment()));
+        EXPECT_TRUE(sp->leftParen()->ldata()->bbox().isValid());
+        EXPECT_FALSE(muse::contains(sp->accessibleChildren(), static_cast<EngravingItem*>(sp->leftParen())));
+        EXPECT_TRUE(muse::contains(sp->frontSegment()->accessibleChildren(), static_cast<EngravingItem*>(sp->leftParen())));
+        EXPECT_EQ(sp->leftParen()->accessibleParentItem(), static_cast<EngravingItem*>(sp->frontSegment()));
+    }
+
+    score->deselectAll();
+    score->select(m1, SelectType::RANGE, 0);
+    EXPECT_TRUE(muse::contains(score->selection().elements(), static_cast<EngravingItem*>(hp->leftParen())));
+    EXPECT_TRUE(muse::contains(score->selection().elements(), static_cast<EngravingItem*>(hp->rightParen())));
+
+    // Alt+Click isolation, isolated delete, Undo/Redo, synced delete
+    score->deselectAll();
+    score->select(hp->leftParen());
+    score->selection().setParenthesisIsolated(hp->leftParen(), true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Isolated delete"), [&](Transaction&) {
+        score->undoRemoveElement(hp->leftParen());
+    });
+    EXPECT_FALSE(hp->leftParen());
+    ASSERT_TRUE(hp->rightParen());
+    EXPECT_FALSE(hp->rightParen()->syncPair());
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    ASSERT_TRUE(hp->leftParen() && hp->rightParen());
+    EXPECT_TRUE(hp->leftParen()->syncPair());
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Synced delete"), [&](Transaction&) {
+        score->undoRemoveElement(hp->leftParen());
+    });
+    EXPECT_FALSE(hp->leftParen() || hp->rightParen());
+
+    // Paste copied parenthesis onto SpannerSegment & XML roundtrip
+    muse::ByteArray clipData = slur->leftParen()->mimeData(PointF());
+    score->deselectAll();
+    score->select(hp->frontSegment());
+    bool pasted = false;
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Paste on Hairpin"), [&](Transaction& tx) {
+        pasted = Paste::pasteSymbol(tx, score.get(), clipData, /*view*/ nullptr);
+    });
+    EXPECT_TRUE(pasted);
+    ASSERT_TRUE(hp->leftParen() && hp->rightParen());
+
+    const String tmpFile = u"phase3_block2_spanner_roundtrip.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+
+    int foundWithParens = 0;
+    for (const auto& [tick, sp] : reloaded->spanner()) {
+        UNUSED(tick);
+        if (sp->leftParen() && sp->rightParen()) {
+            ++foundWithParens;
+        }
+    }
+    EXPECT_GE(foundWithParens, 5);
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3SpannerAndSlurTieGeometryInvariants)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    // Wide 2-octave jump for diagonal Glissando / NoteLine & long sloped Slur
+    score->setNoteRest(m1->first(SegmentType::ChordRest), 0, NoteVal(60), Fraction(1, 2));
+    score->setNoteRest(m1->findSegmentR(SegmentType::ChordRest, Fraction(1, 2)), 0, NoteVal(84), Fraction(1, 2));
+    score->setNoteRest(m2->first(SegmentType::ChordRest), 0, NoteVal(64), Fraction(1, 2));
+    score->setNoteRest(m2->findSegmentR(SegmentType::ChordRest, Fraction(1, 2)), 0, NoteVal(64), Fraction(1, 2));
+    score->doLayout();
+
+    Chord* c1 = m1->findChord(m1->tick(), 0);
+    Chord* c2 = m1->findChord(m1->tick() + Fraction(1, 2), 0);
+    Chord* c3 = m2->findChord(m2->tick(), 0);
+    Chord* c4 = m2->findChord(m2->tick() + Fraction(1, 2), 0);
+    ASSERT_TRUE(c1 && c2 && c3 && c4);
+    Note* n1 = c1->notes().front();
+    Note* n2 = c2->notes().front();
+    Note* n3 = c3->notes().front();
+    Note* n4 = c4->notes().front();
+
+    // 1) Diagonal Glissando across 2 octaves: parens stay compact around parenthesisMinHeight
+    Glissando* gliss = Factory::createGlissando(n1);
+    gliss->setNoteSpan(n1, n2);
+    score->addElement(gliss);
+
+    // 2) Wedge crescendo Hairpin: closed tip compact vs open end >= hairpinHeight
+    Hairpin* hp = toHairpin(Factory::createItem(ElementType::HAIRPIN, score->dummy()));
+    hp->setHairpinType(HairpinType::CRESC_HAIRPIN);
+    hp->setTrack(0);
+    hp->setTrack2(0);
+    hp->setTick(m1->tick());
+    hp->setTick2(m2->endTick());
+    score->addElement(hp);
+
+    // 3) Long sloped Slur vs compact Tie & LaissezVib
+    Slur* longSlur = toSlur(Factory::createItem(ElementType::SLUR, score->dummy()));
+    longSlur->setTrack(0);
+    longSlur->setTrack2(0);
+    longSlur->setStartElement(c1);
+    longSlur->setEndElement(c2);
+    longSlur->setTick(c1->tick());
+    longSlur->setTick2(c2->tick());
+    score->addElement(longSlur);
+
+    Tie* tie = Factory::createTie(n3);
+    tie->setTrack(0);
+    tie->setTrack2(0);
+    tie->setStartNote(n3);
+    tie->setEndNote(n4);
+    score->addElement(tie);
+
+    LaissezVib* lv = Factory::createLaissezVib(n4);
+    lv->setTrack(0);
+    lv->setStartNote(n4);
+    score->addElement(lv);
+    score->doLayout();
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize geometry spanners"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { gliss, hp, longSlur, tie, lv });
+    });
+    score->doLayout();
+
+    const double sp = score->style().spatium();
+    const double minH = score->style().styleS(Sid::parenthesisMinHeight).val() * sp;
+
+    // Diagonal Glissando: both parens compact (~minH), far smaller than the 2-octave diagonal bbox height
+    ASSERT_TRUE(gliss->leftParen() && gliss->rightParen());
+    ASSERT_FALSE(gliss->spannerSegments().empty());
+    EXPECT_GT(gliss->frontSegment()->ldata()->bbox().height(), 3.0 * sp);
+    EXPECT_NEAR(gliss->leftParen()->ldata()->height(), minH, 0.25 * sp);
+    EXPECT_NEAR(gliss->rightParen()->ldata()->height(), minH, 0.25 * sp);
+    EXPECT_GT(std::abs(gliss->leftParen()->pagePos().y() - gliss->rightParen()->pagePos().y()), 2.0 * sp);
+
+    // Wedge Hairpin (Group 2): both ends share the open-end height (>= hairpinHeight) and identical vertical alignment
+    ASSERT_TRUE(hp->leftParen() && hp->rightParen());
+    const double hpHeight = hp->hairpinHeight().val() * sp;
+    EXPECT_GE(hp->leftParen()->ldata()->height(), hpHeight);
+    EXPECT_GE(hp->rightParen()->ldata()->height(), hpHeight);
+    EXPECT_NEAR(hp->leftParen()->ldata()->height(), hp->rightParen()->ldata()->height(), 1e-4);
+    EXPECT_NEAR(hp->leftParen()->ldata()->startY(), hp->rightParen()->ldata()->startY(), 1e-4);
+
+    // Long sloped Slur: endpoints sit at different Y near start/end anchors with compact height
+    ASSERT_TRUE(longSlur->leftParen() && longSlur->rightParen());
+    EXPECT_NEAR(longSlur->leftParen()->ldata()->height(), minH, 0.25 * sp);
+    EXPECT_NEAR(longSlur->rightParen()->ldata()->height(), minH, 0.25 * sp);
+    EXPECT_GT(std::abs(longSlur->leftParen()->pagePos().y() - longSlur->rightParen()->pagePos().y()), 1.5 * sp);
+
+    // Tie & LaissezVib: valid parens that do not collide with the start/end notehead centers
+    ASSERT_TRUE(tie->leftParen() && tie->rightParen());
+    EXPECT_TRUE(tie->leftParen()->ldata()->bbox().isValid());
+    EXPECT_TRUE(tie->rightParen()->ldata()->bbox().isValid());
+    EXPECT_LT(tie->leftParen()->pagePos().x(), tie->rightParen()->pagePos().x());
+    const RectF n3Box = n3->ldata()->bbox().translated(n3->pagePos());
+    const RectF tieLBox = tie->leftParen()->ldata()->bbox().translated(tie->leftParen()->pagePos());
+    EXPECT_FALSE(tieLBox.contains(n3Box.center()));
+
+    ASSERT_TRUE(lv->leftParen() && lv->rightParen());
+    EXPECT_TRUE(lv->leftParen()->ldata()->bbox().isValid());
+    EXPECT_TRUE(lv->rightParen()->ldata()->bbox().isValid());
+    EXPECT_LT(lv->leftParen()->pagePos().x(), lv->rightParen()->pagePos().x());
+    const RectF n4Box = n4->ldata()->bbox().translated(n4->pagePos());
+    const RectF lvLBox = lv->leftParen()->ldata()->bbox().translated(lv->leftParen()->pagePos());
+    EXPECT_FALSE(lvLBox.contains(n4Box.center()));
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3SpannerSystemBreaksRepeatAndSingleSided)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1"><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Staff id="1">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>whole</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord></voice><LayoutBreak><subtype>line</subtype></LayoutBreak></Measure>
+      <Measure><voice><Chord><durationType>whole</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord></voice><LayoutBreak><subtype>line</subtype></LayoutBreak></Measure>
+      <Measure><voice><Chord><durationType>whole</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord></voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_sysbreak_spanner.mscx"));
+    ASSERT_TRUE(score);
+    score->doLayout();
+    ASSERT_EQ(score->systems().size(), 3u);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    Measure* m3 = m2 ? m2->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2 && m3);
+
+    Hairpin* hp = toHairpin(Factory::createItem(ElementType::HAIRPIN, score->dummy()));
+    hp->setHairpinType(HairpinType::CRESC_HAIRPIN);
+    hp->setTrack(0);
+    hp->setTrack2(0);
+    hp->setTick(m1->tick());
+    hp->setTick2(m3->endTick());
+    score->addElement(hp);
+
+    Ottava* ottava = toOttava(Factory::createItem(ElementType::OTTAVA, score->dummy()));
+    ottava->setTrack(0);
+    ottava->setTrack2(0);
+    ottava->setTick(m1->tick());
+    ottava->setTick2(m3->endTick());
+    score->addElement(ottava);
+
+    Chord* c1 = m1->findChord(m1->tick(), 0);
+    Chord* c3 = m3->findChord(m3->tick(), 0);
+    ASSERT_TRUE(c1 && c3);
+    Slur* slur = toSlur(Factory::createItem(ElementType::SLUR, score->dummy()));
+    slur->setTrack(0);
+    slur->setTrack2(0);
+    slur->setStartElement(c1);
+    slur->setEndElement(c3);
+    slur->setTick(c1->tick());
+    slur->setTick2(c3->tick());
+    score->addElement(slur);
+    score->doLayout();
+
+    ASSERT_EQ(hp->spannerSegments().size(), 3u);
+    ASSERT_EQ(ottava->spannerSegments().size(), 3u);
+    ASSERT_EQ(slur->spannerSegments().size(), 3u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize 3-system spanners"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { hp, ottava, slur });
+    });
+    score->doLayout();
+
+    // 1) Default false: only BEGIN/END have canonical parens, zero generated break parens
+    EXPECT_FALSE(score->style().styleB(Sid::parenthesisRepeatAtSystemBreak));
+    for (Spanner* sp : { static_cast<Spanner*>(hp), static_cast<Spanner*>(ottava) }) {
+        EXPECT_NEAR(sp->leftParen()->ldata()->height(), sp->rightParen()->ldata()->height(), 1e-4);
+        EXPECT_NEAR(sp->leftParen()->ldata()->startY(), sp->rightParen()->ldata()->startY(), 1e-4);
+    }
+
+    // 2) Enable true: generated break parens appear across BEGIN/MIDDLE/END and sync properties
+    score->style().set(Sid::parenthesisRepeatAtSystemBreak, true);
+    score->doLayout();
+    for (Spanner* sp : { static_cast<Spanner*>(hp), static_cast<Spanner*>(ottava) }) {
+        EXPECT_NEAR(sp->leftParen()->ldata()->height(), sp->rightParen()->ldata()->height(), 1e-4);
+        EXPECT_NEAR(sp->leftParen()->ldata()->startY(), sp->rightParen()->ldata()->startY(), 1e-4);
+    }
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Switch to brackets"), [&](Transaction&) {
+        hp->leftParen()->undoChangeProperty(Pid::PARENTHESIS_STYLE, ParenthesisStyle::BRACKET, PropertyFlags::UNSTYLED);
+    });
+    score->doLayout();
+    EXPECT_EQ(hp->rightParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(hp->segmentAt(0)->rightParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(hp->segmentAt(1)->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(hp->segmentAt(2)->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+
+    // 0 bytes of generated break <Parenthesis> tags in XML (only 2 canonical parens x 3 spanners = 6)
+    const String tmpFile = u"phase3_sysbreak_spanner_out.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    muse::ByteArray xmlBytes;
+    ASSERT_TRUE(muse::io::File::readFile(tmpFile, xmlBytes));
+    muse::io::File::remove(tmpFile);
+    const std::string savedXml(xmlBytes.constChar(), xmlBytes.size());
+    size_t parenTagCount = 0;
+    for (size_t pos = 0; (pos = savedXml.find("<Parenthesis>", pos)) != std::string::npos; pos += 13) {
+        ++parenTagCount;
+    }
+    EXPECT_EQ(parenTagCount, 6u);
+
+    // 3) Single-sided spanner paren (LEFT only) must NOT repeat at breaks or invent a right side
+    score->deselectAll();
+    score->select(ottava->rightParen());
+    score->selection().setParenthesisIsolated(ottava->rightParen(), true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove right Ottava paren"), [&](Transaction&) {
+        score->undoRemoveElement(ottava->rightParen());
+    });
+    score->doLayout();
+    ASSERT_TRUE(ottava->leftParen() && !ottava->rightParen());
+    EXPECT_EQ(ottava->leftParen()->spannerSegment(), ottava->segmentAt(0));
+    for (SpannerSegment* seg : ottava->spannerSegments()) {
+        EXPECT_FALSE(seg->leftParen() || seg->rightParen());
+    }
+
+    // 4) Resetting parenthesisRepeatAtSystemBreak to false cleans all generated break parens
+    score->style().set(Sid::parenthesisRepeatAtSystemBreak, false);
+    score->doLayout();
+    for (SpannerSegment* seg : hp->spannerSegments()) {
+        EXPECT_FALSE(seg->leftParen() || seg->rightParen());
+    }
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3SystemSpannerReplicationAndExcerptSync)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1"><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Part id="2"><Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Staff id="1">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>whole</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>whole</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord></voice></Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>whole</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>whole</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord></voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_sysspanner_test.mscx"));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 2u);
+    score->doLayout();
+
+    Excerpt* excerpt = Excerpt::createExcerptsFromParts({ score->parts().at(1) }, score.get()).front();
+    ASSERT_TRUE(excerpt);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Setup system object staff and excerpt"),
+                                             [&](Transaction& tx) {
+        EditPart::addSystemObjects(tx, score.get(), { score->staff(1) });
+        score->initAndAddExcerpt(excerpt, false);
+    });
+    score->doLayout();
+    Score* exScore = excerpt->excerptScore();
+    ASSERT_TRUE(exScore);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    Volta* volta0 = toVolta(Factory::createItem(ElementType::VOLTA, score->dummy()));
+    volta0->setTrack(0);
+    volta0->setTrack2(0);
+    volta0->setTick(m1->tick());
+    volta0->setTick2(m2->tick());
+    volta0->setEndings({ 1 });
+    volta0->setText(u"1.");
+
+    GradualTempoChange* gtc0 = toGradualTempoChange(Factory::createItem(ElementType::GRADUAL_TEMPO_CHANGE, score->dummy()));
+    gtc0->setTrack(0);
+    gtc0->setTrack2(0);
+    gtc0->setTick(m1->tick());
+    gtc0->setTick2(m2->endTick());
+    gtc0->setBeginText(u"rit.");
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add system spanners"), [&](Transaction&) {
+        score->undoAddElement(volta0);
+        score->undoAddElement(gtc0);
+    });
+    score->doLayout();
+    exScore->doLayout();
+
+    EngravingItem* volta1 = volta0->findLinkedInStaff(score->staff(1));
+    EngravingItem* voltaEx = volta0->findLinkedInScore(exScore);
+    EngravingItem* gtc1 = gtc0->findLinkedInStaff(score->staff(1));
+    EngravingItem* gtcEx = gtc0->findLinkedInScore(exScore);
+    ASSERT_TRUE(volta1 && voltaEx && gtc1 && gtcEx);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize system spanners"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { volta0, gtc0 });
+    });
+    score->doLayout();
+    exScore->doLayout();
+
+    for (EngravingItem* copy : { static_cast<EngravingItem*>(volta0), volta1, voltaEx,
+                                 static_cast<EngravingItem*>(gtc0), gtc1, gtcEx }) {
+        ASSERT_TRUE(copy->leftParen() && copy->rightParen()) << copy->typeName();
+        EXPECT_EQ(copy->leftParen()->track(), copy->track());
+    }
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Style system spanner parens"), [&](Transaction&) {
+        gtc0->leftParen()->undoChangeProperty(Pid::PARENTHESIS_STYLE, ParenthesisStyle::BRACKET, PropertyFlags::UNSTYLED);
+    });
+    EXPECT_EQ(gtc1->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(gtcEx->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove system spanner parens"), [&](Transaction& tx) {
+        EditParentheses::removeParenthesesFromItems(tx, { volta0, gtc0 });
+    });
+    EXPECT_FALSE(volta0->leftParen() || volta1->leftParen() || voltaEx->leftParen());
+    EXPECT_FALSE(gtc0->leftParen() || gtc1->leftParen() || gtcEx->leftParen());
 }
