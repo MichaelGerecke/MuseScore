@@ -117,6 +117,8 @@ public:
     void undoChangeProperty(Pid pid, const PropertyValue& val, PropertyFlags ps) override;
     using EngravingItem::undoChangeProperty;
     void triggerLayout() const override;
+    staff_idx_t effectiveStaffIdx() const override;
+    bool collectForDrawing() const override;
 
     bool isEditable() const override { return true; }
     bool needStartEditingAfterSelecting() const override { return true; }

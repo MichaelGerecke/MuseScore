@@ -1163,6 +1163,9 @@ void EngravingItem::add(EngravingItem* e)
     switch (e->type()) {
     case ElementType::PARENTHESIS: {
         Parenthesis* p = toParenthesis(e);
+        if (track() != muse::nidx) {
+            p->setTrack(track());
+        }
         if (!visible()) {
             p->setVisible(false);
         }

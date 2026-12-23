@@ -193,7 +193,7 @@ std::map<MeasureGroupKey, std::vector<EngravingItem*> > getNoteRestGroups(const 
     std::map<MeasureGroupKey, std::vector<EngravingItem*> > groups;
 
     for (EngravingItem* el : items) {
-        if (!el || (!el->isNote() && !el->isRest())) {
+        if (!el || el->isMeasureRepeat() || (!el->isNote() && !el->isRest())) {
             continue;
         }
         if (el->isRest() && (toRest(el)->isMMRest() || toRest(el)->isGap())) {
@@ -1122,6 +1122,36 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
     case ElementType::BAR_LINE:
     case ElementType::FERMATA:
     case ElementType::BREATH:
+    case ElementType::DYNAMIC:
+    case ElementType::TEMPO_TEXT:
+    case ElementType::EXPRESSION:
+    case ElementType::TRIPLET_FEEL:
+    case ElementType::STAFF_TEXT:
+    case ElementType::SYSTEM_TEXT:
+    case ElementType::REHEARSAL_MARK:
+    case ElementType::MARKER:
+    case ElementType::JUMP:
+    case ElementType::LYRICS:
+    case ElementType::FINGERING:
+    case ElementType::STICKING:
+    case ElementType::PLAYTECH_ANNOTATION:
+    case ElementType::INSTRUMENT_CHANGE:
+    case ElementType::FIGURED_BASS:
+    case ElementType::PLAY_COUNT_TEXT:
+    case ElementType::CAPO:
+    case ElementType::SOUND_FLAG:
+    case ElementType::STRING_TUNINGS:
+    case ElementType::HARP_DIAGRAM:
+    case ElementType::TUPLET:
+    case ElementType::ARPEGGIO:
+    case ElementType::CHORD_BRACKET:
+    case ElementType::SYMBOL:
+    case ElementType::FSYMBOL:
+    case ElementType::AMBITUS:
+    case ElementType::CHORDLINE:
+    case ElementType::TREMOLO_SINGLECHORD:
+    case ElementType::BAGPIPE_EMBELLISHMENT:
+    case ElementType::MEASURE_REPEAT:
         return true;
     case ElementType::REST:
         return !toRest(item)->isMMRest() && !toRest(item)->isGap();
@@ -1275,6 +1305,18 @@ std::vector<EngravingItem*> EditParentheses::collectTargetsForPrototype(const Sc
             return targets;
         }
 
+        if (targetType == ElementType::DYNAMIC) {
+            for (Segment* s = sel.startSegment(); s && s != sel.endSegment(); s = s->next1()) {
+                for (EngravingItem* a : s->annotations()) {
+                    if (a && a->isDynamic() && a->track() >= track1 && a->track() < track2
+                        && score->selectionFilter().canSelect(a) && canHaveParentheses(a)) {
+                        appendUnique(a);
+                    }
+                }
+            }
+            return targets;
+        }
+
         // A full-measure range starts at first(ChordRest) and ends at the measure's EndBarLine;
         // include measure-leading signature/barline segments and the closing EndBarLine when the range spans them.
         Segment* walkStart = sel.startSegment();
@@ -1388,6 +1430,22 @@ std::vector<EngravingItem*> EditParentheses::collectTargetsForPrototype(const Sc
                 for (EngravingItem* a : seg->annotations()) {
                     if (a && a->staffIdx() == staffIdx
                         && canHaveParentheses(a) && matchesPaletteTargetType(a, ElementType::FERMATA)) {
+                        appendUnique(a);
+                    }
+                }
+            }
+        } else if (targetType == ElementType::DYNAMIC) {
+            for (EngravingItem* el : sel.elements()) {
+                if (!el) {
+                    continue;
+                }
+                Segment* seg = toSegment(el->findAncestor(ElementType::SEGMENT));
+                if (!seg) {
+                    continue;
+                }
+                const staff_idx_t staffIdx = el->staffIdx();
+                for (EngravingItem* a : seg->annotations()) {
+                    if (a && a->isDynamic() && a->staffIdx() == staffIdx && canHaveParentheses(a)) {
                         appendUnique(a);
                     }
                 }
@@ -1524,7 +1582,12 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
             result.push_back(targetParen);
             continue;
         }
-        if (el->isNote() || el->isRest()) {
+        // MeasureRepeat inherits from Rest, but behaves as a standalone direct host rather than a Note/Rest group
+        if (el->isMeasureRepeat()) {
+            if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(el), prototype, resolvedMode)) {
+                result.push_back(applied);
+            }
+        } else if (el->isNote() || el->isRest()) {
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
             accidentals.push_back(el);
@@ -1616,7 +1679,10 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
             }
             continue;
         }
-        if (el->isNote() || el->isRest()) {
+        // MeasureRepeat inherits from Rest, but behaves as a standalone direct host rather than a Note/Rest group
+        if (el->isMeasureRepeat()) {
+            addParenthesesToTarget(makeItemTargetOps(el), style);
+        } else if (el->isNote() || el->isRest()) {
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
             accidentals.push_back(el);
@@ -1676,7 +1742,13 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
         if (!el || el->isParenthesis()) {
             continue;
         }
-        if (el->isNote() || el->isRest()) {
+        // MeasureRepeat inherits from Rest, but behaves as a standalone direct host rather than a Note/Rest group
+        if (el->isMeasureRepeat()) {
+            clearGeneratedDirectParens(el);
+            if ((el->leftParen() && !el->leftParen()->generated()) || (el->rightParen() && !el->rightParen()->generated())) {
+                el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+            }
+        } else if (el->isNote() || el->isRest()) {
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
             accidentals.push_back(el);

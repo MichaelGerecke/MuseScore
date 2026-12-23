@@ -101,6 +101,10 @@ void TremoloLayout::layout(TremoloSingleChord* item, const LayoutContext& ctx)
     }
 
     layoutOneNoteTremolo(item, ctx, x, y, h, item->spatium());
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 //---------------------------------------------------------

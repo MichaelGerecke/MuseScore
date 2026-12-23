@@ -118,6 +118,10 @@ void BSymbol::remove(EngravingItem* e)
 
 bool BSymbol::acceptDrop(EditData& data) const
 {
+    if (data.dropElement && data.dropElement->isParenthesis()) {
+        return EngravingItem::acceptDrop(data);
+    }
+
     return data.dropElement->isSymbol() || data.dropElement->isImage();
 }
 
@@ -125,9 +129,12 @@ bool BSymbol::acceptDrop(EditData& data) const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* BSymbol::drop(Transaction&, EditData& data)
+EngravingItem* BSymbol::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* el = data.dropElement;
+    if (el && el->isParenthesis()) {
+        return EngravingItem::drop(tx, data);
+    }
     if (el->isSymbol() || el->isImage()) {
         el->setOwnershipParent(this);
         PointF p = data.pos - pageBoundingRect().topLeft() - data.dragOffset;

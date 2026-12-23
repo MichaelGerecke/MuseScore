@@ -94,6 +94,10 @@ void Lyrics::add(EngravingItem* el)
         LyricsLine* separator = toLyricsLine(el);
         m_separator = separator;
         score()->addUnmanagedSpanner(separator);
+    } else if (el->isParenthesis()) {
+        el->setOwnershipParent(this);
+        EngravingItem::add(el);
+        el->added();
     } else {
         LOGD("Lyrics::add: unknown element %s", el->typeName());
     }
@@ -114,6 +118,9 @@ void Lyrics::remove(EngravingItem* el)
             m_separator = 0;
             separ->removeUnmanaged();
         }
+    } else if (el->isParenthesis()) {
+        EngravingItem::remove(el);
+        el->removed();
     } else {
         LOGD("Lyrics::remove: unknown element %s", el->typeName());
     }
@@ -242,6 +249,9 @@ bool Lyrics::acceptDrop(EditData& data) const
 EngravingItem* Lyrics::drop(Transaction& tx, EditData& data)
 {
     ElementType type = data.dropElement->type();
+    if (type == ElementType::PARENTHESIS) {
+        return EngravingItem::drop(tx, data);
+    }
     if (type == ElementType::SYMBOL || type == ElementType::FSYMBOL) {
         TextBase::drop(tx, data);
         return 0;

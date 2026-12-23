@@ -1319,13 +1319,13 @@ void Chord::scanElements(std::function<void(EngravingItem*)> func)
         func(m_stemSlash);
     }
     if (m_arpeggio) {
-        func(m_arpeggio);
+        m_arpeggio->scanElements(func);
     }
     if (m_tremoloTwoChord && (tremoloChordType() != TremoloChordType::TremoloSecondChord)) {
         func(m_tremoloTwoChord);
     }
     if (m_tremoloSingleChord) {
-        func(m_tremoloSingleChord);
+        m_tremoloSingleChord->scanElements(func);
     }
     const Staff* st = staff();
     if ((st && st->showLedgerLines(tick())) || !st) {       // also for palette

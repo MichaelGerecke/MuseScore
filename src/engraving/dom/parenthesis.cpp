@@ -152,6 +152,7 @@ Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
 
     case ElementType::TEMPO_TEXT:
     case ElementType::EXPRESSION:
+    case ElementType::TRIPLET_FEEL:
     case ElementType::GRADUAL_TEMPO_CHANGE:
     case ElementType::GRADUAL_TEMPO_CHANGE_SEGMENT:
         return Sid::parenthesisStyleTempoAndExpression;
@@ -537,6 +538,34 @@ void Parenthesis::triggerLayout() const
     }
 
     EngravingItem::triggerLayout();
+}
+
+staff_idx_t Parenthesis::effectiveStaffIdx() const
+{
+    if (const EngravingItem* lp = layoutParent(); lp && lp->systemFlag()) {
+        return lp->effectiveStaffIdx();
+    }
+
+    return EngravingItem::effectiveStaffIdx();
+}
+
+bool Parenthesis::collectForDrawing() const
+{
+    if (!EngravingItem::collectForDrawing()) {
+        return false;
+    }
+
+    if (const EngravingItem* lp = layoutParent()) {
+        if (lp->ldata()->isSkipDraw()) {
+            return false;
+        }
+        // System-object parentheses follow their host's effective visibility under Hide Empty Staves
+        if (lp->systemFlag()) {
+            return lp->collectForDrawing() && lp->effectiveStaffIdx() != muse::nidx;
+        }
+    }
+
+    return true;
 }
 
 std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const

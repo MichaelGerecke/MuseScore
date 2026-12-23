@@ -31,9 +31,11 @@
 #include "dom/stem.h"
 #include "dom/system.h"
 #include "dom/measure.h"
+#include "dom/parenthesis.h"
 
-#include "tlayout.h"
 #include "autoplace.h"
+#include "parenthesislayout.h"
+#include "tlayout.h"
 
 using namespace mu::engraving;
 using namespace mu::engraving::rendering::score;
@@ -85,6 +87,10 @@ void TupletLayout::layout(Tuplet* item, LayoutContext& ctx)
         r |= b;
     }
     item->setbbox(r);
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 
     if (!item->cross()) {
         Autoplace::autoplaceMeasureElement(item, item->mutldata(), item->isUp(), /* add to skyline */ true);
@@ -568,6 +574,19 @@ void TupletLayout::layoutBracket(Tuplet* item, const ChordRest* cr1, const Chord
         numLdata->setPos(PointF(xNumber, yNumber) - item->ldata()->pos());
     }
 
+    double numLeft = xNumber - numberWidth * .5;
+    double numRight = xNumber + numberWidth * .5;
+    if (item->number() && (item->leftParen() || item->rightParen())) {
+        // Widen the bracket cutout around parenthesized tuplet numbers so horizontal lines do not touch the parens
+        ParenthesisLayout::layoutParentheses(item, ctx);
+        if (const Parenthesis* lp = item->leftParen(); lp && !lp->ldata()->isSkipDraw() && lp->ldata()->bbox().isValid()) {
+            numLeft = std::min(numLeft, lp->ldata()->bbox().translated(lp->pos()).left());
+        }
+        if (const Parenthesis* rp = item->rightParen(); rp && !rp->ldata()->isSkipDraw() && rp->ldata()->bbox().isValid()) {
+            numRight = std::max(numRight, rp->ldata()->bbox().translated(rp->pos()).right());
+        }
+    }
+
     if (item->hasBracket()) {
         double slope = (item->p2().y() - item->p1().y()) / (item->p2().x() - item->p1().x());
         const double numberGap = 0.35 * spatium;
@@ -575,7 +594,7 @@ void TupletLayout::layoutBracket(Tuplet* item, const ChordRest* cr1, const Chord
         if (item->isUp()) {
             if (item->number()) {
                 //set width of bracket hole
-                double x     = xNumber - numberWidth * .5 - numberGap;
+                double x     = numLeft - numberGap;
                 item->p1().rx() = std::min(item->p1().x(), x - 0.5 * l1); // ensure enough space for the number
                 double y     = item->p1().y() + (x - item->p1().x()) * slope;
                 item->bracketL[0] = PointF(item->p1().x(), item->p1().y());
@@ -583,7 +602,7 @@ void TupletLayout::layoutBracket(Tuplet* item, const ChordRest* cr1, const Chord
                 item->bracketL[2] = PointF(x,   y - l1);
 
                 //set width of bracket hole
-                x           = xNumber + numberWidth * .5 + numberGap;
+                x           = numRight + numberGap;
                 item->p2().rx() = std::max(item->p2().x(), x + 0.5 * l1); // ensure enough space for the number
                 y           = item->p1().y() + (x - item->p1().x()) * slope;
                 item->bracketR[0] = PointF(x,   y - l1);
@@ -598,7 +617,7 @@ void TupletLayout::layoutBracket(Tuplet* item, const ChordRest* cr1, const Chord
         } else {
             if (item->number()) {
                 //set width of bracket hole
-                double x     = xNumber - numberWidth * .5 - numberGap;
+                double x     = numLeft - numberGap;
                 item->p1().rx() = std::min(item->p1().x(), x - 0.5 * l1); // ensure enough space for the number
                 double y     = item->p1().y() + (x - item->p1().x()) * slope;
                 item->bracketL[0] = PointF(item->p1().x(), item->p1().y());
@@ -606,7 +625,7 @@ void TupletLayout::layoutBracket(Tuplet* item, const ChordRest* cr1, const Chord
                 item->bracketL[2] = PointF(x,   y + l1);
 
                 //set width of bracket hole
-                x           = xNumber + numberWidth * .5 + numberGap;
+                x           = numRight + numberGap;
                 item->p2().rx() = std::max(item->p2().x(), x + 0.5 * l1);
                 y           = item->p1().y() + (x - item->p1().x()) * slope;
                 item->bracketR[0] = PointF(x,   y + l1);

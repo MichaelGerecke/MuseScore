@@ -296,7 +296,9 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
                 gapSize -= ArpeggioLayout::insetDistance(spanArp, ctx, mag_, item, chordAccidentals);
             }
 
-            double extraX = spanArp->width() + gapSize;
+            const RectF arpBounds = spanArp->shape().empty() ? spanArp->ldata()->bbox() : spanArp->shape().bbox();
+            const double rightOverhang = std::max(0.0, arpBounds.right() - spanArp->ldata()->bbox().right());
+            double extraX = spanArp->width() + rightOverhang + gapSize;
 
             // Track leftmost chord position, as we we always want the arpeggio to be to the left of this
             arpldata->minChordX = std::min(arpldata->minChordX, arpChordX);
@@ -634,7 +636,9 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
         item->arpeggio()->findAndAttachToChords();
         double y = upnote->pos().y() - upnote->headHeight() * .5;
         TLayout::layoutArpeggio(item->arpeggio(), item->arpeggio()->mutldata(), ctx.conf());
-        lll += item->arpeggio()->width() + _spatium * .5;
+        const RectF arpBounds = item->arpeggio()->shape().empty() ? item->arpeggio()->ldata()->bbox() : item->arpeggio()->shape().bbox();
+        const double rightOverhang = std::max(0.0, arpBounds.right() - item->arpeggio()->ldata()->bbox().right());
+        lll += item->arpeggio()->width() + rightOverhang + _spatium * .5;
         item->arpeggio()->setPos(-lll, y);
 
         // handle the special case of _arpeggio->span() > 1

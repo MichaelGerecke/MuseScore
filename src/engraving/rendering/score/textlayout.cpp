@@ -20,6 +20,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "textlayout.h"
+#include "layoutcontext.h"
+#include "parenthesislayout.h"
 #include "tlayout.h"
 #include "dom/box.h"
 #include "dom/page.h"
@@ -145,6 +147,12 @@ void TextLayout::layoutBaseTextBase1(const TextBase* item, TextBase::LayoutData*
 
     PointF defaultPos = item->defaultPos();
     ldata->move(defaultPos);
+
+    // Harmony positions its own outer parentheses in HarmonyLayout
+    if (!item->isHarmony() && (item->leftParen() || item->rightParen()) && item->score()) {
+        LayoutContext ctx(item->score());
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TextLayout::layoutBaseTextBase1(TextBase* item, const LayoutContext&)

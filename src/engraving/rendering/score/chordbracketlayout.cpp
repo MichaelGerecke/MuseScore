@@ -161,7 +161,8 @@ Shape ChordBracketLayout::bracketCollisionShape(const ChordBracket* bracket, con
         std::swap(top, bottom);
     }
 
-    return Shape(RectF(x, top, bracket->width(), bottom - top), bracket);
+    const RectF bracketBbox = bracket->shape().empty() ? bracket->ldata()->bbox() : bracket->shape().bbox();
+    return Shape(RectF(x + bracketBbox.left(), top, bracketBbox.width(), bottom - top), bracket);
 }
 
 //---------------------------------------------------------
