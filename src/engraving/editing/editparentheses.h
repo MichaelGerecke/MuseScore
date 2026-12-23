@@ -24,15 +24,37 @@
 
 #include <vector>
 
+#include "../types/types.h"
+
 namespace mu::engraving {
+class Chord;
 class EngravingItem;
 class Note;
+struct NoteParenthesisInfo;
+class Parenthesis;
 class Score;
 class Transaction;
 
 class EditParentheses
 {
 public:
+    struct ParenthesisState {
+        bool exists = false;
+        bool visible = true;
+        PointF offset;
+
+        static ParenthesisState capture(const Parenthesis* paren);
+        void applyPropertiesTo(Parenthesis* paren) const;
+    };
+
+    struct ParenthesisPairState {
+        bool generated = false;
+        ParenthesisState left;
+        ParenthesisState right;
+
+        static ParenthesisPairState capture(const NoteParenthesisInfo* info);
+    };
+
     static void toggleParentheses(Transaction& tx, Score* score);
 
     static void addParenthesesToNotes(Transaction& tx, const std::vector<Note*>& notes);
@@ -41,6 +63,8 @@ public:
     static void removeParenthesesFromNotes(Transaction& tx, Score* score);
 
     static void toggleParenthesesOnNotes(Transaction& tx, Score* score);
+
+    static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
 
 private:
     static void toggleParenthesesOnItem(Transaction& tx, EngravingItem* el);

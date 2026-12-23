@@ -22,6 +22,7 @@
 
 #include "editvoice.h"
 #include "editchord.h"
+#include "editparentheses.h"
 
 #include <vector>
 
@@ -35,6 +36,7 @@
 #include "../dom/masterscore.h"
 #include "../dom/measure.h"
 #include "../dom/note.h"
+#include "../dom/parenthesis.h"
 #include "../dom/partialtie.h"
 #include "../dom/rest.h"
 #include "../dom/score.h"
@@ -78,11 +80,7 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
     // Track groups of parentheses to recreate in new chord
     struct MovedParenGroup {
         Chord* dstChord = nullptr;
-        bool generated = false;
-        bool leftVisible = true;
-        bool rightVisible = true;
-        PointF leftOffset = PointF();
-        PointF rightOffset = PointF();
+        EditParentheses::ParenthesisPairState state;
         std::vector<Note*> notes;
     };
     std::map<const NoteParenthesisInfo*, MovedParenGroup> movedParenGroups;
@@ -251,22 +249,12 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
             // Move paren to corresponding group in new chord
             if (!chord->noteParentheses().empty()) {
                 const NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(note);
-                if (noteParenInfo) {
-                    Parenthesis* leftParen = noteParenInfo->leftParen();
-                    Parenthesis* rightParen = noteParenInfo->rightParen();
-                    DO_ASSERT(leftParen && rightParen);
-                    if (leftParen && rightParen) {
-                        bool generated = leftParen->generated();
-                        MovedParenGroup& movedGroup = movedParenGroups[noteParenInfo];
-                        movedGroup.dstChord = dstChord;
-                        movedGroup.generated = generated;
-                        movedGroup.notes.push_back(newNote);
-                        movedGroup.leftOffset = leftParen->offset();
-                        movedGroup.rightOffset = rightParen->offset();
-                        movedGroup.leftVisible = leftParen->visible();
-                        movedGroup.rightVisible = rightParen->visible();
-                        EditChord::removeChordParentheses(chord, { note }, /*addToLinked*/ true, generated);
-                    }
+                if (noteParenInfo && noteParenInfo->anyParen()) {
+                    MovedParenGroup& movedGroup = movedParenGroups[noteParenInfo];
+                    movedGroup.dstChord = dstChord;
+                    movedGroup.state = EditParentheses::ParenthesisPairState::capture(noteParenInfo);
+                    movedGroup.notes.push_back(newNote);
+                    EditChord::removeChordParentheses(chord, { note }, /*addToLinked*/ true, movedGroup.state.generated);
                 }
             }
 
@@ -355,20 +343,14 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
         IF_ASSERT_FAILED(!movedGroup.notes.empty()) {
             continue;
         }
-        EditChord::addChordParentheses(movedGroup.dstChord, movedGroup.notes, /*addToLinked*/ true, movedGroup.generated);
+        EditChord::addChordParentheses(movedGroup.dstChord, movedGroup.notes, /*addToLinked*/ true, movedGroup.state.generated);
 
         const NoteParenthesisInfo* info = movedGroup.notes.front()->parenthesisInfo();
-        Parenthesis* leftParen = info ? info->leftParen() : nullptr;
-        Parenthesis* rightParen = info ? info->rightParen() : nullptr;
-
-        IF_ASSERT_FAILED(info && leftParen && rightParen) {
+        IF_ASSERT_FAILED(info && info->leftParen() && info->rightParen()) {
             continue;
         }
 
-        leftParen->undoSetVisible(movedGroup.leftVisible);
-        rightParen->undoSetVisible(movedGroup.rightVisible);
-        leftParen->undoChangeProperty(Pid::OFFSET, movedGroup.leftOffset);
-        rightParen->undoChangeProperty(Pid::OFFSET, movedGroup.rightOffset);
+        EditParentheses::applyPairStateToNoteParenInfo(movedGroup.dstChord, info, movedGroup.state);
     }
 
     if (!newElements.empty()) {

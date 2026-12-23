@@ -32,6 +32,7 @@
 #include "../dom/chord.h"
 #include "../dom/engravingitem.h"
 #include "../dom/note.h"
+#include "../dom/parenthesis.h"
 #include "../dom/score.h"
 #include "../dom/select.h"
 #include "../dom/timesig.h"
@@ -92,6 +93,73 @@ static std::map<Chord*, std::set<Note*, NoteComparator> > getNotesByChord(const 
 
     return notesByChord;
 }
+}
+
+EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(const Parenthesis* paren)
+{
+    ParenthesisState state;
+    if (!paren) {
+        return state;
+    }
+    state.exists = true;
+    state.visible = paren->visible();
+    state.offset = paren->offset();
+    return state;
+}
+
+void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren) const
+{
+    if (!paren) {
+        return;
+    }
+    if (paren->generated()) {
+        for (EngravingObject* obj : paren->linkList()) {
+            Parenthesis* linkedParen = toParenthesis(obj);
+            linkedParen->setVisible(visible);
+            linkedParen->setOffset(offset);
+        }
+        return;
+    }
+
+    paren->undoSetVisible(visible);
+    paren->undoChangeProperty(Pid::OFFSET, offset);
+}
+
+EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::capture(const NoteParenthesisInfo* info)
+{
+    ParenthesisPairState state;
+    if (!info) {
+        return state;
+    }
+    if (const Parenthesis* anyParen = info->anyParen()) {
+        state.generated = anyParen->generated();
+    }
+    state.left = ParenthesisState::capture(info->leftParen());
+    state.right = ParenthesisState::capture(info->rightParen());
+    return state;
+}
+
+void EditParentheses::applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state)
+{
+    if (!chord || !info) {
+        return;
+    }
+
+    if (Parenthesis* leftParen = info->leftParen()) {
+        if (state.left.exists) {
+            state.left.applyPropertiesTo(leftParen);
+        } else {
+            EditChord::removeSingleChordParenthesis(chord, leftParen);
+        }
+    }
+
+    if (Parenthesis* rightParen = info->rightParen()) {
+        if (state.right.exists) {
+            state.right.applyPropertiesTo(rightParen);
+        } else {
+            EditChord::removeSingleChordParenthesis(chord, rightParen);
+        }
+    }
 }
 
 void EditParentheses::toggleParenthesesOnNotes(Transaction& tx, Score* score)

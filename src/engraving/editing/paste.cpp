@@ -53,6 +53,7 @@
 #include "../dom/measure.h"
 #include "../dom/measurerepeat.h"
 #include "../dom/note.h"
+#include "../dom/parenthesis.h"
 #include "../dom/part.h"
 #include "../dom/rest.h"
 #include "../dom/score.h"
@@ -300,16 +301,13 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
     std::vector<EngravingItem*> toSelect;
     std::unordered_set<const Chord*> foundChords;
 
-    // Parenthesis logic: group new notes by the left parenthesis (if any) of their old equivalent. Once all
-    // new notes have been created we can call cmdAddParentheses on each group then set their offset & visibility
+    // Parenthesis logic: group new notes by the parenthesis key of their old equivalent. Once all
+    // new notes have been created we can call addParenthesesToNotes on each group and restore their state.
     // Use a vector of pairs to preserve insertion order
     using NoteList = std::vector<Note*>;
     struct ParenGroup {
         NoteList notes;
-        bool leftVisible = true;
-        bool rightVisible = true;
-        PointF leftOffset;
-        PointF rightOffset;
+        EditParentheses::ParenthesisPairState state;
     };
     std::vector<std::pair<const Parenthesis*, ParenGroup> > parenEntries;
 
@@ -363,12 +361,8 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
         toSelect.push_back(newNote);
 
         const NoteParenthesisInfo* parenInfo = n->parenthesisInfo();
-        const Parenthesis* leftParen = parenInfo ? parenInfo->leftParen() : nullptr;
-        if (!leftParen) {
-            continue;
-        }
-        const Parenthesis* rightParen = parenInfo->rightParen();
-        IF_ASSERT_FAILED(rightParen) {
+        const Parenthesis* anyParen = parenInfo ? parenInfo->anyParen() : nullptr;
+        if (!anyParen) {
             continue;
         }
 
@@ -387,8 +381,8 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
         }
 
         auto search = std::find_if(parenEntries.begin(), parenEntries.end(),
-                                   [leftParen](const std::pair<const Parenthesis*, ParenGroup>& p) {
-            return p.first == leftParen;
+                                   [anyParen](const std::pair<const Parenthesis*, ParenGroup>& p) {
+            return p.first == anyParen;
         });
         if (search != parenEntries.end()) {
             NoteList& nl = search->second.notes;
@@ -398,36 +392,23 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
 
         ParenGroup group;
         group.notes = std::move(notesForParen);
-        group.leftVisible = leftParen->visible();
-        group.rightVisible = rightParen->visible();
-        group.leftOffset = leftParen->offset();
-        group.rightOffset = rightParen->offset();
-        parenEntries.emplace_back(leftParen, std::move(group));
+        group.state = EditParentheses::ParenthesisPairState::capture(parenInfo);
+        parenEntries.emplace_back(anyParen, std::move(group));
     }
 
     for (auto& [paren, group] : parenEntries) {
         EditParentheses::addParenthesesToNotes(tx, group.notes);
 
         // Restore the original parentheses' visibility and offset on each newly-created pair...
-        std::unordered_set<const Parenthesis*> processedParens;
+        std::unordered_set<const NoteParenthesisInfo*> processedGroups;
         for (Note* note : group.notes) {
             const NoteParenthesisInfo* newParenInfo = note->parenthesisInfo();
-            Parenthesis* newLeftParen = newParenInfo ? newParenInfo->leftParen() : nullptr;
-            if (!newLeftParen || muse::contains(processedParens, static_cast<const Parenthesis*>(newLeftParen))) {
+            if (!newParenInfo || muse::contains(processedGroups, newParenInfo)) {
                 continue;
             }
-            processedParens.insert(newLeftParen);
+            processedGroups.insert(newParenInfo);
 
-            newLeftParen->undoSetVisible(group.leftVisible);
-            newLeftParen->undoChangeProperty(Pid::OFFSET, group.leftOffset);
-
-            Parenthesis* newRightParen = newParenInfo->rightParen();
-            IF_ASSERT_FAILED(newRightParen) {
-                continue;
-            }
-
-            newRightParen->undoSetVisible(group.rightVisible);
-            newRightParen->undoChangeProperty(Pid::OFFSET, group.rightOffset);
+            EditParentheses::applyPairStateToNoteParenInfo(note->chord(), newParenInfo, group.state);
         }
     }
 
