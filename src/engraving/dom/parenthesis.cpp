@@ -36,6 +36,7 @@ Parenthesis::Parenthesis(const Parenthesis& p)
     : EngravingItem(p)
 {
     _direction = p._direction;
+    m_followParentColor = p.m_followParentColor;
 }
 
 PropertyValue Parenthesis::getProperty(Pid pid) const
@@ -43,6 +44,9 @@ PropertyValue Parenthesis::getProperty(Pid pid) const
     switch (pid) {
     case Pid::HORIZONTAL_DIRECTION:
         return direction();
+    case Pid::PLAY:
+    case Pid::SMALL:
+        return PropertyValue();
     default:
         return EngravingItem::getProperty(pid);
     }
@@ -54,6 +58,9 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
     case Pid::HORIZONTAL_DIRECTION:
         setDirection(v.value<DirectionH>());
         break;
+    case Pid::PLAY:
+    case Pid::SMALL:
+        return false;
     default:
         return EngravingItem::setProperty(pid, v);
     }
@@ -66,6 +73,9 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
     switch (pid) {
     case Pid::HORIZONTAL_DIRECTION:
         return DirectionH::LEFT;
+    case Pid::PLAY:
+    case Pid::SMALL:
+        return PropertyValue();
     default:
         return EngravingItem::propertyDefault(pid);
     }

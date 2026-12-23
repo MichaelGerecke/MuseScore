@@ -1108,10 +1108,18 @@ void EngravingItem::add(EngravingItem* e)
     switch (e->type()) {
     case ElementType::PARENTHESIS: {
         Parenthesis* p = toParenthesis(e);
-        p->setVisible(visible());
+        if (!visible()) {
+            p->setVisible(false);
+        }
         if (p->direction() == DirectionH::LEFT) {
+            if (m_leftParenthesis && m_leftParenthesis != p) {
+                delete m_leftParenthesis;
+            }
             m_leftParenthesis = p;
         } else if (p->direction() == DirectionH::RIGHT) {
+            if (m_rightParenthesis && m_rightParenthesis != p) {
+                delete m_rightParenthesis;
+            }
             m_rightParenthesis = p;
         }
         break;
@@ -2640,6 +2648,7 @@ void EngravingItem::setHasLeftParenthesis(bool v, bool addToLinked, bool generat
             paren->setTrack(track());
             paren->setDirection(DirectionH::LEFT);
             paren->setGenerated(generated);
+            paren->setVisible(visible());
 
             score()->undoAddElement(paren, addToLinked);
         }
@@ -2668,6 +2677,7 @@ void EngravingItem::setHasRightParenthesis(bool v, bool addToLinked, bool genera
             paren->setTrack(track());
             paren->setDirection(DirectionH::RIGHT);
             paren->setGenerated(generated);
+            paren->setVisible(visible());
 
             score()->undoAddElement(paren, addToLinked);
         }
