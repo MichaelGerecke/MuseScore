@@ -67,6 +67,7 @@ ParenthesisSettingsModel::ParenthesisSettingsModel(QObject* parent, const muse::
 {
     setModelType(PropertiesPanelModelType::TYPE_PARENTHESIS);
     setTitle(muse::qtrc("propertiespanel", "Parentheses"));
+    setIcon(muse::ui::IconCode::Code::BRACKET_PARENTHESES);
     createProperties();
 
     subscribeToSelectionChanged();
@@ -88,10 +89,46 @@ void ParenthesisSettingsModel::createProperties()
         onExtensionChanged(pid, newValue);
     });
     m_verticalExtension = buildPropertyItem(Pid::PARENTHESIS_TOP_EXTENSION);
+
+    auto buildRoundPropertyItem = [this](Pid pid) {
+        return buildPropertyItem(pid,
+                                 [this](const Pid propId, const QVariant& newValue) {
+            setPropertyValue(m_roundParentheses, propId, newValue);
+        },
+                                 nullptr,
+                                 [this](const Pid propId) {
+            resetPropertyValue(m_roundParentheses, propId);
+        });
+    };
+
+    auto buildBracketPropertyItem = [this](Pid pid) {
+        return buildPropertyItem(pid,
+                                 [this](const Pid propId, const QVariant& newValue) {
+            setPropertyValue(m_bracketParentheses, propId, newValue);
+        },
+                                 nullptr,
+                                 [this](const Pid propId) {
+            resetPropertyValue(m_bracketParentheses, propId);
+        });
+    };
+
+    m_midWidth = buildRoundPropertyItem(Pid::PARENTHESIS_MID_WIDTH);
+    m_endWidth = buildRoundPropertyItem(Pid::PARENTHESIS_END_WIDTH);
+    m_curvature = buildRoundPropertyItem(Pid::PARENTHESIS_CURVATURE);
+    m_bracketLineWidth = buildBracketPropertyItem(Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
+    m_bracketHookLen = buildBracketPropertyItem(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+}
+
+void ParenthesisSettingsModel::requestElements()
+{
+    PropertiesPanelAbstractModel::requestElements();
+    updateFilteredParentheses();
 }
 
 void ParenthesisSettingsModel::loadProperties()
 {
+    updateFilteredParentheses();
+
     loadPropertyItem(m_style);
     if (m_style) {
         // Show the direct reset button instead of the style-override menu ("Save as default style for score")
@@ -102,6 +139,12 @@ void ParenthesisSettingsModel::loadProperties()
     loadSyncPair();
     updateVerticalExtension();
     updateMinExtensions();
+
+    loadPropertyItem(m_midWidth, m_roundParentheses);
+    loadPropertyItem(m_endWidth, m_roundParentheses);
+    loadPropertyItem(m_curvature, m_roundParentheses);
+    loadPropertyItem(m_bracketLineWidth, m_bracketParentheses);
+    loadPropertyItem(m_bracketHookLen, m_bracketParentheses);
 }
 
 void ParenthesisSettingsModel::onNotationChanged(const PropertyIdSet& changedPropertyIdSet, const StyleIdSet& changedStyleIdSet)
@@ -112,16 +155,27 @@ void ParenthesisSettingsModel::onNotationChanged(const PropertyIdSet& changedPro
         return;
     }
 
+    PropertyIdSet effectiveChangedProperties = changedPropertyIdSet;
+    if (!changedStyleIdSet.empty()) {
+        const PropertyIdSet styleProperties = propertyIdSetFromStyleIdSet(changedStyleIdSet);
+        effectiveChangedProperties.insert(styleProperties.cbegin(), styleProperties.cend());
+    }
+
     static const PropertyIdSet MONITORED_PROPERTIES {
         Pid::HAS_PARENTHESES,
         Pid::PARENTHESIS_STYLE,
         Pid::PARENTHESIS_SYNC_PAIR,
         Pid::PARENTHESIS_TOP_EXTENSION,
-        Pid::PARENTHESIS_BOTTOM_EXTENSION
+        Pid::PARENTHESIS_BOTTOM_EXTENSION,
+        Pid::PARENTHESIS_MID_WIDTH,
+        Pid::PARENTHESIS_END_WIDTH,
+        Pid::PARENTHESIS_CURVATURE,
+        Pid::PARENTHESIS_BRACKET_LINE_WIDTH,
+        Pid::PARENTHESIS_BRACKET_HOOK_LEN
     };
 
     for (Pid pid : MONITORED_PROPERTIES) {
-        if (muse::contains(changedPropertyIdSet, pid)) {
+        if (muse::contains(effectiveChangedProperties, pid)) {
             loadProperties();
             return;
         }
@@ -137,6 +191,31 @@ void ParenthesisSettingsModel::subscribeToSelectionChanged()
                 updateMinExtensions();
             }
         }, muse::async::Asyncable::Mode::SetReplace);
+    }
+}
+
+void ParenthesisSettingsModel::updateFilteredParentheses()
+{
+    m_roundParentheses.clear();
+    m_bracketParentheses.clear();
+
+    for (EngravingItem* item : m_elementList) {
+        if (!item || !item->isParenthesis()) {
+            continue;
+        }
+        if (toParenthesis(item)->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+            m_bracketParentheses.push_back(item);
+        } else {
+            m_roundParentheses.push_back(item);
+        }
+    }
+
+    const bool hasRound = !m_roundParentheses.isEmpty();
+    const bool hasBracket = !m_bracketParentheses.isEmpty();
+    if (hasRound != m_hasRoundParentheses || hasBracket != m_hasBracketParentheses) {
+        m_hasRoundParentheses = hasRound;
+        m_hasBracketParentheses = hasBracket;
+        emit filteredParenthesesChanged();
     }
 }
 
@@ -410,4 +489,39 @@ double ParenthesisSettingsModel::minTopExtension() const
 double ParenthesisSettingsModel::minBottomExtension() const
 {
     return m_minBottomExtension;
+}
+
+bool ParenthesisSettingsModel::hasRoundParentheses() const
+{
+    return m_hasRoundParentheses;
+}
+
+bool ParenthesisSettingsModel::hasBracketParentheses() const
+{
+    return m_hasBracketParentheses;
+}
+
+PropertyItem* ParenthesisSettingsModel::midWidth() const
+{
+    return m_midWidth;
+}
+
+PropertyItem* ParenthesisSettingsModel::endWidth() const
+{
+    return m_endWidth;
+}
+
+PropertyItem* ParenthesisSettingsModel::curvature() const
+{
+    return m_curvature;
+}
+
+PropertyItem* ParenthesisSettingsModel::bracketLineWidth() const
+{
+    return m_bracketLineWidth;
+}
+
+PropertyItem* ParenthesisSettingsModel::bracketHookLen() const
+{
+    return m_bracketHookLen;
 }

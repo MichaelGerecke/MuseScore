@@ -46,6 +46,15 @@ class ParenthesisSettingsModel : public PropertiesPanelAbstractModel
     Q_PROPERTY(double minTopExtension READ minTopExtension NOTIFY minExtensionsChanged)
     Q_PROPERTY(double minBottomExtension READ minBottomExtension NOTIFY minExtensionsChanged)
 
+    Q_PROPERTY(bool hasRoundParentheses READ hasRoundParentheses NOTIFY filteredParenthesesChanged)
+    Q_PROPERTY(bool hasBracketParentheses READ hasBracketParentheses NOTIFY filteredParenthesesChanged)
+
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * midWidth READ midWidth CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * endWidth READ endWidth CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * curvature READ curvature CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * bracketLineWidth READ bracketLineWidth CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * bracketHookLen READ bracketHookLen CONSTANT)
+
 public:
     explicit ParenthesisSettingsModel(QObject* parent, const muse::modularity::ContextPtr& iocCtx, IElementRepositoryService* repository);
 
@@ -57,18 +66,30 @@ public:
     double minTopExtension() const;
     double minBottomExtension() const;
 
+    bool hasRoundParentheses() const;
+    bool hasBracketParentheses() const;
+
+    PropertyItem* midWidth() const;
+    PropertyItem* endWidth() const;
+    PropertyItem* curvature() const;
+    PropertyItem* bracketLineWidth() const;
+    PropertyItem* bracketHookLen() const;
+
     Q_INVOKABLE void resetVerticalExtension();
 
 signals:
     void minExtensionsChanged();
+    void filteredParenthesesChanged();
 
 private:
     void createProperties() override;
+    void requestElements() override;
     void loadProperties() override;
     void onNotationChanged(const mu::engraving::PropertyIdSet& changedPropertyIdSet,
                            const mu::engraving::StyleIdSet& changedStyleIdSet) override;
 
     void subscribeToSelectionChanged();
+    void updateFilteredParentheses();
     std::vector<mu::engraving::Parenthesis*> pairedParentheses() const;
     void loadSyncPair();
     void onSyncPairChanged(const QVariant& newValue);
@@ -81,6 +102,17 @@ private:
     PropertyItem* m_topExtension = nullptr;
     PropertyItem* m_bottomExtension = nullptr;
     PropertyItem* m_verticalExtension = nullptr;
+
+    PropertyItem* m_midWidth = nullptr;
+    PropertyItem* m_endWidth = nullptr;
+    PropertyItem* m_curvature = nullptr;
+    PropertyItem* m_bracketLineWidth = nullptr;
+    PropertyItem* m_bracketHookLen = nullptr;
+
+    QList<mu::engraving::EngravingItem*> m_roundParentheses;
+    QList<mu::engraving::EngravingItem*> m_bracketParentheses;
+    bool m_hasRoundParentheses = false;
+    bool m_hasBracketParentheses = false;
 
     double m_minTopExtension = -99.99;
     double m_minBottomExtension = -99.99;

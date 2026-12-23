@@ -354,6 +354,8 @@ qt_add_qml_module(propertiespanel_qml
         notation/notes/NoteSettings.qml
         notation/notes/stems/StemSettings.qml
         notation/ornaments/OrnamentSettings.qml
+        notation/parentheses/BracketGeometrySection.qml
+        notation/parentheses/ParenthesisGeometrySection.qml
         notation/parentheses/ParenthesisSettings.qml
         notation/playcounttext/PlayCountSettings.qml
         notation/rests/beams/RestBeamSettings.qml

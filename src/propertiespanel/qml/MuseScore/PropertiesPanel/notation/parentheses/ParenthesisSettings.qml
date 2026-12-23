@@ -22,6 +22,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Layouts
 
 import Muse.Ui
 import Muse.UiComponents
@@ -36,6 +37,10 @@ Column {
 
     property NavigationPanel navigationPanel: null
     property int navigationRowStart: 1
+
+    readonly property bool isUniformRound: Boolean(root.model) && root.model.hasRoundParentheses && !root.model.hasBracketParentheses
+    readonly property bool isUniformBracket: Boolean(root.model) && !root.model.hasRoundParentheses && root.model.hasBracketParentheses
+    readonly property bool isMixedStyle: Boolean(root.model) && root.model.hasRoundParentheses && root.model.hasBracketParentheses
 
     objectName: "ParenthesisSettings"
 
@@ -173,6 +178,119 @@ Column {
                 onValueEdited: function(newValue) {
                     if (root.model && root.model.bottomExtension) {
                         root.model.bottomExtension.value = newValue
+                    }
+                }
+            }
+        }
+    }
+
+    ExpandableBlank {
+        id: showMoreSection
+
+        isExpanded: false
+        visible: root.isUniformRound || root.isUniformBracket || root.isMixedStyle
+        width: parent.width
+
+        title: isExpanded ? qsTrc("propertiespanel", "Show less") : qsTrc("propertiespanel", "Show more")
+
+        navigation.name: "ParenthesisAdvancedSettings"
+        navigation.panel: root.navigationPanel
+        navigation.row: verticalExtension.navigationRowEnd + 1
+
+        contentItemComponent: Item {
+            width: parent ? parent.width : 0
+            implicitHeight: root.isUniformRound ? inlineRoundSection.implicitHeight
+                            : (root.isUniformBracket ? inlineBracketSection.implicitHeight
+                               : (root.isMixedStyle ? mixedStyleButtons.implicitHeight : 0))
+            height: implicitHeight
+
+            ParenthesisGeometrySection {
+                id: inlineRoundSection
+                visible: root.isUniformRound
+
+                width: parent.width
+                model: root.model
+                navigationPanel: root.navigationPanel
+                navigationRowStart: showMoreSection.navigation.row + 1
+            }
+
+            BracketGeometrySection {
+                id: inlineBracketSection
+                visible: root.isUniformBracket
+
+                width: parent.width
+                model: root.model
+                navigationPanel: root.navigationPanel
+                navigationRowStart: showMoreSection.navigation.row + 1
+            }
+
+            GridLayout {
+                id: mixedStyleButtons
+                visible: root.isMixedStyle
+
+                width: parent.width
+                columns: 2
+                columnSpacing: 4
+
+                onVisibleChanged: {
+                    if (!visible) {
+                        roundOverlayButton.close()
+                        bracketOverlayButton.close()
+                    }
+                }
+
+                Component.onDestruction: {
+                    roundOverlayButton.close()
+                    bracketOverlayButton.close()
+                }
+
+                PropertiesPanelPopupButton {
+                    id: roundOverlayButton
+
+                    popupAvailableWidth: mixedStyleButtons.width
+                    text: qsTrc("propertiespanel", "Parentheses", "parenthesis style")
+                    icon: IconCode.BRACKET_PARENTHESES
+
+                    navigation.name: "ParenthesisGeometryPopup"
+                    navigation.panel: root.navigationPanel
+                    navigation.row: showMoreSection.navigation.row + 1
+
+                    onClicked: {
+                        if (bracketOverlayButton.isOpened) {
+                            bracketOverlayButton.close()
+                        }
+                    }
+
+                    popupContent: ParenthesisGeometrySection {
+                        width: parent ? parent.width : 0
+                        model: root.model
+                        navigationPanel: roundOverlayButton.popupNavigationPanel
+                        navigationRowStart: 1
+                    }
+                }
+
+                PropertiesPanelPopupButton {
+                    id: bracketOverlayButton
+
+                    popupAvailableWidth: mixedStyleButtons.width
+                    text: qsTrc("propertiespanel", "Brackets", "parenthesis style")
+                    icon: IconCode.BRACKET_PARENTHESES_SQUARE
+
+                    navigation.name: "BracketGeometryPopup"
+                    navigation.panel: root.navigationPanel
+                    navigation.row: showMoreSection.navigation.row + 2
+
+                    onClicked: {
+                        if (roundOverlayButton.isOpened) {
+                            roundOverlayButton.close()
+                        }
+                    }
+
+                    popupContent: BracketGeometrySection {
+                        width: parent ? parent.width : 0
+                        model: root.model
+                        navigationPanel: bracketOverlayButton.popupNavigationPanel
+                        navigationRowStart: 1
                     }
                 }
             }
