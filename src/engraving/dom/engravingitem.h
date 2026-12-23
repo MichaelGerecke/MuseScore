@@ -81,6 +81,9 @@ typedef std::shared_ptr<AccessibleItem> AccessibleItemPtr;
 enum class Pid : short;
 class StaffType;
 
+class ParenthesisGroup;
+using ParenthesisGroupList = std::vector<ParenthesisGroup*>;
+
 //---------------------------------------------------------
 //   ElementFlag
 //---------------------------------------------------------
@@ -504,6 +507,17 @@ public:
     Parenthesis* rightParen() const { return m_rightParenthesis; }
     void setLeftParen(Parenthesis* paren) { m_leftParenthesis = paren; }
     void setRightParen(Parenthesis* paren) { m_rightParenthesis = paren; }
+
+    virtual const ParenthesisGroupList* parenthesisGroups() const { return nullptr; }
+    virtual void addParenthesisGroup(ParenthesisGroup* group);
+    virtual void removeParenthesisGroup(const ParenthesisGroup* group);
+
+    const ParenthesisGroup* findParenthesisGroupForItem(const EngravingItem* item) const;
+    const ParenthesisGroup* findParenthesisGroup(const Parenthesis* paren) const;
+    ParenthesisGroup* findParenthesisGroup(const Parenthesis* paren);
+    void addElementToParenthesisGroup(EngravingItem* item, const Parenthesis* paren);
+    void removeElementFromParenthesisGroup(EngravingItem* item, const Parenthesis* paren);
+    const ParenthesisGroup* elementParenthesisGroup() const;
 
     struct BarBeat
     {

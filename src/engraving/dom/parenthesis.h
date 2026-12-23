@@ -66,4 +66,40 @@ public:
 private:
     bool m_followParentColor = false;
 };
+
+class ParenthesisGroup
+{
+    OBJECT_ALLOCATOR(engraving, ParenthesisGroup)
+
+public:
+    ParenthesisGroup(Parenthesis* leftParen, Parenthesis* rightParen, std::vector<EngravingItem*> elements);
+    ~ParenthesisGroup();
+
+    Parenthesis* leftParen() const { return m_leftParen; }
+    Parenthesis* rightParen() const { return m_rightParen; }
+    Parenthesis* anyParen() const { return m_leftParen ? m_leftParen : m_rightParen; }
+    bool hasParen(const Parenthesis* paren) const { return paren && (paren == m_leftParen || paren == m_rightParen); }
+    void setLeftParen(Parenthesis* paren) { m_leftParen = paren; }
+    void setRightParen(Parenthesis* paren) { m_rightParen = paren; }
+
+    ParenthesesMode parenthesesMode() const;
+
+    const std::vector<EngravingItem*>& elements() const { return m_elements; }
+    bool contains(const EngravingItem* item) const;
+    bool hasVisibleElements(const EngravingItem* ignoreItem = nullptr) const;
+    bool empty() const { return m_elements.empty(); }
+    size_t size() const { return m_elements.size(); }
+
+    void insertElement(EngravingItem* item);
+    void removeElement(EngravingItem* item);
+
+    static bool elementIsBefore(const EngravingItem* a, const EngravingItem* b);
+
+private:
+    Parenthesis* m_leftParen = nullptr;
+    Parenthesis* m_rightParen = nullptr;
+    std::vector<EngravingItem*> m_elements;
+};
+
+using ParenthesisGroupList = std::vector<ParenthesisGroup*>;
 } // namespace engraving

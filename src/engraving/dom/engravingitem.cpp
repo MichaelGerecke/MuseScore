@@ -2618,6 +2618,10 @@ void EngravingItem::setParenthesesMode(const ParenthesesMode& v, bool addToLinke
 
 ParenthesesMode EngravingItem::parenthesesMode() const
 {
+    if (const ParenthesisGroup* group = elementParenthesisGroup()) {
+        return group->parenthesesMode();
+    }
+
     ParenthesesMode p = ParenthesesMode::NONE;
     if (m_leftParenthesis) {
         p |= ParenthesesMode::LEFT;
@@ -2627,6 +2631,92 @@ ParenthesesMode EngravingItem::parenthesesMode() const
     }
 
     return p;
+}
+
+const ParenthesisGroup* EngravingItem::findParenthesisGroupForItem(const EngravingItem* item) const
+{
+    const ParenthesisGroupList* groups = parenthesisGroups();
+    if (!groups || !item) {
+        return nullptr;
+    }
+
+    for (const ParenthesisGroup* group : *groups) {
+        if (group && group->contains(item)) {
+            return group;
+        }
+    }
+
+    return nullptr;
+}
+
+const ParenthesisGroup* EngravingItem::findParenthesisGroup(const Parenthesis* paren) const
+{
+    const ParenthesisGroupList* groups = parenthesisGroups();
+    if (!groups || !paren) {
+        return nullptr;
+    }
+
+    for (const ParenthesisGroup* group : *groups) {
+        if (group && group->hasParen(paren)) {
+            return group;
+        }
+    }
+
+    return nullptr;
+}
+
+ParenthesisGroup* EngravingItem::findParenthesisGroup(const Parenthesis* paren)
+{
+    const ParenthesisGroupList* groups = parenthesisGroups();
+    if (!groups || !paren) {
+        return nullptr;
+    }
+
+    for (ParenthesisGroup* group : *groups) {
+        if (group && group->hasParen(paren)) {
+            return group;
+        }
+    }
+
+    return nullptr;
+}
+
+void EngravingItem::addParenthesisGroup(ParenthesisGroup* group)
+{
+    LOGD("EngravingItem::addParenthesisGroup: unsupported on <%s>", typeName());
+    delete group;
+}
+
+void EngravingItem::removeParenthesisGroup(const ParenthesisGroup*)
+{
+    LOGD("EngravingItem::removeParenthesisGroup: unsupported on <%s>", typeName());
+}
+
+void EngravingItem::addElementToParenthesisGroup(EngravingItem* item, const Parenthesis* paren)
+{
+    if (ParenthesisGroup* group = findParenthesisGroup(paren)) {
+        group->insertElement(item);
+    }
+}
+
+void EngravingItem::removeElementFromParenthesisGroup(EngravingItem* item, const Parenthesis* paren)
+{
+    if (ParenthesisGroup* group = findParenthesisGroup(paren)) {
+        group->removeElement(item);
+    }
+}
+
+const ParenthesisGroup* EngravingItem::elementParenthesisGroup() const
+{
+    for (const EngravingItem* owner = ownershipParentItem(); owner; owner = owner->ownershipParentItem()) {
+        if (const ParenthesisGroup* group = owner->findParenthesisGroupForItem(this)) {
+            return group;
+        }
+        if (owner->isMeasure()) {
+            break;
+        }
+    }
+    return nullptr;
 }
 
 void EngravingItem::setHasLeftParenthesis(bool v, bool addToLinked, bool generated)
@@ -2779,12 +2869,26 @@ void EngravingItem::setSelected(bool f)
 
 void EngravingItem::setVisible(bool f)
 {
+    const bool visibilityChanged = visible() != f;
+    const ParenthesisGroup* group = visibilityChanged && !isNote() ? elementParenthesisGroup() : nullptr;
+    const bool hadOtherVisibleElements = group ? group->hasVisibleElements(this) : false;
+
     setFlag(ElementFlag::INVISIBLE, !f);
     if (m_leftParenthesis) {
         m_leftParenthesis->setVisible(f);
     }
     if (m_rightParenthesis) {
         m_rightParenthesis->setVisible(f);
+    }
+
+    // Hide group parentheses once all grouped elements are hidden/show them when one becomes visible again
+    if (group && !hadOtherVisibleElements) {
+        if (group->leftParen()) {
+            group->leftParen()->setVisible(f);
+        }
+        if (group->rightParen()) {
+            group->rightParen()->setVisible(f);
+        }
     }
 }
 
