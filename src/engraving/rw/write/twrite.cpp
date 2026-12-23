@@ -691,16 +691,68 @@ void TWrite::writeItemProperties(const EngravingItem* item, XmlWriter& xml, Writ
     writeProperty(item, xml, Pid::APPEARANCE_LINKED_TO_MASTER);
     writeProperty(item, xml, Pid::EXCLUDE_FROM_OTHER_PARTS);
 
-    bool leftGenerated = item->leftParen() && item->leftParen()->generated();
-    bool rightGenerated = item->rightParen() && item->rightParen()->generated();
-    if (!leftGenerated || !rightGenerated) {
-        writeProperty(item, xml, Pid::HAS_PARENTHESES);
+    // Grouped items write their parentheses via <ParenGroup> on the group owner instead
+    if (!item->elementParenthesisGroup()) {
+        bool leftGenerated = item->leftParen() && item->leftParen()->generated();
+        bool rightGenerated = item->rightParen() && item->rightParen()->generated();
+        if (!leftGenerated || !rightGenerated) {
+            writeProperty(item, xml, Pid::HAS_PARENTHESES);
+        }
+        if (item->leftParen() && !item->leftParen()->generated()) {
+            writeItem(item->leftParen(), xml, ctx);
+        }
+        if (item->rightParen() && !item->rightParen()->generated()) {
+            writeItem(item->rightParen(), xml, ctx);
+        }
     }
-    if (item->leftParen() && !item->leftParen()->generated()) {
-        writeItem(item->leftParen(), xml, ctx);
+}
+
+void TWrite::writeParenGroups(const EngravingItem* item, XmlWriter& xml, WriteContext& ctx)
+{
+    const ParenthesisGroupList* groups = item ? item->parenthesisGroups() : nullptr;
+    if (!groups) {
+        return;
     }
-    if (item->rightParen() && !item->rightParen()->generated()) {
-        writeItem(item->rightParen(), xml, ctx);
+
+    for (const ParenthesisGroup* group : *groups) {
+        if (!group || group->empty()) {
+            continue;
+        }
+        if ((group->leftParen() && !ctx.canWrite(group->leftParen()))
+            || (group->rightParen() && !ctx.canWrite(group->rightParen()))) {
+            continue;
+        }
+
+        std::vector<const EngravingItem*> writableElements;
+        writableElements.reserve(group->size());
+        for (const EngravingItem* el : group->elements()) {
+            if (el && ctx.canWrite(el)) {
+                writableElements.push_back(el);
+            }
+        }
+        if (writableElements.empty()) {
+            continue;
+        }
+
+        xml.startElement("ParenGroup");
+
+        if (group->leftParen()) {
+            write(group->leftParen(), xml, ctx);
+        }
+        if (group->rightParen()) {
+            write(group->rightParen(), xml, ctx);
+        }
+
+        xml.startElement("Elements");
+        for (const EngravingItem* el : writableElements) {
+            EID elemEID = el->eid();
+            if (!elemEID.isValid()) {
+                elemEID = el->assignNewEID();
+            }
+            xml.tag("ElementEID", elemEID.toStdString());
+        }
+        xml.endElement();
+        xml.endElement();
     }
 }
 
@@ -1200,6 +1252,10 @@ void TWrite::write(const Chord* item, XmlWriter& xml, WriteContext& ctx)
         }
         writeItem(e, xml, ctx);
     }
+
+    // Write after child items so their EIDs are already registered
+    writeParenGroups(item, xml, ctx);
+
     xml.endElement();
 }
 

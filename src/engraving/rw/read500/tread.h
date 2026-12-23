@@ -420,6 +420,7 @@ private:
     static String lineBreakFromTag(const String& str);
 
     static void readNoteParenGroup(Chord* ch, XmlReader& e, ReadContext& ctx);
+    static void readParenGroup(EngravingItem* owner, XmlReader& e, ReadContext& ctx);
 
     static bool readProperties(StaffLabel& item, XmlReader& xml);
     static bool readProperties(InstrumentLabel& item, XmlReader& xml);

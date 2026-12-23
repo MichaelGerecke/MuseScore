@@ -586,6 +586,8 @@ bool TRead::readItemProperties(EngravingItem* item, XmlReader& e, ReadContext& c
         TRead::read(p, e, ctx);
         p->setTrack(ctx.track());
         item->add(p);
+    } else if (tag == "ParenGroup") {
+        readParenGroup(item, e, ctx);
     } else {
         return false;
     }
@@ -3871,6 +3873,82 @@ void TRead::readNoteParenGroup(Chord* ch, XmlReader& e, ReadContext& ctx)
 
     NoteParenthesisInfo* noteParenInfo = new NoteParenthesisInfo(leftParen, rightParen, notes);
     ch->addNoteParenthesisInfo(noteParenInfo);
+}
+
+void TRead::readParenGroup(EngravingItem* owner, XmlReader& e, ReadContext& ctx)
+{
+    Parenthesis* leftParen = nullptr;
+    Parenthesis* rightParen = nullptr;
+    std::vector<EngravingItem*> elements;
+
+    while (e.readNextStartElement()) {
+        const AsciiStringView t(e.name());
+
+        if (t == "Parenthesis") {
+            Parenthesis* paren = Factory::createParenthesis(owner);
+            TRead::read(paren, e, ctx);
+            paren->setTrack(ctx.track());
+
+            if (paren->direction() == DirectionH::LEFT) {
+                delete leftParen;
+                leftParen = paren;
+            } else {
+                delete rightParen;
+                rightParen = paren;
+            }
+        } else if (t == "Elements") {
+            while (e.readNextStartElement()) {
+                const AsciiStringView elemTag(e.name());
+                if (elemTag == "ElementEID") {
+                    AsciiStringView s = e.readAsciiText();
+                    EID eid = EID::fromStdString(s);
+                    IF_ASSERT_FAILED(eid.isValid()) {
+                        continue;
+                    }
+                    if (ctx.pasteMode()) {
+                        eid = ctx.resolvePastedEID(eid);
+                    }
+                    EIDRegister* eidRegister = ctx.score()->masterScore()->eidRegister();
+                    EngravingObject* obj = eidRegister->itemFromEID(eid);
+                    if (!obj || !obj->isEngravingItem()) {
+                        LOGW() << "ParenGroup ElementEID not found or not an EngravingItem: " << eid.toStdString();
+                        continue;
+                    }
+                    elements.push_back(toEngravingItem(obj));
+                } else {
+                    e.unknown();
+                }
+            }
+        } else {
+            e.unknown();
+        }
+    }
+
+    if (!owner || elements.empty() || !owner->parenthesisGroups()) {
+        delete leftParen;
+        delete rightParen;
+        return;
+    }
+
+    elements.erase(std::remove_if(elements.begin(), elements.end(), [owner](const EngravingItem* el) {
+        return !el || owner->findParenthesisGroupForItem(el) != nullptr;
+    }), elements.end());
+
+    if (elements.empty()) {
+        delete leftParen;
+        delete rightParen;
+        return;
+    }
+
+    if (!leftParen && !rightParen) {
+        leftParen = Factory::createParenthesis(owner);
+        leftParen->setTrack(ctx.track());
+        rightParen = Factory::createParenthesis(owner);
+        rightParen->setDirection(DirectionH::RIGHT);
+        rightParen->setTrack(ctx.track());
+    }
+
+    owner->addParenthesisGroup(new ParenthesisGroup(leftParen, rightParen, std::move(elements)));
 }
 
 bool TRead::readProperties(Spanner* s, XmlReader& e, ReadContext& ctx)
