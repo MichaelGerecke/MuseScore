@@ -29,45 +29,81 @@
 #include <set>
 
 #include "engraving/dom/accidental.h"
+#include "engraving/dom/ambitus.h"
 #include "engraving/dom/arpeggio.h"
 #include "engraving/dom/articulation.h"
+#include "engraving/dom/bagpembell.h"
 #include "engraving/dom/barline.h"
 #include "engraving/dom/beam.h"
 #include "engraving/dom/box.h"
 #include "engraving/dom/breath.h"
+#include "engraving/dom/capo.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/chordbracket.h"
+#include "engraving/dom/chordline.h"
 #include "engraving/dom/clef.h"
 #include "engraving/dom/dynamic.h"
+#include "engraving/dom/excerpt.h"
+#include "engraving/dom/expression.h"
 #include "engraving/dom/factory.h"
 #include "engraving/dom/fermata.h"
+#include "engraving/dom/figuredbass.h"
+#include "engraving/dom/fingering.h"
 #include "engraving/dom/fret.h"
+#include "engraving/dom/guitarbend.h"
+#include "engraving/dom/hairpin.h"
+#include "engraving/dom/hammeronpulloff.h"
 #include "engraving/dom/harmony.h"
+#include "engraving/dom/harppedaldiagram.h"
 #include "engraving/dom/hook.h"
+#include "engraving/dom/instrchange.h"
+#include "engraving/dom/instrumentname.h"
+#include "engraving/dom/jump.h"
 #include "engraving/dom/keysig.h"
+#include "engraving/dom/layoutbreak.h"
+#include "engraving/dom/lyrics.h"
+#include "engraving/dom/marker.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/measurenumber.h"
+#include "engraving/dom/measurerepeat.h"
 #include "engraving/dom/mmrest.h"
+#include "engraving/dom/mmrestrange.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/notedot.h"
 #include "engraving/dom/ornament.h"
 #include "engraving/dom/parenthesis.h"
 #include "engraving/dom/part.h"
+#include "engraving/dom/playcounttext.h"
+#include "engraving/dom/playtechannotation.h"
+#include "engraving/dom/rehearsalmark.h"
 #include "engraving/dom/rest.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/sig.h"
+#include "engraving/dom/soundflag.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftext.h"
+#include "engraving/dom/stavesharinglabel.h"
 #include "engraving/dom/stem.h"
+#include "engraving/dom/sticking.h"
+#include "engraving/dom/stringtunings.h"
+#include "engraving/dom/symbol.h"
 #include "engraving/dom/system.h"
+#include "engraving/dom/systemtext.h"
 #include "engraving/dom/tapping.h"
 #include "engraving/dom/tempotext.h"
+#include "engraving/dom/text.h"
 #include "engraving/dom/timesig.h"
+#include "engraving/dom/tremolosinglechord.h"
 #include "engraving/dom/tremolotwochord.h"
 #include "engraving/dom/trill.h"
+#include "engraving/dom/tripletfeel.h"
+#include "engraving/dom/tuplet.h"
 
 #include "engraving/editing/addremoveelement.h"
 #include "engraving/editing/editdata.h"
 #include "engraving/editing/editparentheses.h"
+#include "engraving/editing/editpart.h"
 #include "engraving/editing/editvoice.h"
 #include "engraving/editing/paste.h"
 #include "engraving/editing/transaction/transaction.h"
@@ -4735,7 +4771,7 @@ TEST_F(Engraving_ParenthesesTests, palettePrototypeFilteringAndGhostLayout)
         { ElementType::ACCIDENTAL, { SymId::accidentalSharp } },
         { ElementType::CLEF, { SymId::gClef } },
         { ElementType::TIMESIG, { SymId::timeSig4, SymId::timeSig4 } },
-        { ElementType::KEYSIG, { SymId::accidentalSharp, SymId::accidentalSharp } },
+        { ElementType::KEYSIG, { SymId::accidentalSharp, SymId::accidentalSharp, SymId::accidentalSharp } },
         { ElementType::ARTICULATION, { SymId::articAccentAbove } },
         { ElementType::FERMATA, { SymId::fermataAbove } },
         { ElementType::ORNAMENT, { SymId::ornamentTurn } },
@@ -4767,7 +4803,9 @@ TEST_F(Engraving_ParenthesesTests, palettePrototypeFilteringAndGhostLayout)
                 EXPECT_LT(ghosts[0].pos.y(), ghosts[1].pos.y());
             } else if (gc.targetType == ElementType::KEYSIG) {
                 EXPECT_LT(ghosts[0].pos.x(), ghosts[1].pos.x());
+                EXPECT_LT(ghosts[1].pos.x(), ghosts[2].pos.x());
                 EXPECT_LT(ghosts[0].pos.y(), ghosts[1].pos.y());
+                EXPECT_LT(ghosts[2].pos.y(), ghosts[0].pos.y());
             }
         }
     }
@@ -4937,4 +4975,637 @@ TEST_F(Engraving_ParenthesesTests, supportsSmuflSymbolMatrix)
     }) {
         expectHostSmuflSupport(host, false);
     }
+}
+
+TEST_F(Engraving_ParenthesesTests, keySigLineStartNoGapBehindFirstNote)
+{
+    // Regression test for Bug 2: parenthesizing a KeySig at the start of system 1 or system 2
+    // must not leak its Parenthesis shapes into the first ChordRest segment's staffShape.
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    LayoutBreak* lineBreak = Factory::createLayoutBreak(m1);
+    lineBreak->setLayoutBreakType(LayoutBreakType::LINE);
+    m1->add(lineBreak);
+
+    score->setNoteRest(m1->first(SegmentType::ChordRest), 0, NoteVal(60), Fraction(1, 4));
+    score->setNoteRest(m1->findSegment(SegmentType::ChordRest, m1->tick() + Fraction(1, 4)), 0, NoteVal(62), Fraction(1, 4));
+    score->setNoteRest(m2->first(SegmentType::ChordRest), 0, NoteVal(64), Fraction(1, 4));
+    score->setNoteRest(m2->findSegment(SegmentType::ChordRest, m2->tick() + Fraction(1, 4)), 0, NoteVal(65), Fraction(1, 4));
+
+    Segment* m1KsSeg = m1->getSegment(SegmentType::KeySig, m1->tick());
+    KeySig* m1Ks = m1KsSeg->element(0) ? toKeySig(m1KsSeg->element(0)) : nullptr;
+    if (!m1Ks) {
+        m1Ks = Factory::createKeySig(m1KsSeg);
+        m1Ks->setTrack(0);
+        m1KsSeg->add(m1Ks);
+    }
+    m1Ks->setKey(Key::F_S);
+    score->staff(0)->setKey(m1->tick(), m1Ks->keySigEvent());
+    score->doLayout();
+
+    ASSERT_NE(m1->system(), m2->system());
+
+    auto measureFirstNoteGap = [](Measure* m) -> double {
+        Chord* c1 = m->findChord(m->tick(), 0);
+        Chord* c2 = m->findChord(m->tick() + Fraction(1, 4), 0);
+        if (!c1 || !c2) {
+            return -1.0;
+        }
+        return c2->pagePos().x() - c1->pagePos().x();
+    };
+
+    const double gapM1Before = measureFirstNoteGap(m1);
+    const double gapM2Before = measureFirstNoteGap(m2);
+    ASSERT_GT(gapM1Before, 0.0);
+    ASSERT_GT(gapM2Before, 0.0);
+
+    Segment* ksSeg1 = m1->findSegment(SegmentType::KeySig, m1->tick());
+    Segment* ksSeg2 = m2->findSegment(SegmentType::KeySig, m2->tick());
+    ASSERT_TRUE(ksSeg1 && ksSeg2);
+    KeySig* ks1 = toKeySig(ksSeg1->element(0));
+    KeySig* ks2 = toKeySig(ksSeg2->element(0));
+    ASSERT_TRUE(ks1 && ks2);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize line-start KeySigs"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { ks1, ks2 });
+    });
+    score->doLayout();
+
+    for (auto [m, ks, gapBefore] : { std::tuple { m1, ks1, gapM1Before }, std::tuple { m2, ks2, gapM2Before } }) {
+        const ParenthesisGroup* grp = ks->elementParenthesisGroup();
+        ASSERT_TRUE(grp && grp->leftParen() && grp->rightParen());
+
+        Segment* firstCR = m->first(SegmentType::ChordRest);
+        ASSERT_TRUE(firstCR);
+        for (const ShapeElement& se : firstCR->staffShape(0).elements()) {
+            EXPECT_NE(se.item(), grp->leftParen());
+            EXPECT_NE(se.item(), grp->rightParen());
+        }
+
+        const double gapAfter = measureFirstNoteGap(m);
+        EXPECT_LE(gapAfter, gapBefore + 0.5 * ks->spatium());
+
+        Chord* firstChord = m->findChord(m->tick(), 0);
+        ASSERT_TRUE(firstChord && !firstChord->notes().empty());
+        const RectF ksRPage = grp->rightParen()->ldata()->bbox().translated(grp->rightParen()->pagePos());
+        const RectF notePage = firstChord->notes().front()->ldata()->bbox().translated(firstChord->notes().front()->pagePos());
+        EXPECT_LT(ksRPage.right(), notePage.left());
+    }
+}
+
+TEST_F(Engraving_ParenthesesTests, palettePrototypeScalingForFullStaffTargets)
+{
+    // Regression test for Bug 3: KeySig, TimeSig, and BarLine palette prototypes scale up
+    // to match ~4sp full-staff palette symbols while compact targets stay ~2sp.
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    rendering::score::LayoutContext ctx(score.get());
+    const double sp = score->style().spatium();
+
+    auto layoutProto = [&](ElementType targetType, ParenthesisStyle style) {
+        std::unique_ptr<Parenthesis> proto(Factory::createParenthesis(score->dummy()));
+        proto->setPaletteMode(ParenthesesMode::BOTH);
+        proto->setPaletteTargetType(targetType);
+        proto->setParenthesisStyle(style);
+        rendering::score::ParenthesisLayout::layoutPaletteParenthesis(proto.get(), proto->mutldata(), ctx);
+        return proto;
+    };
+
+    for (ParenthesisStyle style : { ParenthesisStyle::PARENTHESIS, ParenthesisStyle::BRACKET }) {
+        for (ElementType tallType : { ElementType::KEYSIG, ElementType::TIMESIG, ElementType::BAR_LINE }) {
+            auto proto = layoutProto(tallType, style);
+            EXPECT_GE(proto->ldata()->bbox().height(), 3.5 * sp);
+            const auto& ghosts = proto->ldata()->paletteGhostSymbols.value();
+            if (tallType == ElementType::KEYSIG) {
+                ASSERT_EQ(ghosts.size(), 3u);
+                EXPECT_EQ(ghosts[0].symId, SymId::accidentalSharp);
+                EXPECT_EQ(ghosts[1].symId, SymId::accidentalSharp);
+                EXPECT_EQ(ghosts[2].symId, SymId::accidentalSharp);
+            } else if (tallType == ElementType::TIMESIG) {
+                ASSERT_EQ(ghosts.size(), 2u);
+                EXPECT_EQ(ghosts[0].symId, SymId::timeSig4);
+                EXPECT_EQ(ghosts[1].symId, SymId::timeSig4);
+            } else {
+                EXPECT_TRUE(ghosts.empty());
+            }
+        }
+
+        for (ElementType compactType : { ElementType::NOTE, ElementType::ORNAMENT }) {
+            auto proto = layoutProto(compactType, style);
+            EXPECT_GE(proto->ldata()->bbox().height(), 1.8 * sp);
+            EXPECT_LE(proto->ldata()->bbox().height(), 2.5 * sp);
+        }
+
+        for (ElementType mediumType : { ElementType::ACCIDENTAL, ElementType::DYNAMIC }) {
+            auto proto = layoutProto(mediumType, style);
+            EXPECT_GE(proto->ldata()->bbox().height(), 2.7 * sp);
+            EXPECT_LE(proto->ldata()->bbox().height(), 3.3 * sp);
+        }
+    }
+}
+
+TEST_F(Engraving_ParenthesesTests, internalTimeSigVerticalExtensionsPreserveDigitY)
+{
+    // Regression test for Bug 5: changing topExtension / bottomExtension on internal TimeSig
+    // parentheses must stretch only the parentheses, keeping numerator/denominator Y invariant.
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Segment* tsSeg = m1->first(SegmentType::TimeSig);
+    ASSERT_TRUE(tsSeg);
+    TimeSig* ts = toTimeSig(tsSeg->element(0));
+    ASSERT_TRUE(ts);
+
+    auto verifyCase = [&](const Fraction& sig, const String& numStr, const String& denStr, TimeSigPlacement placement) {
+        score->style().set(Sid::timeSigPlacement, placement);
+        ts->setSig(sig);
+        ts->setNumeratorString(numStr);
+        ts->setDenominatorString(denStr);
+        score->doLayout();
+
+        ASSERT_GE(ts->internalParentheses()->size(), 2u);
+        Parenthesis* pLeft = ts->internalParentheses()->items()[0].paren;
+        ASSERT_TRUE(pLeft);
+
+        const double origPzY = ts->ldata()->pz.y();
+        const double origPnY = ts->ldata()->pn.y();
+        const double origTsY = ts->ldata()->pos().y();
+        const double origParenH = pLeft->ldata()->height();
+        const double spScale = pLeft->spatium() * pLeft->ldata()->intrinsicMag();
+
+        score->transactionManager()->transaction(TranslatableString::untranslatable("Extend internal TimeSig paren"),
+                                                 [&](Transaction&) {
+            pLeft->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, 1.5_sp);
+            pLeft->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, 1.5_sp);
+        });
+        score->doLayout();
+
+        EXPECT_TRUE(muse::RealIsEqual(ts->ldata()->pz.y(), origPzY));
+        EXPECT_TRUE(muse::RealIsEqual(ts->ldata()->pn.y(), origPnY));
+        EXPECT_TRUE(muse::RealIsEqual(ts->ldata()->pos().y(), origTsY));
+        EXPECT_NEAR(pLeft->ldata()->height() - origParenH, 3.0 * spScale, 1e-3);
+
+        score->transactionManager()->transaction(TranslatableString::untranslatable("Reset internal TimeSig paren"),
+                                                 [&](Transaction&) {
+            pLeft->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, 0.0_sp);
+            pLeft->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, 0.0_sp);
+        });
+        score->doLayout();
+    };
+
+    verifyCase(Fraction(5, 8), u"(3+2)", u"8", TimeSigPlacement::NORMAL);
+    verifyCase(Fraction(4, 4), u"4", u"(4)", TimeSigPlacement::NORMAL);
+    verifyCase(Fraction(5, 8), u"(3+2)", u"8", TimeSigPlacement::ABOVE_STAVES);
+}
+
+TEST_F(Engraving_ParenthesesTests, dynamicsPalettePrototypeFilteringAndGhost)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Segment* seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+    score->setNoteRest(seg0, 0, NoteVal(60), Fraction(1, 4));
+    score->doLayout();
+
+    Chord* ch = m1->findChord(m1->tick(), 0);
+    ASSERT_TRUE(ch && !ch->notes().empty());
+    Note* note = ch->notes().front();
+    Segment* chordSeg = ch->segment();
+
+    Dynamic* dyn = Factory::createDynamic(chordSeg);
+    dyn->setDynamicType(DynamicType::F);
+    dyn->setTrack(0);
+    chordSeg->add(dyn);
+
+    Expression* expr = Factory::createExpression(chordSeg);
+    expr->setPlainText(u"dolce");
+    expr->setTrack(0);
+    chordSeg->add(expr);
+
+    StaffText* st = Factory::createStaffText(chordSeg);
+    st->setPlainText(u"pizz.");
+    st->setTrack(0);
+    chordSeg->add(st);
+    score->doLayout();
+
+    std::unique_ptr<Parenthesis> dynProto(Factory::createParenthesis(score->dummy()));
+    dynProto->setPaletteMode(ParenthesesMode::BOTH);
+    dynProto->setPaletteTargetType(ElementType::DYNAMIC);
+    dynProto->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+
+    // 1) Strict prototype acceptance filtering
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(dyn, dynProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(note, dynProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(expr, dynProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(st, dynProto.get()));
+
+    // 2) Mixed list selection, segment convenience fallback, and RANGE selection
+    score->deselectAll();
+    score->select(std::vector<EngravingItem*> { note, dyn, expr, st }, SelectType::ADD);
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), dynProto.get()),
+              (std::vector<EngravingItem*> { dyn }));
+
+    score->deselectAll();
+    score->select(note);
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), dynProto.get()),
+              (std::vector<EngravingItem*> { dyn }));
+
+    score->deselectAll();
+    score->select(m1, SelectType::RANGE, 0);
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), dynProto.get()),
+              (std::vector<EngravingItem*> { dyn }));
+
+    // 3) Palette ghost symbol is SymId::dynamicForte
+    rendering::score::LayoutContext ctx(score.get());
+    rendering::score::ParenthesisLayout::layoutPaletteParenthesis(dynProto.get(), dynProto->mutldata(), ctx);
+    const auto& ghosts = dynProto->ldata()->paletteGhostSymbols.value();
+    ASSERT_EQ(ghosts.size(), 1u);
+    EXPECT_EQ(ghosts[0].symId, SymId::dynamicForte);
+    EXPECT_TRUE(dynProto->ldata()->bbox().isValid());
+}
+TEST_F(Engraving_ParenthesesTests, phase3NonSpannerEnablementStyleAndExclusions)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    const std::vector<std::pair<ElementType, Sid> > enabledTypes {
+        { ElementType::DYNAMIC, Sid::parenthesisStyleDynamics },
+        { ElementType::TEMPO_TEXT, Sid::parenthesisStyleTempoAndExpression },
+        { ElementType::EXPRESSION, Sid::parenthesisStyleTempoAndExpression },
+        { ElementType::TRIPLET_FEEL, Sid::parenthesisStyleTempoAndExpression },
+        { ElementType::TUPLET, Sid::parenthesisStyleNotesAndRests },
+        { ElementType::ARPEGGIO, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::CHORD_BRACKET, Sid::parenthesisStyleLinesAndSlurs },
+        { ElementType::STAFF_TEXT, Sid::parenthesisStyleOther },
+        { ElementType::SYSTEM_TEXT, Sid::parenthesisStyleOther },
+        { ElementType::REHEARSAL_MARK, Sid::parenthesisStyleOther },
+        { ElementType::MARKER, Sid::parenthesisStyleOther },
+        { ElementType::JUMP, Sid::parenthesisStyleOther },
+        { ElementType::LYRICS, Sid::parenthesisStyleOther },
+        { ElementType::FINGERING, Sid::parenthesisStyleOther },
+        { ElementType::STICKING, Sid::parenthesisStyleOther },
+        { ElementType::PLAYTECH_ANNOTATION, Sid::parenthesisStyleOther },
+        { ElementType::INSTRUMENT_CHANGE, Sid::parenthesisStyleOther },
+        { ElementType::FIGURED_BASS, Sid::parenthesisStyleOther },
+        { ElementType::PLAY_COUNT_TEXT, Sid::parenthesisStyleOther },
+        { ElementType::CAPO, Sid::parenthesisStyleOther },
+        { ElementType::SOUND_FLAG, Sid::parenthesisStyleOther },
+        { ElementType::STRING_TUNINGS, Sid::parenthesisStyleOther },
+        { ElementType::HARP_DIAGRAM, Sid::parenthesisStyleOther },
+        { ElementType::SYMBOL, Sid::parenthesisStyleOther },
+        { ElementType::FSYMBOL, Sid::parenthesisStyleOther },
+        { ElementType::AMBITUS, Sid::parenthesisStyleOther },
+        { ElementType::CHORDLINE, Sid::parenthesisStyleOther },
+        { ElementType::TREMOLO_SINGLECHORD, Sid::parenthesisStyleOther },
+        { ElementType::BAGPIPE_EMBELLISHMENT, Sid::parenthesisStyleOther },
+        { ElementType::MEASURE_REPEAT, Sid::parenthesisStyleOther },
+    };
+
+    for (const auto& [elType, expectedSid] : enabledTypes) {
+        std::unique_ptr<EngravingItem> item(Factory::createItem(elType, score->dummy()));
+        ASSERT_TRUE(item) << "Failed to create ElementType " << static_cast<int>(elType);
+        EXPECT_TRUE(EditParentheses::canHaveParentheses(item.get())) << "ElementType " << static_cast<int>(elType);
+
+        std::unique_ptr<Parenthesis> probe(Factory::createParenthesis(item.get()));
+        EXPECT_EQ(probe->getPropertyStyle(Pid::PARENTHESIS_STYLE), expectedSid)
+            << "Wrong style Sid for ElementType " << static_cast<int>(elType);
+    }
+
+    // Excluded structure/frame/sub-text types and Spanners must remain rejected in Block 1
+    for (ElementType excludedType : {
+        ElementType::TEXT,
+        ElementType::INSTRUMENT_NAME,
+        ElementType::MEASURE_NUMBER,
+        ElementType::MMREST_RANGE,
+        ElementType::STAVE_SHARING_LABEL,
+        // ElementType::GUITAR_BEND_TEXT,
+        // ElementType::HAMMER_ON_PULL_OFF_TEXT,
+        // ElementType::TAPPING_TEXT,
+        ElementType::HAIRPIN,
+        ElementType::SLUR,
+        ElementType::TIE,
+        ElementType::OTTAVA,
+        ElementType::PEDAL,
+        ElementType::VOLTA,
+        ElementType::TEXTLINE,
+        ElementType::GLISSANDO,
+        ElementType::TRILL
+    }) {
+        std::unique_ptr<EngravingItem> item(Factory::createItem(excludedType, score->dummy()));
+        ASSERT_TRUE(item);
+        EXPECT_FALSE(EditParentheses::canHaveParentheses(item.get())) << "Must reject ElementType " << static_cast<int>(excludedType);
+    }
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3NonSpannerLiveLayoutRoundtripAndUndo)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    score->setNoteRest(m1->first(SegmentType::ChordRest), 0, NoteVal(60), Fraction(1, 4));
+    score->doLayout();
+
+    Chord* ch = m1->findChord(m1->tick(), 0);
+    ASSERT_TRUE(ch && !ch->notes().empty());
+    Note* note = ch->notes().front();
+    Segment* chordSeg = ch->segment();
+
+    Dynamic* dyn = Factory::createDynamic(chordSeg);
+    dyn->setDynamicType(DynamicType::F);
+    dyn->setTrack(0);
+    chordSeg->add(dyn);
+
+    StaffText* framedText = Factory::createStaffText(chordSeg);
+    framedText->setPlainText(u"Box");
+    framedText->setFrameType(FrameType::RECTANGLE);
+    framedText->setTrack(0);
+    chordSeg->add(framedText);
+
+    Lyrics* lyr = Factory::createLyrics(ch);
+    lyr->setPlainText(u"la");
+    lyr->setTrack(0);
+    ch->add(lyr);
+
+    Fingering* fing = Factory::createFingering(note);
+    fing->setPlainText(u"3");
+    fing->setTrack(0);
+    note->add(fing);
+
+    Arpeggio* arp = Factory::createArpeggio(ch);
+    arp->setArpeggioType(ArpeggioType::NORMAL);
+    arp->setTrack(0);
+    ch->add(arp);
+
+    ChordBracket* cb = Factory::createChordBracket(ch);
+    cb->setTrack(0);
+    ch->add(cb);
+
+    TremoloSingleChord* trem = Factory::createTremoloSingleChord(ch);
+    trem->setTremoloType(TremoloType::R16);
+    trem->setTrack(0);
+    ch->add(trem);
+
+    Segment* ambSeg = m1->getSegment(SegmentType::Ambitus, m1->tick());
+    Ambitus* amb = Factory::createAmbitus(ambSeg);
+    amb->setTrack(0);
+    ambSeg->add(amb);
+
+    Symbol* sym = toSymbol(Factory::createItem(ElementType::SYMBOL, note));
+    sym->setSym(SymId::fermataAbove);
+    sym->setTrack(0);
+    note->add(sym);
+
+    Segment* m2Seg = m2->first(SegmentType::ChordRest);
+    ASSERT_TRUE(m2Seg);
+    if (EngravingItem* oldEl = m2Seg->element(0)) {
+        m2Seg->remove(oldEl);
+        delete oldEl;
+    }
+    MeasureRepeat* mr = Factory::createMeasureRepeat(m2Seg);
+    mr->setNumMeasures(1);
+    mr->setTicks(m2->ticks());
+    mr->setDurationType(DurationType::V_MEASURE);
+    mr->setTrack(0);
+    m2Seg->add(mr);
+
+    Hairpin* hp = toHairpin(Factory::createItem(ElementType::HAIRPIN, score->dummy()));
+    hp->setHairpinType(HairpinType::CRESC_HAIRPIN);
+    hp->setTrack(0);
+    hp->setTrack2(0);
+    hp->setTick(m1->tick());
+    hp->setTick2(m1->endTick());
+    score->addElement(hp);
+    score->doLayout();
+
+    ASSERT_FALSE(hp->spannerSegments().empty());
+    const double hpStartXBefore = hp->spannerSegments().front()->pagePos().x();
+
+    const std::vector<EngravingItem*> liveHosts { dyn, framedText, lyr, fing, arp, cb, trem, amb, sym, mr };
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize Phase 3 non-spanners"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, liveHosts);
+    });
+    score->doLayout();
+
+    EXPECT_TRUE(m2->parenthesisGroups()->empty());
+    EXPECT_FALSE(mr->elementParenthesisGroup());
+    EXPECT_GT(hp->spannerSegments().front()->pagePos().x(), hpStartXBefore);
+
+    for (EngravingItem* host : liveHosts) {
+        ASSERT_TRUE(host->leftParen() && host->rightParen()) << host->typeName();
+        EXPECT_FALSE(host->leftParen()->ldata()->isSkipDraw());
+        EXPECT_TRUE(host->leftParen()->ldata()->bbox().isValid());
+        EXPECT_GT(host->leftParen()->ldata()->bbox().height(), 0.0);
+        EXPECT_LT(host->leftParen()->pagePos().x(), host->rightParen()->pagePos().x());
+
+        std::vector<EngravingItem*> scanned;
+        host->scanElements([&](EngravingItem* e) { scanned.push_back(e); });
+        EXPECT_TRUE(muse::contains(scanned, static_cast<EngravingItem*>(host->leftParen()))) << host->typeName();
+        EXPECT_TRUE(muse::contains(scanned, static_cast<EngravingItem*>(host->rightParen()))) << host->typeName();
+    }
+
+    const RectF frameBbox = framedText->ldata()->frame;
+    EXPECT_LE(framedText->leftParen()->ldata()->bbox().translated(framedText->leftParen()->pos()).right(), frameBbox.left() + 0.05);
+    EXPECT_GE(framedText->rightParen()->ldata()->bbox().translated(framedText->rightParen()->pos()).left(), frameBbox.right() - 0.05);
+
+    const String tmpFile = u"phase3_block1_roundtrip.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+
+    Measure* rm1 = reloaded->firstMeasure();
+    Measure* rm2 = rm1 ? rm1->nextMeasure() : nullptr;
+    ASSERT_TRUE(rm1 && rm2);
+    Chord* rch = rm1->findChord(rm1->tick(), 0);
+    ASSERT_TRUE(rch && rch->arpeggio() && rch->tremoloSingleChord());
+    EXPECT_TRUE(rch->arpeggio()->leftParen() && rch->arpeggio()->rightParen());
+    EXPECT_TRUE(rch->tremoloSingleChord()->leftParen() && rch->tremoloSingleChord()->rightParen());
+    ASSERT_FALSE(rch->lyrics().empty());
+    EXPECT_TRUE(rch->lyrics().front()->leftParen() && rch->lyrics().front()->rightParen());
+    MeasureRepeat* rmr = toMeasureRepeat(rm2->first(SegmentType::ChordRest)->element(0));
+    ASSERT_TRUE(rmr && rmr->isMeasureRepeat());
+    EXPECT_TRUE(rmr->leftParen() && rmr->rightParen());
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    score->doLayout();
+    for (EngravingItem* host : liveHosts) {
+        EXPECT_FALSE(host->leftParen());
+        EXPECT_FALSE(host->rightParen());
+    }
+    score->undoRedo(/*undo*/ false, nullptr);
+    score->doLayout();
+    for (EngravingItem* host : liveHosts) {
+        EXPECT_TRUE(host->leftParen() && host->rightParen());
+    }
+}
+
+TEST_F(Engraving_ParenthesesTests, systemObjectParenthesesReplicationHideEmptyStavesAndExcerptSync)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1"><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Part id="2"><Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Part id="3"><Staff id="3"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Staff id="1">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>whole</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+    </Staff>
+    <Staff id="3">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>whole</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>whole</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord></voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_sysobj_test.mscx"));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 3u);
+    score->doLayout();
+
+    Excerpt* excerpt = Excerpt::createExcerptsFromParts({ score->parts().at(2) }, score.get()).front();
+    ASSERT_TRUE(excerpt);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Setup system object staff and excerpt"),
+                                             [&](Transaction& tx) {
+        EditPart::addSystemObjects(tx, score.get(), { score->staff(2) });
+        score->initAndAddExcerpt(excerpt, false);
+    });
+    score->doLayout();
+    Score* exScore = excerpt->excerptScore();
+    ASSERT_TRUE(exScore);
+
+    Measure* m1 = score->firstMeasure();
+    Segment* seg1 = m1 ? m1->first(SegmentType::ChordRest) : nullptr;
+    ASSERT_TRUE(seg1);
+
+    TempoText* tempo0 = Factory::createTempoText(seg1);
+    tempo0->setPlainText(u"Allegro");
+    tempo0->setTrack(0);
+
+    RehearsalMark* mark0 = Factory::createRehearsalMark(seg1);
+    mark0->setPlainText(u"A");
+    mark0->setTrack(0);
+
+    SystemText* sysTxt0 = Factory::createSystemText(seg1);
+    sysTxt0->setPlainText(u"rit.");
+    sysTxt0->setTrack(0);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add system objects"), [&](Transaction&) {
+        score->undoAddElement(tempo0);
+        score->undoAddElement(mark0);
+        score->undoAddElement(sysTxt0);
+    });
+    score->doLayout();
+
+    auto findLinkedOnStaff = [](const EngravingItem* src, const Staff* targetStaff) -> EngravingItem* {
+        return src ? src->findLinkedInStaff(targetStaff) : nullptr;
+    };
+
+    EngravingItem* tempo2 = findLinkedOnStaff(tempo0, score->staff(2));
+    EngravingItem* mark2 = findLinkedOnStaff(mark0, score->staff(2));
+    EngravingItem* sysTxt2 = findLinkedOnStaff(sysTxt0, score->staff(2));
+    EngravingItem* tempoEx = tempo0->findLinkedInScore(exScore);
+    EngravingItem* markEx = mark0->findLinkedInScore(exScore);
+    EngravingItem* sysTxtEx = sysTxt0->findLinkedInScore(exScore);
+    ASSERT_TRUE(tempo2 && mark2 && sysTxt2 && tempoEx && markEx && sysTxtEx);
+
+    // 1) Adding parentheses on Staff 0 replicates synchronously to Staff 2 and Excerpt with matching tracks
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize system objects"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { tempo0, mark0, sysTxt0 });
+    });
+    score->doLayout();
+    exScore->doLayout();
+
+    for (EngravingItem* copy : { static_cast<EngravingItem*>(tempo0), static_cast<EngravingItem*>(mark0),
+                                 static_cast<EngravingItem*>(sysTxt0), tempo2, mark2, sysTxt2, tempoEx, markEx, sysTxtEx }) {
+        ASSERT_TRUE(copy->leftParen() && copy->rightParen()) << copy->typeName();
+        EXPECT_EQ(copy->leftParen()->track(), copy->track());
+        EXPECT_EQ(copy->rightParen()->track(), copy->track());
+    }
+
+    // 2) Editing parenthesis style propagates across systemObjectStaves and Excerpt
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Switch system object parens to bracket"),
+                                             [&](Transaction&) {
+        tempo0->leftParen()->undoChangeProperty(Pid::PARENTHESIS_STYLE, ParenthesisStyle::BRACKET, PropertyFlags::UNSTYLED);
+    });
+    score->doLayout();
+    exScore->doLayout();
+    EXPECT_EQ(tempo2->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(tempoEx->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+
+    // 3) Hide empty staves: Staff 0 is empty -> Staff 0's TempoText migrates to Staff 1 (effectiveStaffIdx == 1)
+    score->style().set(Sid::hideEmptyStaves, true);
+    score->style().set(Sid::dontHideStavesInFirstSystem, false);
+    score->doLayout();
+
+    EXPECT_EQ(tempo0->effectiveStaffIdx(), 1u);
+    EXPECT_EQ(tempo0->leftParen()->effectiveStaffIdx(), 1u);
+    EXPECT_EQ(tempo0->rightParen()->effectiveStaffIdx(), 1u);
+    EXPECT_TRUE(tempo0->leftParen()->collectForDrawing());
+    EXPECT_TRUE(tempo0->rightParen()->collectForDrawing());
+
+    // 4) On Measure 2 (System 2 where Staff 0 & Staff 1 are hidden), Staff 2's system object is omitted (nidx)
+    LayoutBreak* lb = Factory::createLayoutBreak(m1);
+    lb->setLayoutBreakType(LayoutBreakType::LINE);
+    m1->add(lb);
+
+    Measure* m2 = m1->nextMeasure();
+    Segment* seg2 = m2 ? m2->first(SegmentType::ChordRest) : nullptr;
+    ASSERT_TRUE(seg2);
+    SystemText* m2Sys0 = Factory::createSystemText(seg2);
+    m2Sys0->setPlainText(u"molto");
+    m2Sys0->setTrack(0);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add parenthesized m2 system text"),
+                                             [&](Transaction& tx) {
+        score->undoAddElement(m2Sys0);
+        EditParentheses::addParenthesesToItems(tx, { m2Sys0 });
+    });
+    score->doLayout();
+
+    EngravingItem* m2Sys2 = findLinkedOnStaff(m2Sys0, score->staff(2));
+    ASSERT_TRUE(m2Sys2 && m2Sys2->leftParen() && m2Sys0->leftParen());
+    EXPECT_EQ(m2Sys0->effectiveStaffIdx(), 2u);
+    EXPECT_EQ(m2Sys0->leftParen()->effectiveStaffIdx(), 2u);
+    EXPECT_TRUE(m2Sys0->leftParen()->collectForDrawing());
+    EXPECT_EQ(m2Sys2->effectiveStaffIdx(), muse::nidx);
+    EXPECT_EQ(m2Sys2->leftParen()->effectiveStaffIdx(), muse::nidx);
+    EXPECT_FALSE(m2Sys2->leftParen()->collectForDrawing());
+
+    // 5) Deleting parentheses removes across all systemObjectStaves and Excerpt; Undo restores
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove system object parens"),
+                                             [&](Transaction& tx) {
+        EditParentheses::removeParenthesesFromItems(tx, { tempo0 });
+    });
+    EXPECT_FALSE(tempo0->leftParen());
+    EXPECT_FALSE(tempo2->leftParen());
+    EXPECT_FALSE(tempoEx->leftParen());
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_TRUE(tempo0->leftParen() && tempo0->rightParen());
+    EXPECT_TRUE(tempo2->leftParen() && tempo2->rightParen());
+    EXPECT_TRUE(tempoEx->leftParen() && tempoEx->rightParen());
 }
