@@ -63,6 +63,20 @@ public:
     Sid getPropertyStyle(Pid) const override;
     void triggerLayout() const override;
 
+    bool isEditable() const override { return true; }
+    bool needStartEditingAfterSelecting() const override { return true; }
+    int gripsCount() const override { return 3; }
+    Grip initialEditModeGrip() const override { return Grip::END; }
+    Grip defaultGrip() const override { return Grip::MIDDLE; }
+    std::vector<PointF> gripsPositions(const EditData& = EditData()) const override;
+
+    void startEdit(EditData& ed) override;
+    void startDragGrip(EditData& ed) override;
+    void dragGrip(EditData& ed) override;
+    void endDragGrip(EditData& ed) override;
+
+    void reset() override;
+
     String accessibleInfo() const override;
 
     bool followParentCurColor() const;

@@ -4088,6 +4088,7 @@ static bool isNudgeable(const EngravingItem* item)
            || item->isTuplet()
            || item->isImage()
            || item->isArpeggio()
+           || item->isParenthesis()
            || item->isLineSegment()
            || item->isSlurTieSegment();
 }

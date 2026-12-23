@@ -28,12 +28,40 @@
 
 #include "articulation.h"
 #include "chord.h"
+#include "editing/elementeditdata.h"
 #include "note.h"
+#include "score.h"
 #include "segment.h"
 #include "types/typesconv.h"
 #include "utils.h"
 
 using namespace mu::engraving;
+
+namespace {
+class ParenthesisEditData : public ElementEditData
+{
+    OBJECT_ALLOCATOR(engraving, ParenthesisEditData)
+
+public:
+    Spatium startTopExtension = 0.0_sp;
+    Spatium startBottomExtension = 0.0_sp;
+    PointF startOffset;
+    bool startAutoplace = true;
+    double startHeight = 0.0;
+    bool hasDragData = false;
+};
+
+std::shared_ptr<ParenthesisEditData> ensureParenthesisEditData(Parenthesis* paren, EditData& ed)
+{
+    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(paren));
+    if (!ped) {
+        ped = std::make_shared<ParenthesisEditData>();
+        ped->e = paren;
+        ed.addData(ped);
+    }
+    return ped;
+}
+}
 
 static const ElementStyle parenthesisElementStyle {
     { Sid::NOSTYLE, Pid::PARENTHESIS_STYLE },
@@ -190,6 +218,145 @@ void Parenthesis::triggerLayout() const
     }
 
     EngravingItem::triggerLayout();
+}
+
+std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const
+{
+    const LayoutData* ld = ldata();
+    const RectF bbox = ld->bbox();
+    const PointF pp(pagePos());
+
+    const double dir = (direction() == DirectionH::LEFT) ? -1.0 : 1.0;
+
+    if (m_parenthesisStyle == ParenthesisStyle::BRACKET) {
+        const double lineWidth = ld->midPointThickness();
+        const double outerX = (direction() == DirectionH::LEFT) ? bbox.left() : bbox.right();
+        const double spineX = outerX - dir * 0.5 * lineWidth;
+        const double centerY = 0.5 * (bbox.top() + bbox.bottom());
+        return {
+            PointF(spineX, bbox.top()) + pp,
+            PointF(spineX, bbox.bottom()) + pp,
+            PointF(spineX, centerY) + pp,
+        };
+    }
+
+    const double height = ld->height() > 0.0 ? ld->height() : bbox.height();
+    const double halfStroke = 0.5 * ld->endPointThickness() * spatium() * ld->intrinsicMag();
+    const double tipX = 0.0;
+    const double apexX = dir * 0.75 * ld->shoulderWidth();
+
+    return {
+        PointF(tipX, -halfStroke) + pp,
+        PointF(tipX, height + halfStroke) + pp,
+        PointF(apexX, 0.5 * height) + pp,
+    };
+}
+
+void Parenthesis::startEdit(EditData& ed)
+{
+    ensureParenthesisEditData(this, ed);
+}
+
+void Parenthesis::startDragGrip(EditData& ed)
+{
+    std::shared_ptr<ParenthesisEditData> ped = ensureParenthesisEditData(this, ed);
+    ped->startTopExtension = m_topExtension;
+    ped->startBottomExtension = m_bottomExtension;
+    ped->startOffset = offset();
+    ped->startAutoplace = autoplace();
+    ped->startHeight = ldata()->height > 0.0 ? ldata()->height.value() : ldata()->bbox().height();
+    ped->hasDragData = true;
+
+    if (ed.curGrip == Grip::MIDDLE && (ed.modifiers & AltModifier)) {
+        setAutoplace(false);
+    }
+}
+
+void Parenthesis::dragGrip(EditData& ed)
+{
+    if (ed.curGrip == Grip::MIDDLE) {
+        setOffset(offset() + ed.delta);
+        triggerLayout();
+        return;
+    }
+
+    const double scale = spatium() * ldata()->intrinsicMag();
+    if (muse::RealIsNull(scale) || scale < 0.0) {
+        return;
+    }
+
+    constexpr double MIN_CLAMPED_HEIGHT_SP = 0.25;
+    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
+
+    if (ed.curGrip == Grip::START) {
+        double nextTop = m_topExtension.val() - ed.delta.y() / scale;
+        if (ped && ped->hasDragData && ped->startHeight > 0.0) {
+            const double minTop = ped->startTopExtension.val()
+                                  + (MIN_CLAMPED_HEIGHT_SP - ped->startHeight / scale)
+                                  - (m_bottomExtension.val() - ped->startBottomExtension.val());
+            nextTop = std::max(nextTop, minTop);
+        } else if (ldata()->height > 0.0) {
+            const double minTop = m_topExtension.val() + (MIN_CLAMPED_HEIGHT_SP - ldata()->height / scale);
+            nextTop = std::max(nextTop, minTop);
+        }
+        m_topExtension = Spatium(nextTop);
+    } else if (ed.curGrip == Grip::END) {
+        double nextBottom = m_bottomExtension.val() + ed.delta.y() / scale;
+        if (ped && ped->hasDragData && ped->startHeight > 0.0) {
+            const double minBottom = ped->startBottomExtension.val()
+                                     + (MIN_CLAMPED_HEIGHT_SP - ped->startHeight / scale)
+                                     - (m_topExtension.val() - ped->startTopExtension.val());
+            nextBottom = std::max(nextBottom, minBottom);
+        } else if (ldata()->height > 0.0) {
+            const double minBottom = m_bottomExtension.val() + (MIN_CLAMPED_HEIGHT_SP - ldata()->height / scale);
+            nextBottom = std::max(nextBottom, minBottom);
+        }
+        m_bottomExtension = Spatium(nextBottom);
+    } else {
+        UNREACHABLE;
+        return;
+    }
+
+    triggerLayout();
+}
+
+void Parenthesis::endDragGrip(EditData& ed)
+{
+    std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
+    if (ped && ped->hasDragData) {
+        const Spatium finalTopExtension = m_topExtension;
+        const Spatium finalBottomExtension = m_bottomExtension;
+        const PointF finalOffset = offset();
+        const bool finalAutoplace = autoplace();
+
+        m_topExtension = ped->startTopExtension;
+        m_bottomExtension = ped->startBottomExtension;
+        setOffset(ped->startOffset);
+        setAutoplace(ped->startAutoplace);
+        ped->hasDragData = false;
+
+        if (finalTopExtension != ped->startTopExtension) {
+            undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, finalTopExtension);
+        }
+        if (finalBottomExtension != ped->startBottomExtension) {
+            undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, finalBottomExtension);
+        }
+        if (finalOffset != ped->startOffset) {
+            undoChangeProperty(Pid::OFFSET, finalOffset);
+        }
+        if (finalAutoplace != ped->startAutoplace) {
+            undoChangeProperty(Pid::AUTOPLACE, finalAutoplace);
+        }
+    }
+
+    score()->hideAnchors();
+}
+
+void Parenthesis::reset()
+{
+    undoResetProperty(Pid::PARENTHESIS_TOP_EXTENSION);
+    undoResetProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION);
+    EngravingItem::reset();
 }
 
 String Parenthesis::accessibleInfo() const
