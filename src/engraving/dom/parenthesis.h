@@ -31,6 +31,8 @@ class Parenthesis : public EngravingItem
 
 public:
     static constexpr double PARENTHESIS_END_WIDTH = 0.1;
+    static constexpr Spatium MIN_CLAMPED_HEIGHT = 0.25_sp;
+    static constexpr Spatium MIN_LINE_WIDTH = 0.01_sp;
 
     Parenthesis(DummyParentOr<EngravingItem> parent);
     Parenthesis(const Parenthesis& p);
@@ -45,6 +47,9 @@ public:
     void setTopExtension(Spatium val) { m_topExtension = val; }
     Spatium bottomExtension() const { return m_bottomExtension; }
     void setBottomExtension(Spatium val) { m_bottomExtension = val; }
+
+    Spatium minTopExtension() const;
+    Spatium minBottomExtension() const;
 
     Spatium midWidth() const { return m_midWidth; }
     void setMidWidth(Spatium val) { m_midWidth = val; }
@@ -112,6 +117,7 @@ public:
         ld_field<muse::draw::PainterPath> path = "[Parenthesis] path";
         ld_field<double> startY = { "[Parenthesis] startY", 0.0 };
         ld_field<double> height = { "[Parenthesis] height", 0.0 };
+        ld_field<double> baseHeight = { "[Parenthesis] baseHeight", 0.0 };
         ld_field<double> midPointThickness = { "[Parenthesis] midPointThickness", 0.0 };
         ld_field<double> endPointThickness = { "[Parenthesis] endPointThickness", PARENTHESIS_END_WIDTH };
         ld_field<double> shoulderWidth = { "[Parenthesis] shoulderWidth", 0.0 };
@@ -122,6 +128,8 @@ public:
     DECLARE_LAYOUTDATA_METHODS(Parenthesis);
 
 private:
+    double unextendedHeightSp() const;
+
     ParenthesisStyle m_parenthesisStyle = ParenthesisStyle::PARENTHESIS;
     Spatium m_topExtension = 0.0_sp;
     Spatium m_bottomExtension = 0.0_sp;

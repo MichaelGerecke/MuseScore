@@ -456,8 +456,10 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
     const double height = ldata->height;
     const double xPos = ldata->pos().x();
     const double mag = ldata->mag();
-    const double endThickness = std::max(0.0, item->endWidth().val()) * spatium * ldata->intrinsicMag();
-    const double localMidThickness = std::max(0.0, item->midWidth().val()) * spatium * ldata->intrinsicMag();
+    const double endThickness = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->endWidth().val())
+                                * spatium * ldata->intrinsicMag();
+    const double localMidThickness = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->midWidth().val())
+                                     * spatium * ldata->intrinsicMag();
     const double localMidLimit = 2.0 * std::max(0.0, localMidThickness - endThickness) / 1.5;
     const double maxMidPointThickness = std::max(MAX_MID_THICKNESS.toAbsolute(spatium), localMidLimit);
     const double midPointThickness = std::min(ldata->midPointThickness.value(), maxMidPointThickness);
@@ -471,11 +473,14 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
     }
 
     // Control width of parentheses. We don't want tall parens to be too wide, nor do we want parens at a small scale to lose their curve too much
-    double shoulderX = ldata->shoulderWidth();
-    if (muse::RealIsNull(shoulderX)) {
+    double shoulderX = 0.0;
+    if (ldata->shoulderWidth.has_value()) {
+        shoulderX = ldata->shoulderWidth.value();
+    } else {
         shoulderX = 0.2 * std::pow(height, 0.95) * std::pow(mag, 0.1);
         const double minShoulderX = 0.25 * spatium * ldata->intrinsicMag();
         shoulderX = std::max(shoulderX, minShoulderX);
+        ldata->shoulderWidth = shoulderX;
     }
 
     PointF start = PointF(xPos, startY);
@@ -503,7 +508,7 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
 
     PointF startPoint = PointF();
     const double strokeWidth = ldata->endPointThickness * spatium * ldata->intrinsicMag();
-    double midThickness = std::max(2.0 * midPointThickness, strokeWidth);
+    const double midThickness = std::max(2.0 * midPointThickness, strokeWidth);
     int nbShapes = round(2.0 * heightInSpatium);
     nbShapes = std::clamp(nbShapes, 3, 10);
     PointF bezier1mid = bezier1for - PointF(midPointThickness * direction, 0.0);
@@ -513,7 +518,8 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
         double percent = pow(sin(0.5 * M_PI * (double(i) / double(nbShapes))), 2);
         const PointF point = b.pointAtPercent(percent);
         RectF re = RectF(startPoint, point).normalized();
-        double approxThicknessAtPercent = (1 - 2 * std::abs(0.5 - percent)) * midThickness;
+        const double taper = 1.0 - 2.0 * std::abs(0.5 - percent);
+        const double approxThicknessAtPercent = strokeWidth + taper * std::max(0.0, midThickness - strokeWidth);
         if (re.width() < approxThicknessAtPercent) {
             double adjust = (approxThicknessAtPercent - re.width()) * .5;
             re.adjust(-adjust, 0.0, adjust, 0.0);
@@ -541,7 +547,8 @@ void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis
         return;
     }
 
-    const double lineWidth = std::clamp(item->bracketLineWidth().val() * spatium * intrinsicMag,
+    const double lineWidth = std::clamp(std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->bracketLineWidth().val())
+                                        * spatium * intrinsicMag,
                                         0.0, 0.5 * height);
     const double hookLen = std::max(item->bracketHookLen().val() * spatium * intrinsicMag, lineWidth);
     ldata->midPointThickness.set_value(lineWidth);
@@ -700,6 +707,7 @@ void ParenthesisLayout::setChordValues(Parenthesis* item, Parenthesis::LayoutDat
         ldata->startY = notesShape.top() - 0.25 * item->spatium() * ldata->intrinsicMag();
         ldata->height = notesShape.bbox().height() + 0.5 * item->spatium() * ldata->intrinsicMag();
     }
+    ldata->baseHeight = ldata->height();
     const double exponent = isTab ? 0.36 : 0.33;
     ldata->midPointThickness.set_value(computeMidPointThickness(item, ldata->height, ldata->intrinsicMag(), exponent));
     ldata->endPointThickness.set_value(0.05);
@@ -748,6 +756,7 @@ void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutD
     ldata->setMag(parent->mag());
     ldata->startY = top;
     ldata->height = height;
+    ldata->baseHeight = height;
     static constexpr double HEIGHT_TO_WIDTH_RATIO = 20;
     ldata->midPointThickness.set_value(ldata->height / HEIGHT_TO_WIDTH_RATIO * ldata->mag() * 1 / std::sqrt(scale));
     ldata->endPointThickness.set_value(endPointThickness);
@@ -826,17 +835,20 @@ void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis:
     double top = bbox.top() - extension;
     double bottom = bbox.bottom() + extension;
 
-    const double minHeight = ctx.conf().styleS(Sid::parenthesisMinHeight).val() * spatium * intrinsicMag;
+    const double minHeight = std::max(ctx.conf().styleS(Sid::parenthesisMinHeight).val(),
+                                      Parenthesis::MIN_CLAMPED_HEIGHT.val()) * spatium * intrinsicMag;
     if (bottom - top < minHeight) {
         const double centerY = 0.5 * (top + bottom);
         top = centerY - 0.5 * minHeight;
         bottom = centerY + 0.5 * minHeight;
     }
 
+    ldata->baseHeight = bottom - top;
+
     top -= item->topExtension().val() * spatium * intrinsicMag;
     bottom += item->bottomExtension().val() * spatium * intrinsicMag;
 
-    const double minClampedHeight = 0.25 * spatium * intrinsicMag;
+    const double minClampedHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * spatium * intrinsicMag;
     if (bottom - top < minClampedHeight) {
         const double centerY = 0.5 * (top + bottom);
         top = centerY - 0.5 * minClampedHeight;
@@ -846,13 +858,14 @@ void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis:
     ldata->startY = top;
     ldata->height = bottom - top;
     if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
-        ldata->midPointThickness.set_value(std::max(0.0, item->bracketLineWidth().val()) * spatium * intrinsicMag);
+        const double lineWidth = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->bracketLineWidth().val());
+        ldata->midPointThickness.set_value(lineWidth * spatium * intrinsicMag);
         ldata->endPointThickness.set_value(0.0);
     } else {
         const double normalizedHeight = spatium > 0.0 ? std::max(ldata->height / spatium, 0.0) : 0.0;
         const double heightScale = std::min(std::pow(normalizedHeight, 0.33), 2.0);
-        const double endWidth = std::max(0.0, item->endWidth().val());
-        const double midWidth = std::max(0.0, item->midWidth().val());
+        const double endWidth = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->endWidth().val());
+        const double midWidth = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->midWidth().val());
         const double endThickness = endWidth * spatium * intrinsicMag;
         const double midThickness = midWidth * spatium * intrinsicMag;
         // Subtract stroke contribution and divide by 1.5 (cubic Bezier midpoint factor)
@@ -860,7 +873,7 @@ void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis:
         ldata->midPointThickness.set_value(baseMidPointThickness * heightScale);
         ldata->endPointThickness.set_value(endWidth);
 
-        const double curvature = std::max(item->curvature(), 0.01);
+        const double curvature = std::max(item->curvature(), 0.0);
         const double baseShoulder = curvature * std::pow(ldata->height, 0.95) * std::pow(mag, 0.1);
         const double minShoulder = (curvature / 0.20) * 0.25 * spatium * intrinsicMag;
         ldata->shoulderWidth = std::max(baseShoulder, minShoulder);

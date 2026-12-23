@@ -209,7 +209,7 @@ StyledFlickable {
                 IncrementalPropertyControl {
                     Layout.preferredWidth: 80
                     currentValue: pageModel.minHeight.value
-                    minValue: 0.0
+                    minValue: 0.25
                     maxValue: 99.99
                     step: 0.05
                     decimals: 2
@@ -253,7 +253,7 @@ StyledFlickable {
                         IncrementalPropertyControl {
                             Layout.preferredWidth: 80
                             currentValue: pageModel.midWidth.value
-                            minValue: 0.0
+                            minValue: 0.01
                             maxValue: 99.99
                             step: 0.01
                             decimals: 2
@@ -275,7 +275,7 @@ StyledFlickable {
                         IncrementalPropertyControl {
                             Layout.preferredWidth: 80
                             currentValue: pageModel.endWidth.value
-                            minValue: 0.0
+                            minValue: 0.01
                             maxValue: 99.99
                             step: 0.01
                             decimals: 2
@@ -297,7 +297,7 @@ StyledFlickable {
                         IncrementalPropertyControl {
                             Layout.preferredWidth: 80
                             currentValue: pageModel.curvature.value
-                            minValue: 0.01
+                            minValue: 0.0
                             maxValue: 10.0
                             step: 0.01
                             decimals: 2
@@ -332,7 +332,7 @@ StyledFlickable {
                         IncrementalPropertyControl {
                             Layout.preferredWidth: 80
                             currentValue: pageModel.bracketLineWidth.value
-                            minValue: 0.0
+                            minValue: 0.01
                             maxValue: 99.99
                             step: 0.01
                             decimals: 2

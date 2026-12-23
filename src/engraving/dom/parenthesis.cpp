@@ -361,6 +361,46 @@ void Parenthesis::commitIsolationUnlinkIfNeeded()
     }
 }
 
+double Parenthesis::unextendedHeightSp() const
+{
+    const LayoutData* ld = ldata();
+    const double scale = spatium() * ld->intrinsicMag();
+    if (muse::RealIsNull(scale) || scale <= 0.0) {
+        return 0.0;
+    }
+
+    if (ld->baseHeight() > 0.0) {
+        return ld->baseHeight() / scale;
+    }
+
+    const double currentHeight = ld->height() > 0.0 ? ld->height() : ld->bbox().height();
+    if (currentHeight > 0.0) {
+        return currentHeight / scale - m_topExtension.val() - m_bottomExtension.val();
+    }
+
+    return 0.0;
+}
+
+Spatium Parenthesis::minTopExtension() const
+{
+    const double baseHeightSp = unextendedHeightSp();
+    if (baseHeightSp <= 0.0) {
+        return Spatium(-99.99);
+    }
+
+    return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_bottomExtension.val());
+}
+
+Spatium Parenthesis::minBottomExtension() const
+{
+    const double baseHeightSp = unextendedHeightSp();
+    if (baseHeightSp <= 0.0) {
+        return Spatium(-99.99);
+    }
+
+    return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_topExtension.val());
+}
+
 std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const
 {
     const LayoutData* ld = ldata();
@@ -527,17 +567,17 @@ void Parenthesis::dragGrip(EditData& ed)
         return;
     }
 
-    constexpr double MIN_CLAMPED_HEIGHT_SP = 0.25;
+    const double minClampedHeightSp = MIN_CLAMPED_HEIGHT.val();
 
     if (ed.curGrip == Grip::START) {
         double nextTop = m_topExtension.val() - ed.delta.y() / scale;
         if (ped && ped->hasDragData && ped->startHeight > 0.0) {
             const double minTop = ped->startTopExtension.val()
-                                  + (MIN_CLAMPED_HEIGHT_SP - ped->startHeight / scale)
+                                  + (minClampedHeightSp - ped->startHeight / scale)
                                   - (m_bottomExtension.val() - ped->startBottomExtension.val());
             nextTop = std::max(nextTop, minTop);
         } else if (ldata()->height > 0.0) {
-            const double minTop = m_topExtension.val() + (MIN_CLAMPED_HEIGHT_SP - ldata()->height / scale);
+            const double minTop = m_topExtension.val() + (minClampedHeightSp - ldata()->height / scale);
             nextTop = std::max(nextTop, minTop);
         }
         m_topExtension = Spatium(nextTop);
@@ -548,11 +588,11 @@ void Parenthesis::dragGrip(EditData& ed)
         double nextBottom = m_bottomExtension.val() + ed.delta.y() / scale;
         if (ped && ped->hasDragData && ped->startHeight > 0.0) {
             const double minBottom = ped->startBottomExtension.val()
-                                     + (MIN_CLAMPED_HEIGHT_SP - ped->startHeight / scale)
+                                     + (minClampedHeightSp - ped->startHeight / scale)
                                      - (m_topExtension.val() - ped->startTopExtension.val());
             nextBottom = std::max(nextBottom, minBottom);
         } else if (ldata()->height > 0.0) {
-            const double minBottom = m_bottomExtension.val() + (MIN_CLAMPED_HEIGHT_SP - ldata()->height / scale);
+            const double minBottom = m_bottomExtension.val() + (minClampedHeightSp - ldata()->height / scale);
             nextBottom = std::max(nextBottom, minBottom);
         }
         m_bottomExtension = Spatium(nextBottom);

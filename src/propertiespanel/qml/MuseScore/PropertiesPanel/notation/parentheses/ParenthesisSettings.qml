@@ -43,7 +43,23 @@ Column {
     spacing: 12
 
     function focusOnFirst() {
-        parenthesisStyle.focusOnFirst()
+        if (syncPairCheckBox.visible) {
+            syncPairCheckBox.navigation.requestActive()
+        } else {
+            parenthesisStyle.focusOnFirst()
+        }
+    }
+
+    PropertyCheckBox {
+        id: syncPairCheckBox
+        visible: propertyItem ? propertyItem.isVisible : false
+
+        navigation.name: "SyncToMatchingParenthesis"
+        navigation.panel: root.navigationPanel
+        navigation.row: root.navigationRowStart
+
+        text: qsTrc("propertiespanel", "Synchronize to matching parenthesis")
+        propertyItem: root.model ? root.model.syncPair : null
     }
 
     FlatRadioButtonGroupPropertyView {
@@ -54,7 +70,7 @@ Column {
 
         navigationName: "ParenthesisStyle"
         navigationPanel: root.navigationPanel
-        navigationRowStart: root.navigationRowStart
+        navigationRowStart: syncPairCheckBox.navigation.row + 1
 
         model: [
             {
@@ -68,5 +84,98 @@ Column {
                 title: qsTrc("propertiespanel", "Brackets", "parenthesis style")
             }
         ]
+    }
+
+    PropertyView {
+        id: verticalExtension
+
+        titleText: qsTrc("propertiespanel", "Vertical extension")
+        propertyItem: root.model ? root.model.verticalExtension : null
+
+        navigationName: "ParenthesisVerticalExtension"
+        navigationPanel: root.navigationPanel
+        navigationRowStart: parenthesisStyle.navigationRowEnd + 1
+        navigationRowEnd: bottomExtensionControl.navigation.row
+
+        onRequestResetToDefault: {
+            if (root.model) {
+                root.model.resetVerticalExtension()
+            }
+        }
+
+        function focusOnFirst() {
+            topExtensionControl.navigation.requestActive()
+        }
+
+        Item {
+            width: parent.width
+            height: Math.max(topExtensionControl.implicitHeight, bottomExtensionControl.implicitHeight)
+
+            IncrementalPropertyControl {
+                id: topExtensionControl
+
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.horizontalCenter
+                anchors.rightMargin: 4
+
+                navigation.name: "ParenthesisTopExtension"
+                navigation.panel: verticalExtension.navigationPanel
+                navigation.row: verticalExtension.navigationRowStart + 1
+                navigation.accessible.name: qsTrc("propertiespanel", "Top extension")
+
+                icon: IconCode.ARROW_UP
+                iconMode: IncrementalPropertyControl.Left
+
+                enabled: root.model && root.model.topExtension ? root.model.topExtension.isEnabled : false
+                isIndeterminate: root.model && root.model.topExtension ? root.model.topExtension.isUndefined : false
+                currentValue: root.model && root.model.topExtension && !root.model.topExtension.isUndefined
+                              ? root.model.topExtension.value : 0.0
+                minValue: root.model ? root.model.minTopExtension : -99.99
+                maxValue: 99.99
+                step: 0.1
+                decimals: 2
+                measureUnitsSymbol: qsTrc("global", "sp")
+
+                onValueEdited: function(newValue) {
+                    if (root.model && root.model.topExtension) {
+                        root.model.topExtension.value = newValue
+                    }
+                }
+            }
+
+            IncrementalPropertyControl {
+                id: bottomExtensionControl
+
+                anchors.top: parent.top
+                anchors.left: parent.horizontalCenter
+                anchors.leftMargin: 4
+                anchors.right: parent.right
+
+                navigation.name: "ParenthesisBottomExtension"
+                navigation.panel: verticalExtension.navigationPanel
+                navigation.row: topExtensionControl.navigation.row + 1
+                navigation.accessible.name: qsTrc("propertiespanel", "Bottom extension")
+
+                icon: IconCode.ARROW_DOWN
+                iconMode: IncrementalPropertyControl.Left
+
+                enabled: root.model && root.model.bottomExtension ? root.model.bottomExtension.isEnabled : false
+                isIndeterminate: root.model && root.model.bottomExtension ? root.model.bottomExtension.isUndefined : false
+                currentValue: root.model && root.model.bottomExtension && !root.model.bottomExtension.isUndefined
+                              ? root.model.bottomExtension.value : 0.0
+                minValue: root.model ? root.model.minBottomExtension : -99.99
+                maxValue: 99.99
+                step: 0.1
+                decimals: 2
+                measureUnitsSymbol: qsTrc("global", "sp")
+
+                onValueEdited: function(newValue) {
+                    if (root.model && root.model.bottomExtension) {
+                        root.model.bottomExtension.value = newValue
+                    }
+                }
+            }
+        }
     }
 }

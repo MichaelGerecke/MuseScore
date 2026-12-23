@@ -21,9 +21,15 @@
  */
 #pragma once
 
+#include <vector>
+
 #include <qqmlintegration.h>
 
 #include "propertiespanelabstractmodel.h"
+
+namespace mu::engraving {
+class Parenthesis;
+}
 
 namespace mu::propertiespanel {
 class ParenthesisSettingsModel : public PropertiesPanelAbstractModel
@@ -32,12 +38,29 @@ class ParenthesisSettingsModel : public PropertiesPanelAbstractModel
     QML_ELEMENT;
     QML_UNCREATABLE("Not creatable from QML")
 
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * syncPair READ syncPair CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * style READ style CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * topExtension READ topExtension CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * bottomExtension READ bottomExtension CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * verticalExtension READ verticalExtension CONSTANT)
+    Q_PROPERTY(double minTopExtension READ minTopExtension NOTIFY minExtensionsChanged)
+    Q_PROPERTY(double minBottomExtension READ minBottomExtension NOTIFY minExtensionsChanged)
 
 public:
     explicit ParenthesisSettingsModel(QObject* parent, const muse::modularity::ContextPtr& iocCtx, IElementRepositoryService* repository);
 
+    PropertyItem* syncPair() const;
     PropertyItem* style() const;
+    PropertyItem* topExtension() const;
+    PropertyItem* bottomExtension() const;
+    PropertyItem* verticalExtension() const;
+    double minTopExtension() const;
+    double minBottomExtension() const;
+
+    Q_INVOKABLE void resetVerticalExtension();
+
+signals:
+    void minExtensionsChanged();
 
 private:
     void createProperties() override;
@@ -45,6 +68,21 @@ private:
     void onNotationChanged(const mu::engraving::PropertyIdSet& changedPropertyIdSet,
                            const mu::engraving::StyleIdSet& changedStyleIdSet) override;
 
+    void subscribeToSelectionChanged();
+    std::vector<mu::engraving::Parenthesis*> pairedParentheses() const;
+    void loadSyncPair();
+    void onSyncPairChanged(const QVariant& newValue);
+    void onExtensionChanged(mu::engraving::Pid pid, const QVariant& newValue);
+    void updateVerticalExtension();
+    void updateMinExtensions();
+
+    PropertyItem* m_syncPair = nullptr;
     PropertyItem* m_style = nullptr;
+    PropertyItem* m_topExtension = nullptr;
+    PropertyItem* m_bottomExtension = nullptr;
+    PropertyItem* m_verticalExtension = nullptr;
+
+    double m_minTopExtension = -99.99;
+    double m_minBottomExtension = -99.99;
 };
 }
