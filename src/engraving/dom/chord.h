@@ -190,6 +190,10 @@ public:
     void addNoteToParenthesisInfo(Note* note, const Parenthesis* paren);
     void removeNoteFromParenthesisInfo(Note* note, const Parenthesis* paren);
 
+    const ParenthesisGroupList* parenthesisGroups() const override { return &m_parenGroups; }
+    void addParenthesisGroup(ParenthesisGroup* group) override;
+    void removeParenthesisGroup(const ParenthesisGroup* group) override;
+
     bool isChordPlayable() const;
     void setIsChordPlayable(const bool isPlayable);
 
@@ -398,6 +402,7 @@ private:
     std::vector<Note*> m_notes;           // sorted to decreasing line step
     std::vector<LedgerLine*> m_ledgerLines;
     NoteParenthesisInfoList m_noteParens;
+    ParenthesisGroupList m_parenGroups;
 
     Stem* m_stem = nullptr;
     Hook* m_hook = nullptr;

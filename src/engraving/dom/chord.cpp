@@ -424,6 +424,74 @@ Chord::Chord(const Chord& c, bool link)
             m_noteParens.push_back(new NoteParenthesisInfo(newLeftParen, newRightParen, newNotes));
         }
     }
+
+    if (!c.m_parenGroups.empty()) {
+        // Map grouped source child items to their cloned counterparts by index
+        auto mapGroupElement = [&c, this](const EngravingItem* srcEl) -> EngravingItem* {
+            if (!srcEl) {
+                return nullptr;
+            }
+            if (srcEl->isArticulationFamily()) {
+                auto it = std::find(c.m_articulations.begin(), c.m_articulations.end(), srcEl);
+                if (it != c.m_articulations.end()) {
+                    const size_t idx = static_cast<size_t>(std::distance(c.m_articulations.begin(), it));
+                    return idx < m_articulations.size() ? m_articulations[idx] : nullptr;
+                }
+            } else if (srcEl->isNote()) {
+                auto it = std::find(c.m_notes.begin(), c.m_notes.end(), srcEl);
+                if (it != c.m_notes.end()) {
+                    const size_t idx = static_cast<size_t>(std::distance(c.m_notes.begin(), it));
+                    return idx < m_notes.size() ? m_notes[idx] : nullptr;
+                }
+            } else {
+                const ElementList& srcList = c.el();
+                auto it = std::find(srcList.begin(), srcList.end(), srcEl);
+                if (it != srcList.end()) {
+                    const size_t idx = static_cast<size_t>(std::distance(srcList.begin(), it));
+                    return idx < el().size() ? el()[idx] : nullptr;
+                }
+            }
+            return nullptr;
+        };
+
+        for (const ParenthesisGroup* group : c.m_parenGroups) {
+            if (!group) {
+                continue;
+            }
+            std::vector<EngravingItem*> newElements;
+            newElements.reserve(group->size());
+            for (const EngravingItem* srcEl : group->elements()) {
+                if (EngravingItem* mapped = mapGroupElement(srcEl)) {
+                    newElements.push_back(mapped);
+                }
+            }
+            if (newElements.empty()) {
+                continue;
+            }
+
+            Parenthesis* newLeftParen = nullptr;
+            if (group->leftParen()) {
+                newLeftParen = toParenthesis(group->leftParen()->clone());
+                newLeftParen->setOwnershipParent(this);
+                newLeftParen->setTrack(track());
+                if (link && !group->leftParen()->generated()) {
+                    score()->undo(new Link(newLeftParen, group->leftParen()));
+                }
+            }
+
+            Parenthesis* newRightParen = nullptr;
+            if (group->rightParen()) {
+                newRightParen = toParenthesis(group->rightParen()->clone());
+                newRightParen->setOwnershipParent(this);
+                newRightParen->setTrack(track());
+                if (link && !group->rightParen()->generated()) {
+                    score()->undo(new Link(newRightParen, group->rightParen()));
+                }
+            }
+
+            m_parenGroups.push_back(new ParenthesisGroup(newLeftParen, newRightParen, std::move(newElements)));
+        }
+    }
 }
 
 //---------------------------------------------------------
@@ -448,6 +516,14 @@ void Chord::undoUnlink()
         }
         if (info->rightParen()) {
             info->rightParen()->undoUnlink();
+        }
+    }
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (group->leftParen()) {
+            group->leftParen()->undoUnlink();
+        }
+        if (group->rightParen()) {
+            group->rightParen()->undoUnlink();
         }
     }
 /*      if (_glissando)
@@ -491,6 +567,7 @@ Chord::~Chord()
     muse::DeleteAll(m_graceNotes);
     muse::DeleteAll(m_notes);
     muse::DeleteAll(m_noteParens);
+    muse::DeleteAll(m_parenGroups);
 }
 
 #ifndef ENGRAVING_NO_ACCESSIBILITY
@@ -989,6 +1066,14 @@ void Chord::setTrack(track_idx_t val)
 {
     ChordRest::setTrack(val);
     processSiblings([val](EngravingItem* e) { e->setTrack(val); }, true);
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (group->leftParen()) {
+            group->leftParen()->setTrack(val);
+        }
+        if (group->rightParen()) {
+            group->rightParen()->setTrack(val);
+        }
+    }
 }
 
 bool Chord::shouldCombineVoice() const
@@ -1015,6 +1100,14 @@ void Chord::setScore(Score* s)
         }
         if (info->rightParen()) {
             info->rightParen()->setScore(s);
+        }
+    }
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (group->leftParen()) {
+            group->leftParen()->setScore(s);
+        }
+        if (group->rightParen()) {
+            group->rightParen()->setScore(s);
         }
     }
 }
@@ -1323,6 +1416,14 @@ void Chord::scanElements(std::function<void(EngravingItem*)> func)
             p->rightParen()->scanElements(func);
         }
     }
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (group->leftParen()) {
+            group->leftParen()->scanElements(func);
+        }
+        if (group->rightParen()) {
+            group->rightParen()->scanElements(func);
+        }
+    }
     ChordRest::scanElements(func);
 }
 
@@ -1395,6 +1496,26 @@ void Chord::removeNoteFromParenthesisInfo(Note* note, const Parenthesis* paren)
     }
 
     noteParenInfo->removeNote(note);
+}
+
+void Chord::addParenthesisGroup(ParenthesisGroup* group)
+{
+    if (!group) {
+        return;
+    }
+    m_parenGroups.push_back(group);
+}
+
+void Chord::removeParenthesisGroup(const ParenthesisGroup* group)
+{
+    if (m_parenGroups.empty() || !group) {
+        return;
+    }
+
+    auto it = std::find(m_parenGroups.begin(), m_parenGroups.end(), group);
+    if (it != m_parenGroups.end()) {
+        m_parenGroups.erase(it);
+    }
 }
 
 //---------------------------------------------------------

@@ -46,6 +46,7 @@
 #include "measurerepeat.h"
 #include "note.h"
 #include "page.h"
+#include "parenthesis.h"
 #include "part.h"
 #include "playcounttext.h"
 #include "partialtie.h"
@@ -1277,6 +1278,16 @@ std::unordered_set<EngravingItem*> collectElementsAnchoredToChordRest(const Chor
     std::unordered_set<EngravingItem*> elems;
     for (EngravingItem* lyric : cr->lyrics()) {
         elems.emplace(lyric);
+    }
+    if (const ParenthesisGroupList* groups = cr->parenthesisGroups()) {
+        for (const ParenthesisGroup* group : *groups) {
+            if (group->leftParen()) {
+                elems.emplace(group->leftParen());
+            }
+            if (group->rightParen()) {
+                elems.emplace(group->rightParen());
+            }
+        }
     }
     if (!cr->isChord()) {
         return elems;
