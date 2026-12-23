@@ -711,6 +711,10 @@ void TLayout::layoutAmbitus(const Ambitus* item, Ambitus::LayoutData* ldata, con
                        .united(topAccData->bbox().translated(topAccData->pos()))
                        .united(bottomAccData->bbox().translated(bottomAccData->pos())));
     }
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutArpeggio(const Arpeggio* item, Arpeggio::LayoutData* ldata, const LayoutConfiguration& conf)
@@ -810,6 +814,11 @@ void TLayout::layoutArpeggio(const Arpeggio* item, Arpeggio::LayoutData* ldata, 
     } break;
     }
 
+    if ((item->leftParen() || item->rightParen()) && item->score()) {
+        LayoutContext ctx(item->score());
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
+
     // Loop through staves spanned & regenerate chord shape
     // This makes sure the arpeggio's shape is added to the shape of each chord it spans
     Chord* chord = item->chord();
@@ -878,6 +887,11 @@ void TLayout::layoutChordBracket(const ChordBracket* item, Arpeggio::LayoutData*
     ldata->magS = conf.magS(ldata->mag());
 
     ldata->setShape(Shape(RectF(0.0, ldata->top, item->absoluteFromSpatium(item->hookLength()), ldata->bottom).normalized(), item));
+
+    if ((item->leftParen() || item->rightParen()) && item->score()) {
+        LayoutContext ctx(item->score());
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 
     const Note* upnote = item->chord()->upNote();
     ldata->setPosY(upnote->y() + upnote->ldata()->bbox().top());
@@ -1678,6 +1692,11 @@ void TLayout::layoutChordLine(const ChordLine* item, ChordLine::LayoutData* ldat
 
         ldata->setBbox(r);
     }
+
+    if ((item->leftParen() || item->rightParen()) && item->score()) {
+        LayoutContext ctx(item->score());
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutChordLinePath(const ChordLine* item, ChordLine::LayoutData* ldata, double spatium, double mag)
@@ -1976,7 +1995,7 @@ void TLayout::layoutExpression(const Expression* item, Expression::LayoutData* l
     // If there is a dynamic on same segment and track make space for it horizontally
     double padding = item->computeDynamicExpressionDistance(dynamic);
     double dynamicRight = dynamic->shape().translate(dynamic->pos()).right();
-    double expressionLeft = ldata->bbox().translated(item->pos()).left();
+    double expressionLeft = item->shape().bbox().translated(item->pos()).left();
     double difference = expressionLeft - dynamicRight - padding;
     ldata->moveX(-difference);
 
@@ -2294,6 +2313,10 @@ void TLayout::layoutFiguredBass(const FiguredBass* item, FiguredBass::LayoutData
         }
         ldata->setShape(shape);
     }
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutFingering(const Fingering* item, Fingering::LayoutData* ldata)
@@ -2308,6 +2331,12 @@ void TLayout::layoutFingering(const Fingering* item, Fingering::LayoutData* ldat
     if (st && st->isTabStaff(tick)
         && (!st->staffType(tick)->showTabFingering() || item->textStyleType() == TextStyleType::STRING_NUMBER)) {
         ldata->setIsSkipDraw(true);
+        for (Parenthesis* p : { item->leftParen(), item->rightParen() }) {
+            if (p) {
+                p->mutldata()->reset();
+                p->mutldata()->setIsSkipDraw(true);
+            }
+        }
         return;
     }
     ldata->setIsSkipDraw(false);
@@ -3129,7 +3158,7 @@ void TLayout::manageHairpinSnapping(HairpinSegment* item, LayoutContext& ctx)
 
     if (makeSpaceBefore && possibleSnapBeforeElement->findAncestor(ElementType::SYSTEM) == item->system()) {
         double xItemPos = possibleSnapBeforeElement->pageX() - item->system()->pageX();
-        double itemRightEdge = xItemPos + possibleSnapBeforeElement->ldata()->bbox().right();
+        double itemRightEdge = xItemPos + possibleSnapBeforeElement->shape().bbox().right();
         double xMinHairpinStart = itemRightEdge + hairpinDistToDynOrExpr;
         double xStartDiff = ldata->pos().x() - xMinHairpinStart;
         if (xStartDiff < 0) {
@@ -3143,7 +3172,7 @@ void TLayout::manageHairpinSnapping(HairpinSegment* item, LayoutContext& ctx)
 
     if (makeSpaceAfter && possibleSnapAfterElement->findAncestor(ElementType::SYSTEM) == item->system()) {
         double xItemPos = possibleSnapAfterElement->pageX() - item->system()->pageX();
-        double itemLeftEdge = xItemPos + possibleSnapAfterElement->ldata()->bbox().left();
+        double itemLeftEdge = xItemPos + possibleSnapAfterElement->shape().bbox().left();
         double xMaxHairpinEnd = itemLeftEdge - hairpinDistToDynOrExpr;
         double xEndDiff = xMaxHairpinEnd - (item->pos().x() + item->pos2().x());
         const double EXTEND_THRESHOLD = 3.0 * item->spatium();
@@ -3986,6 +4015,10 @@ void TLayout::layoutMeasureRepeat(const MeasureRepeat* item, MeasureRepeat::Layo
     }
 
     ChordLayout::fillShape(item, ldata, ctx.conf());
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutMeasureRepeatExtender(const MeasureRepeat* item, MeasureRepeat::LayoutData* ldata, const LayoutContext& ctx)
@@ -5684,6 +5717,10 @@ void TLayout::layoutStringTunings(StringTunings* item, LayoutContext& ctx)
     Segment* parentSegment = item->segment();
     item->move(PointF(-parentSegment->x() + item->spatium(), 0.0));
 
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
+
     Autoplace::autoplaceSegmentElement(item, item->mutldata());
 }
 
@@ -5714,6 +5751,11 @@ void TLayout::layoutSoundFlag(const SoundFlag* item, SoundFlag::LayoutData* ldat
     iconBBox.setX(parentBbox.x() - iconBBox.width() - space);
 
     ldata->setBbox(iconBBox);
+
+    if ((item->leftParen() || item->rightParen()) && item->score()) {
+        LayoutContext ctx(item->score());
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutSymbol(const Symbol* item, Symbol::LayoutData* ldata, const LayoutContext& ctx)
@@ -5769,6 +5811,10 @@ void TLayout::layoutSymbol(const Symbol* item, Symbol::LayoutData* ldata, const 
             break;
         }
     }
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutFSymbol(const FSymbol* item, FSymbol::LayoutData* ldata)
@@ -5780,6 +5826,11 @@ void TLayout::layoutFSymbol(const FSymbol* item, FSymbol::LayoutData* ldata)
     }
 
     ldata->setBbox(FontMetrics::boundingRect(item->font(), item->toString()));
+
+    if ((item->leftParen() || item->rightParen()) && item->score()) {
+        LayoutContext ctx(item->score());
+        ParenthesisLayout::layoutParentheses(item, ctx);
+    }
 }
 
 void TLayout::layoutSystemDivider(const SystemDivider* item, SystemDivider::LayoutData* ldata, const LayoutContext& ctx)
@@ -6409,6 +6460,7 @@ struct TimeSigLineLayout {
     std::vector<TimeSig::GlyphRun> runs;
     std::vector<std::pair<Parenthesis*, PointF> > parens;
     RectF bbox;
+    RectF glyphBbox;
 };
 
 // Lay out a TimeSig numerator or denominator string containing internal '(' / ')' / '[' / ']' tokens
@@ -6529,8 +6581,13 @@ TimeSigLineLayout layoutTimeSigTokenizedLine(const TimeSig* item, const String& 
             result.runs.push_back({ tok.syms, PointF(rx, 0.0) });
             const RectF placed = r.translated(rx, 0.0);
             result.bbox = result.bbox.isValid() ? result.bbox.united(placed) : placed;
+            result.glyphBbox = result.glyphBbox.isValid() ? result.glyphBbox.united(placed) : placed;
             cursorX += r.width();
         }
+    }
+
+    if (!result.glyphBbox.isValid() && result.bbox.isValid()) {
+        result.glyphBbox = RectF(result.bbox.left(), lineTop, result.bbox.width(), lineBottom - lineTop);
     }
 
     return result;
@@ -6604,6 +6661,7 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
     double numDist = item->numDist() * scale.height();
 
     Shape shape;
+    RectF verticalAnchorBbox;
     if (sigType == TimeSigType::FOUR_FOUR) {
         ldata->pz = PointF(0.0, yoff);
         SymId sym = timeSigStyle == TimeSigStyle::LARGE ? SymId::timeSigCommonLarge
@@ -6657,9 +6715,12 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
 
         const RectF numRect = numLine.bbox.isValid() ? numLine.bbox : RectF();
         const RectF denRect = denLine.bbox.isValid() ? denLine.bbox : RectF();
+        const RectF numGlyphRect = numLine.glyphBbox.isValid() ? numLine.glyphBbox : numRect;
+        const RectF denGlyphRect = denLine.glyphBbox.isValid() ? denLine.glyphBbox : denRect;
 
-        const double pzY = yoff - (denRect.width() < 0.01 ? 0.0 : 0.5 * (numRect.height() + numDist));
-        const double pnY = yoff + 0.5 * (denRect.height() + numDist);
+        // Anchor numerator/denominator Y on un-extended glyph heights so internal parenthesis extensions never shift digits
+        const double pzY = yoff - (denRect.width() < 0.01 ? 0.0 : 0.5 * (numGlyphRect.height() + numDist));
+        const double pnY = yoff + 0.5 * (denGlyphRect.height() + numDist);
 
         if (numRect.width() >= denRect.width()) {
             ldata->pz = PointF(-numRect.left(), pzY);
@@ -6667,6 +6728,14 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
         } else {
             ldata->pz = PointF((denRect.width() - numRect.width()) * 0.5 - numRect.left(), pzY);
             ldata->pn = PointF(-denRect.left(), pnY);
+        }
+
+        if (numGlyphRect.isValid()) {
+            verticalAnchorBbox = numGlyphRect.translated(ldata->pz);
+        }
+        if (denGlyphRect.isValid()) {
+            const RectF denTranslated = denGlyphRect.translated(ldata->pn);
+            verticalAnchorBbox = verticalAnchorBbox.isValid() ? verticalAnchorBbox.united(denTranslated) : denTranslated;
         }
 
         ldata->ns.clear();
@@ -6736,15 +6805,16 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
 
     ldata->setPosX(-shape.bbox().left());
 
+    const RectF anchorRect = verticalAnchorBbox.isValid() ? verticalAnchorBbox : ldata->bbox();
     if (item->isAboveStaves()) {
         if (staff && staff->hasSystemObjectsBelowBottomStaff()) {
             double staffHeight = spatium * (numOfLines - 1) * lineDist;
-            ldata->setPosY(staffHeight - ldata->bbox().top());
+            ldata->setPosY(staffHeight - anchorRect.top());
         } else {
-            ldata->setPosY(-ldata->bbox().bottom());
+            ldata->setPosY(-anchorRect.bottom());
         }
     } else if (item->isAcrossStaves()) {
-        double top = ldata->bbox().top();
+        double top = anchorRect.top();
         ldata->setPosY(-top);
     }
 

@@ -2698,6 +2698,10 @@ void Segment::createShape(staff_idx_t staffIdx)
                     if (!groupEl || groupEl->ldata()->isSkipDraw()) {
                         continue;
                     }
+                    // Exclude non-ChordRest groups (KeySig/Clef/TimeSig/BarLine) sharing rtick == 0
+                    if (!groupEl->isNote() && !groupEl->isRest() && !groupEl->isAccidental()) {
+                        continue;
+                    }
                     if (groupEl->tick() != tick()) {
                         continue;
                     }

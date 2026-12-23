@@ -735,6 +735,9 @@ void MeasureLayout::layoutMeasureElements(Measure* m, LayoutContext& ctx)
                         e->mutldata()->setPosX((x2 - x1 - shEL->width()) * .5 + x1 - s.x() - shEL->x());
                     }
                 }
+                if (e->isMeasureRepeat() && (e->leftParen() || e->rightParen())) {
+                    ParenthesisLayout::layoutParentheses(e, ctx);
+                }
                 s.createShape(staffIdx);            // DEBUG
             } else if (e->isRest()) {
                 e->mutldata()->setPosX(0);
@@ -1936,6 +1939,9 @@ void MeasureLayout::addSystemHeader(Measure* m, bool isFirstSystem, LayoutContex
         kSegment = addHeaderKeySig(m, isFirstSystem || isFirstKeySig, staff, ctx);
 
         ++staffIdx;
+    }
+    if ((cSegment || kSegment) && m->parenthesisGroups() && !m->parenthesisGroups()->empty()) {
+        ParenthesisLayout::layoutMeasureParenthesisGroups(m, ctx);
     }
     if (cSegment) {
         cSegment->createShapes();

@@ -51,8 +51,10 @@
 #include "dom/stafflines.h"
 #include "dom/stem.h"
 #include "dom/system.h"
+#include "dom/text.h"
 #include "dom/timesig.h"
 #include "dom/tremolotwochord.h"
+#include "dom/tuplet.h"
 #include "horizontalspacing.h"
 
 using namespace mu::engraving;
@@ -141,7 +143,7 @@ bool isNoteRestGroup(const ParenthesisGroup* group)
         return false;
     }
     return std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
-        return el && (el->isNote() || el->isRest());
+        return el && !el->isMeasureRepeat() && (el->isNote() || el->isRest());
     });
 }
 
@@ -325,6 +327,39 @@ bool isStandalonePalettePrototype(const Parenthesis* item)
     return !owner || owner->type() == ElementType::DUMMY;
 }
 
+struct PaletteParenthesisMetrics {
+    double baseHeightSp = 2.0;
+    double ghostHeightRatio = 0.50;
+    double ghostMaxWidthRatio = 0.85;
+};
+
+// Scale parenthesis prototypes so cells match neighboring palette icons.
+PaletteParenthesisMetrics paletteMetricsForTarget(ElementType targetType)
+{
+    switch (targetType) {
+    case ElementType::CLEF:
+        return { 6.0, 0.88, 0.85 };
+    case ElementType::KEYSIG:
+        return { 4.8, 0.85, 1.15 };
+    case ElementType::TIMESIG:
+        return { 3.8, 0.80, 0.85 };
+    case ElementType::BAR_LINE:
+        return { 3.8, 0.55, 0.85 };
+    case ElementType::ACCIDENTAL:
+        return { 3.0, 0.78, 0.85 };
+    case ElementType::DYNAMIC:
+        return { 2.8, 0.78, 0.85 };
+    case ElementType::FERMATA:
+        return { 2.4, 0.58, 1.00 };
+    case ElementType::ORNAMENT:
+        return { 2.0, 0.55, 1.05 };
+    case ElementType::NOTE:
+    case ElementType::ARTICULATION:
+    default:
+        return {};
+    }
+}
+
 std::vector<Parenthesis::PaletteGhostSymbol> paletteGhostSymbolsForTarget(const Parenthesis* item, ElementType targetType)
 {
     switch (targetType) {
@@ -344,22 +379,40 @@ std::vector<Parenthesis::PaletteGhostSymbol> paletteGhostSymbolsForTarget(const 
         };
     }
     case ElementType::KEYSIG: {
-        // D-major treble key signature (F#5 on line 0, C#5 on line 3) matching SingleLayout::layout(KeySig*)
+        // A-major treble key signature (F#5 on line 0, C#5 on line 3, G#5 on line -1)
         const double sp = item->spatium();
         const double sharpWidth = item->symWidth(SymId::accidentalSharp);
         const double gap = item->style().styleS(Sid::keysigAccidentalDistance).toAbsolute(sp);
-        double x2 = sharpWidth + gap;
-        const double y2 = 1.5 * sp;
-        const PointF cutout = item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutNW);
-        const double currentCutoutY = y2 + cutout.y();
-        const double previousCutoutY = item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutSE).y();
-        if (currentCutoutY > previousCutoutY) {
-            x2 -= cutout.x();
+
+        const std::array<double, 3> sharpY { 0.0, 1.5 * sp, -0.5 * sp };
+        std::vector<Parenthesis::PaletteGhostSymbol> result;
+        result.reserve(sharpY.size());
+
+        double x = 0.0;
+        for (size_t i = 0; i < sharpY.size(); ++i) {
+            const double y = sharpY[i];
+            if (i > 0) {
+                x += sharpWidth + gap;
+                const double prevY = sharpY[i - 1];
+                if (y > prevY) {
+                    const PointF cutout = item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutNW);
+                    const double currentCutoutY = y + cutout.y();
+                    const double previousCutoutY = prevY + item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutSE).y();
+                    if (currentCutoutY > previousCutoutY) {
+                        x -= cutout.x();
+                    }
+                } else if (y < prevY) {
+                    const PointF cutout = item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutSW);
+                    const double currentCutoutY = y + cutout.y();
+                    const double previousCutoutY = prevY + item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutNE).y();
+                    if (currentCutoutY < previousCutoutY) {
+                        x -= cutout.x();
+                    }
+                }
+            }
+            result.push_back({ SymId::accidentalSharp, PointF(x, y) });
         }
-        return {
-            { SymId::accidentalSharp, PointF(0.0, 0.0) },
-            { SymId::accidentalSharp, PointF(x2, y2) }
-        };
+        return result;
     }
     case ElementType::ARTICULATION:
         return { { SymId::articAccentAbove, PointF() } };
@@ -367,6 +420,8 @@ std::vector<Parenthesis::PaletteGhostSymbol> paletteGhostSymbolsForTarget(const 
         return { { SymId::fermataAbove, PointF() } };
     case ElementType::ORNAMENT:
         return { { SymId::ornamentTurn, PointF() } };
+    case ElementType::DYNAMIC:
+        return { { SymId::dynamicForte, PointF() } };
     case ElementType::BAR_LINE:
     default:
         return {};
@@ -1089,13 +1144,9 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
 {
     UNUSED(ctx);
 
-    static constexpr double PALETTE_BASE_HEIGHT_SP = 2.0;
     static constexpr double PALETTE_MAX_EXTENSION_SP = 1.5;
-    static constexpr double PALETTE_MAX_HEIGHT_SP = 4.0;
     static constexpr double PALETTE_ROUND_MIN_HALF_GAP_SP = 0.275;
     static constexpr double PALETTE_BRACKET_MIN_HALF_GAP_SP = 0.20;
-    static constexpr double PALETTE_GHOST_TARGET_HEIGHT_RATIO = 0.55;
-    static constexpr double PALETTE_GHOST_MAX_WIDTH_RATIO = 0.85;
     static constexpr double PALETTE_GHOST_CLEARANCE_SP = 0.18;
 
     ldata->setIsSkipDraw(false);
@@ -1111,12 +1162,14 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
     ldata->setMag(1.0);
     ldata->intrinsicMag = 1.0;
 
+    const PaletteParenthesisMetrics paletteMetrics = paletteMetricsForTarget(item->paletteTargetType());
+
     // Clamp extensions so extreme custom presets remain legible inside the palette tile
-    const double baseHeight = PALETTE_BASE_HEIGHT_SP * spatium;
+    const double baseHeight = paletteMetrics.baseHeightSp * spatium;
     const double topExt = std::clamp(item->topExtension().val(), -PALETTE_MAX_EXTENSION_SP, PALETTE_MAX_EXTENSION_SP) * spatium;
     const double bottomExt = std::clamp(item->bottomExtension().val(), -PALETTE_MAX_EXTENSION_SP, PALETTE_MAX_EXTENSION_SP) * spatium;
     const double minHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * spatium;
-    const double maxHeight = PALETTE_MAX_HEIGHT_SP * spatium;
+    const double maxHeight = std::max(4.0, paletteMetrics.baseHeightSp + 2.0) * spatium;
     const double height = std::clamp(baseHeight + topExt + bottomExt, minHeight, maxHeight);
 
     ldata->baseHeight = baseHeight;
@@ -1156,8 +1209,8 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
     if (hasGhost) {
         // Keep ghost size anchored to the reference height
         const double ghostRefHeight = std::min(height, baseHeight);
-        const double scaleByHeight = (PALETTE_GHOST_TARGET_HEIGHT_RATIO * ghostRefHeight) / ghostBbox.height();
-        const double scaleByWidth = (PALETTE_GHOST_MAX_WIDTH_RATIO * ghostRefHeight) / ghostBbox.width();
+        const double scaleByHeight = (paletteMetrics.ghostHeightRatio * ghostRefHeight) / ghostBbox.height();
+        const double scaleByWidth = (paletteMetrics.ghostMaxWidthRatio * ghostRefHeight) / ghostBbox.width();
         ghostScale = std::clamp(std::min(scaleByHeight, scaleByWidth), 0.20, 1.80);
     }
 
@@ -2011,6 +2064,14 @@ Shape ParenthesisLayout::getParentShape(const EngravingItem* parent)
             }
         }
         return stemShape;
+    }
+
+    if (parent->isTuplet()) {
+        // Enclose the visible tuplet number when present; fall through to bracket bbox for numberless brackets
+        const Tuplet* tuplet = toTuplet(parent);
+        if (const Text* num = tuplet->number(); num && num->ldata()->bbox().isValid()) {
+            return Shape(num->ldata()->bbox().translated(num->pos()), tuplet);
+        }
     }
 
     if (parent->isFretDiagram()) {

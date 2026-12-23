@@ -84,6 +84,9 @@ void DotSettingsModel::requestElements()
             continue;
         }
         Note* note = toNote(item);
+        if (note->dots().empty()) {
+            continue;
+        }
         appendUnique(m_notes, note);
         appendUnique(m_elementList, note);
         for (NoteDot* dot : note->dots()) {

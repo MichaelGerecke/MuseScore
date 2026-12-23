@@ -549,7 +549,6 @@ StyledFlickable {
                     StyledTextLabel {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignLeft
-                        font: ui.theme.bodyBoldFont
                         text: qsTrc("notation/editstyle/parentheses", "Use SMuFL symbols for")
                     }
 
@@ -563,7 +562,6 @@ StyledFlickable {
 
                     StyledTextLabel {
                         horizontalAlignment: Text.AlignLeft
-                        font: ui.theme.bodyBoldFont
                         text: qsTrc("notation/editstyle/parentheses", "Inner padding")
                     }
 

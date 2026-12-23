@@ -54,6 +54,14 @@ Column {
     readonly property bool isRestDotOnly: Boolean(dotModel) && !dotModel.isEmpty
                                           && (!headModel || headModel.isEmpty)
                                           && (!chordModel || chordModel.isEmpty)
+    readonly property bool hasDotTab: Boolean(dotModel) && !dotModel.isEmpty
+                                      && (isRestDotOnly || (headModel ? !headModel.isTrillCueNote : true))
+
+    onHasDotTabChanged: {
+        if (!hasDotTab && tabBar.currentIndex === 3) {
+            tabBar.currentIndex = 0
+        }
+    }
     
     PropertiesPanelTabBar {
         id: tabBar
@@ -104,7 +112,7 @@ Column {
         }
 
         PropertiesPanelTabButton {
-            visible: root.isRestDotOnly || (root.headModel ? !root.headModel.isTrillCueNote : true)
+            visible: root.hasDotTab
             text: root.dotModel ? root.dotModel.title : ""
             maxWidth: tabBar.truncatedItemWidth
 
