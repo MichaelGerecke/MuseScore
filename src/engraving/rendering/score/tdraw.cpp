@@ -2591,12 +2591,14 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
     }
 
     const Color penColor = item->curColor(opt);
-    if (ldata->paletteGhostSymId != SymId::noSym) {
+    if (!ldata->paletteGhostSymbols.value().empty()) {
         static constexpr double PALETTE_GHOST_ALPHA = 0.32;
         Color ghostColor = penColor;
         ghostColor.setAlpha(static_cast<int>(ghostColor.alpha() * PALETTE_GHOST_ALPHA + 0.5));
         painter->setPen(Pen(ghostColor));
-        item->drawSymbol(ldata->paletteGhostSymId, painter, ldata->paletteGhostPos, ldata->paletteGhostScale);
+        for (const Parenthesis::PaletteGhostSymbol& ghost : ldata->paletteGhostSymbols.value()) {
+            item->drawSymbol(ghost.symId, painter, ghost.pos, ldata->paletteGhostScale);
+        }
     }
 
     Pen pen(penColor);

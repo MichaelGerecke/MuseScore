@@ -21,7 +21,7 @@
  */
 #pragma once
 
-#include "dom/parenthesis.h"
+#include "../../dom/parenthesis.h"
 #include "layoutcontext.h"
 
 namespace mu::engraving {
@@ -43,6 +43,7 @@ public:
     static void layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx);
     static void layoutChordParentheses(const Chord* chord, const LayoutContext& ctx);
     static void layoutParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void layoutInternalParenthesis(Parenthesis* paren, double top, double bottom, double mag, double intrinsicMag,
                                           const LayoutContext& ctx);
 
@@ -52,7 +53,6 @@ public:
     static void createSmuflShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
 
 private:
-    static void layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner, const ParenthesisGroup* group,
                                const LayoutContext& ctx);

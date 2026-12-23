@@ -325,13 +325,51 @@ bool isStandalonePalettePrototype(const Parenthesis* item)
     return !owner || owner->type() == ElementType::DUMMY;
 }
 
-SymId paletteGhostSymbolForTarget(ElementType targetType)
+std::vector<Parenthesis::PaletteGhostSymbol> paletteGhostSymbolsForTarget(const Parenthesis* item, ElementType targetType)
 {
     switch (targetType) {
+    case ElementType::NOTE:
+        return { { SymId::noteheadBlack, PointF() } };
+    case ElementType::ACCIDENTAL:
+        return { { SymId::accidentalSharp, PointF() } };
+    case ElementType::CLEF:
+        return { { SymId::gClef, PointF() } };
+    case ElementType::TIMESIG: {
+        // Stack two '4' glyphs like a 5-line 4/4 time signature in SingleLayout
+        const RectF numRect = item->symBbox(SymId::timeSig4);
+        const double halfH = 0.5 * numRect.height();
+        return {
+            { SymId::timeSig4, PointF(0.0, -halfH) },
+            { SymId::timeSig4, PointF(0.0, halfH) }
+        };
+    }
+    case ElementType::KEYSIG: {
+        // D-major treble key signature (F#5 on line 0, C#5 on line 3) matching SingleLayout::layout(KeySig*)
+        const double sp = item->spatium();
+        const double sharpWidth = item->symWidth(SymId::accidentalSharp);
+        const double gap = item->style().styleS(Sid::keysigAccidentalDistance).toAbsolute(sp);
+        double x2 = sharpWidth + gap;
+        const double y2 = 1.5 * sp;
+        const PointF cutout = item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutNW);
+        const double currentCutoutY = y2 + cutout.y();
+        const double previousCutoutY = item->symSmuflAnchor(SymId::accidentalSharp, SmuflAnchorId::cutOutSE).y();
+        if (currentCutoutY > previousCutoutY) {
+            x2 -= cutout.x();
+        }
+        return {
+            { SymId::accidentalSharp, PointF(0.0, 0.0) },
+            { SymId::accidentalSharp, PointF(x2, y2) }
+        };
+    }
     case ElementType::ARTICULATION:
-        return SymId::articAccentAbove;
+        return { { SymId::articAccentAbove, PointF() } };
+    case ElementType::FERMATA:
+        return { { SymId::fermataAbove, PointF() } };
+    case ElementType::ORNAMENT:
+        return { { SymId::ornamentTurn, PointF() } };
+    case ElementType::BAR_LINE:
     default:
-        return SymId::noSym;
+        return {};
     }
 }
 
@@ -1092,23 +1130,37 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
     const bool drawLeft = drawPair || mode == ParenthesesMode::LEFT;
     const bool drawRight = drawPair || mode == ParenthesesMode::RIGHT;
 
-    SymId ghostSym = paletteGhostSymbolForTarget(item->paletteTargetType());
+    const std::vector<Parenthesis::PaletteGhostSymbol> ghostSpecs = paletteGhostSymbolsForTarget(item, item->paletteTargetType());
+    std::vector<Parenthesis::PaletteGhostSymbol> validGhosts;
+    validGhosts.reserve(ghostSpecs.size());
     double ghostScale = 1.0;
     RectF ghostBbox;
-    if (ghostSym != SymId::noSym) {
-        ghostBbox = item->symBbox(ghostSym);
-        if (ghostBbox.width() > 0.0 && ghostBbox.height() > 0.0) {
-            // Keep ghost size anchored to the reference height
-            const double ghostRefHeight = std::min(height, baseHeight);
-            const double scaleByHeight = (PALETTE_GHOST_TARGET_HEIGHT_RATIO * ghostRefHeight) / ghostBbox.height();
-            const double scaleByWidth = (PALETTE_GHOST_MAX_WIDTH_RATIO * ghostRefHeight) / ghostBbox.width();
-            ghostScale = std::clamp(std::min(scaleByHeight, scaleByWidth), 0.20, 1.80);
-        } else {
-            ghostSym = SymId::noSym;
+    for (const Parenthesis::PaletteGhostSymbol& spec : ghostSpecs) {
+        if (spec.symId == SymId::noSym) {
+            continue;
         }
+        const RectF symRect = item->symBbox(spec.symId);
+        if (symRect.width() <= 0.0 || symRect.height() <= 0.0) {
+            continue;
+        }
+        const RectF placed = symRect.translated(spec.pos);
+        if (!ghostBbox.isValid()) {
+            ghostBbox = placed;
+        } else {
+            ghostBbox.unite(placed);
+        }
+        validGhosts.push_back(spec);
     }
 
-    const bool hasGhost = ghostSym != SymId::noSym;
+    const bool hasGhost = !validGhosts.empty() && ghostBbox.width() > 0.0 && ghostBbox.height() > 0.0;
+    if (hasGhost) {
+        // Keep ghost size anchored to the reference height
+        const double ghostRefHeight = std::min(height, baseHeight);
+        const double scaleByHeight = (PALETTE_GHOST_TARGET_HEIGHT_RATIO * ghostRefHeight) / ghostBbox.height();
+        const double scaleByWidth = (PALETTE_GHOST_MAX_WIDTH_RATIO * ghostRefHeight) / ghostBbox.width();
+        ghostScale = std::clamp(std::min(scaleByHeight, scaleByWidth), 0.20, 1.80);
+    }
+
     const bool needsHorizontalOffset = drawPair || hasGhost;
     const double ghostHalfWidth = hasGhost ? 0.5 * ghostBbox.width() * ghostScale : 0.0;
     const double ghostHalfHeight = hasGhost ? 0.5 * ghostBbox.height() * ghostScale : 0.0;
@@ -1189,16 +1241,20 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
         }
     }
 
-    if (ghostSym != SymId::noSym) {
+    if (hasGhost) {
         const double centerY = 0.5 * height;
-        const PointF ghostPos(-ghostBbox.center().x() * ghostScale,
-                              centerY - ghostBbox.center().y() * ghostScale);
-        ldata->paletteGhostSymId = ghostSym;
-        ldata->paletteGhostPos = ghostPos;
+        const PointF ghostOrigin(-ghostBbox.center().x() * ghostScale,
+                                 centerY - ghostBbox.center().y() * ghostScale);
+        std::vector<Parenthesis::PaletteGhostSymbol> placedGhosts;
+        placedGhosts.reserve(validGhosts.size());
+        for (const Parenthesis::PaletteGhostSymbol& spec : validGhosts) {
+            placedGhosts.push_back({ spec.symId, ghostOrigin + spec.pos * ghostScale });
+        }
+        ldata->paletteGhostSymbols = std::move(placedGhosts);
         ldata->paletteGhostScale = ghostScale;
 
-        const RectF drawnGhostRect(ghostPos.x() + ghostBbox.x() * ghostScale,
-                                   ghostPos.y() + ghostBbox.y() * ghostScale,
+        const RectF drawnGhostRect(ghostOrigin.x() + ghostBbox.x() * ghostScale,
+                                   ghostOrigin.y() + ghostBbox.y() * ghostScale,
                                    ghostBbox.width() * ghostScale,
                                    ghostBbox.height() * ghostScale);
         uniteBbox(drawnGhostRect);

@@ -23,6 +23,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "engravingitem.h"
 
@@ -141,6 +142,11 @@ public:
 
     Color curColor(const rendering::PaintOptions& opt) const override;
 
+    struct PaletteGhostSymbol {
+        SymId symId = SymId::noSym;
+        PointF pos;
+    };
+
     struct LayoutData : public EngravingItem::LayoutData
     {
         ld_field<muse::draw::PainterPath> path = "[Parenthesis] path";
@@ -154,8 +160,7 @@ public:
         ld_field<double> intrinsicMag = { "[Parenthesis] intrinsicMag", 1.0 };      // Mag separate from staff scale
         ld_field<SymId> symId = { "[Parenthesis] symId", SymId::noSym };
         ld_field<double> symScale = { "[Parenthesis] symScale", 1.0 };
-        ld_field<SymId> paletteGhostSymId = { "[Parenthesis] paletteGhostSymId", SymId::noSym };
-        ld_field<PointF> paletteGhostPos = { "[Parenthesis] paletteGhostPos", PointF() };
+        ld_field<std::vector<PaletteGhostSymbol> > paletteGhostSymbols = { "[Parenthesis] paletteGhostSymbols", {} };
         ld_field<double> paletteGhostScale = { "[Parenthesis] paletteGhostScale", 1.0 };
         PointF anchorOriginInMeasure = PointF();
 
@@ -170,8 +175,7 @@ public:
             hasShoulderWidth = false;
             symId.reset();
             symScale.reset();
-            paletteGhostSymId.reset();
-            paletteGhostPos.reset();
+            paletteGhostSymbols.reset();
             paletteGhostScale.reset();
             anchorOriginInMeasure = PointF();
         }

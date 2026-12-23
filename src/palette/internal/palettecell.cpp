@@ -68,30 +68,109 @@ static bool needsStaff(ElementPtr e)
 static const char* parenthesisPaletteCellName(ElementType targetType, ParenthesisStyle style, ParenthesesMode mode)
 {
     const bool isBracket = style == ParenthesisStyle::BRACKET;
-    const bool isArticulation = targetType == ElementType::ARTICULATION;
 
     if (mode == ParenthesesMode::BOTH) {
-        if (isArticulation) {
+        switch (targetType) {
+        case ElementType::NOTE:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Notehead brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Notehead parentheses");
+        case ElementType::ACCIDENTAL:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Accidental brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Accidental parentheses");
+        case ElementType::CLEF:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Clef brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Clef parentheses");
+        case ElementType::KEYSIG:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Key signature brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Key signature parentheses");
+        case ElementType::TIMESIG:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Time signature brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Time signature parentheses");
+        case ElementType::ARTICULATION:
             return isBracket ? QT_TRANSLATE_NOOP("palette", "Articulation brackets")
                    : QT_TRANSLATE_NOOP("palette", "Articulation parentheses");
+        case ElementType::ORNAMENT:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Ornament brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Ornament parentheses");
+        case ElementType::FERMATA:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Fermata / breath brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Fermata / breath parentheses");
+        case ElementType::BAR_LINE:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Barline brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Barline parentheses");
+        default:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Parentheses");
         }
-        return isBracket ? QT_TRANSLATE_NOOP("palette", "Brackets")
-               : QT_TRANSLATE_NOOP("palette", "Parentheses");
     }
+
     if (mode == ParenthesesMode::RIGHT) {
-        if (isArticulation) {
+        switch (targetType) {
+        case ElementType::NOTE:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Notehead right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Notehead right parenthesis");
+        case ElementType::ACCIDENTAL:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Accidental right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Accidental right parenthesis");
+        case ElementType::CLEF:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Clef right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Clef right parenthesis");
+        case ElementType::KEYSIG:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Key signature right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Key signature right parenthesis");
+        case ElementType::TIMESIG:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Time signature right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Time signature right parenthesis");
+        case ElementType::ARTICULATION:
             return isBracket ? QT_TRANSLATE_NOOP("palette", "Articulation right bracket")
                    : QT_TRANSLATE_NOOP("palette", "Articulation right parenthesis");
+        case ElementType::ORNAMENT:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Ornament right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Ornament right parenthesis");
+        case ElementType::FERMATA:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Fermata / breath right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Fermata / breath right parenthesis");
+        case ElementType::BAR_LINE:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Barline right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Barline right parenthesis");
+        default:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Right parenthesis");
         }
-        return isBracket ? QT_TRANSLATE_NOOP("palette", "Right bracket")
-               : QT_TRANSLATE_NOOP("palette", "Right parenthesis");
     }
-    if (isArticulation) {
+
+    switch (targetType) {
+    case ElementType::NOTE:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Notehead left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Notehead left parenthesis");
+    case ElementType::ACCIDENTAL:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Accidental left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Accidental left parenthesis");
+    case ElementType::CLEF:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Clef left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Clef left parenthesis");
+    case ElementType::KEYSIG:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Key signature left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Key signature left parenthesis");
+    case ElementType::TIMESIG:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Time signature left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Time signature left parenthesis");
+    case ElementType::ARTICULATION:
         return isBracket ? QT_TRANSLATE_NOOP("palette", "Articulation left bracket")
                : QT_TRANSLATE_NOOP("palette", "Articulation left parenthesis");
+    case ElementType::ORNAMENT:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Ornament left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Ornament left parenthesis");
+    case ElementType::FERMATA:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Fermata / breath left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Fermata / breath left parenthesis");
+    case ElementType::BAR_LINE:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Barline left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Barline left parenthesis");
+    default:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Left parenthesis");
     }
-    return isBracket ? QT_TRANSLATE_NOOP("palette", "Left bracket")
-           : QT_TRANSLATE_NOOP("palette", "Left parenthesis");
 }
 
 PaletteCell::PaletteCell(const muse::modularity::ContextPtr& iocCtx, QObject* parent)

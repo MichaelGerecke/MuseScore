@@ -337,6 +337,13 @@ PalettePtr PaletteCreator::newKeySigPalette()
     nk->setKeySigEvent(nke);
     sp->appendElement(nk, TConv::userName(Key::C, true));
 
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::KEYSIG),
+        QT_TRANSLATE_NOOP("palette", "Key signature parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::KEYSIG),
+        QT_TRANSLATE_NOOP("palette", "Key signature brackets"));
+
     return sp;
 }
 
@@ -362,10 +369,12 @@ PalettePtr PaletteCreator::newAccidentalsPalette(bool defaultPalette)
         }
     }
 
-    if (!defaultPalette) {
-        sp->appendActionIcon(ActionIconType::PARENTHESES);
-        sp->appendActionIcon(ActionIconType::BRACKETS);
-    }
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::ACCIDENTAL),
+        QT_TRANSLATE_NOOP("palette", "Accidental parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::ACCIDENTAL),
+        QT_TRANSLATE_NOOP("palette", "Accidental brackets"));
 
     return sp;
 }
@@ -404,6 +413,14 @@ PalettePtr PaletteCreator::newBarLinePalette(bool defaultPalette)
             sp->appendElement(b, span.userName);
         }
     }
+
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::BAR_LINE),
+        QT_TRANSLATE_NOOP("palette", "Barline parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::BAR_LINE),
+        QT_TRANSLATE_NOOP("palette", "Barline brackets"));
+
     return sp;
 }
 
@@ -702,7 +719,12 @@ PalettePtr PaletteCreator::newNoteHeadsPalette()
         sp->appendElement(nh, TConv::userName((NoteHeadGroup(i))));
     }
 
-    sp->appendActionIcon(ActionIconType::PARENTHESES);
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::NOTE),
+        QT_TRANSLATE_NOOP("palette", "Notehead parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::NOTE),
+        QT_TRANSLATE_NOOP("palette", "Notehead brackets"));
 
     return sp;
 }
@@ -860,6 +882,13 @@ PalettePtr PaletteCreator::newOrnamentsPalette(bool defaultPalette)
         sp->appendElement(trill, TConv::userName(trillType), mag);
     }
 
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::ORNAMENT),
+        QT_TRANSLATE_NOOP("palette", "Ornament parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::ORNAMENT),
+        QT_TRANSLATE_NOOP("palette", "Ornament brackets"));
+
     return sp;
 }
 
@@ -946,7 +975,7 @@ PalettePtr PaletteCreator::newAccordionPalette()
 PalettePtr PaletteCreator::newBracketsPalette()
 {
     PalettePtr sp = std::make_shared<Palette>(iocContext(), Palette::Type::Bracket);
-    sp->setName(QT_TRANSLATE_NOOP("palette", "Brackets"));
+    sp->setName(QT_TRANSLATE_NOOP("palette", "Staff brackets"));
     sp->setMag(0.7);
     sp->setGridSize(40, 80);
     sp->setDrawGrid(true);
@@ -1024,6 +1053,13 @@ PalettePtr PaletteCreator::newBreathPalette(bool defaultPalette)
         a->setPause(breath.pause);
         sp->appendElement(a, SymNames::userNameForSymId(breath.id));
     }
+
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::FERMATA),
+        QT_TRANSLATE_NOOP("palette", "Fermata / breath parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::FERMATA),
+        QT_TRANSLATE_NOOP("palette", "Fermata / breath brackets"));
 
     return sp;
 }
@@ -1117,6 +1153,14 @@ PalettePtr PaletteCreator::newClefsPalette(bool defaultPalette)
         clef->setClefType(ClefTypeList(clefType, clefType));
         sp->appendElement(clef, TConv::userName(clefType));
     }
+
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::CLEF),
+        QT_TRANSLATE_NOOP("palette", "Clef parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::CLEF),
+        QT_TRANSLATE_NOOP("palette", "Clef brackets"));
+
     return sp;
 }
 
@@ -1701,6 +1745,13 @@ PalettePtr PaletteCreator::newTimePalette(bool defaultPalette)
         timeSignature->setSig(Fraction(timeSignatureType.numerator, timeSignatureType.denominator), timeSignatureType.type);
         sp->appendElement(timeSignature, timeSignatureType.name);
     }
+
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::TIMESIG),
+        QT_TRANSLATE_NOOP("palette", "Time signature parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::TIMESIG),
+        QT_TRANSLATE_NOOP("palette", "Time signature brackets"));
 
     return sp;
 }

@@ -59,6 +59,7 @@
 #include "engraving/dom/stafftext.h"
 #include "engraving/dom/stem.h"
 #include "engraving/dom/system.h"
+#include "engraving/dom/tapping.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/dom/tremolotwochord.h"
@@ -72,6 +73,8 @@
 #include "engraving/editing/transaction/transaction.h"
 
 #include "engraving/rendering/paintoptions.h"
+#include "engraving/rendering/score/layoutcontext.h"
+#include "engraving/rendering/score/parenthesislayout.h"
 
 #include "utils/scorerw.h"
 
@@ -4476,4 +4479,462 @@ TEST_F(Engraving_ParenthesesTests, rangeSelectionParenthesesHighlightingAndCopyP
     score->undoRedo(/*undo*/ true, nullptr);
     score->doLayout();
     EXPECT_TRUE(m2->parenthesisGroups()->empty());
+}
+
+TEST_F(Engraving_ParenthesesTests, palettePrototypeFilteringAndGhostLayout)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+
+    Segment* seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+    score->setNoteRest(seg0, 0, NoteVal(73), Fraction(1, 4)); // C#5 quarter note with sharp accidental
+    score->doLayout();
+
+    Chord* ch = m1->findChord(m1->tick(), 0);
+    ASSERT_TRUE(ch && !ch->notes().empty());
+    Note* note = ch->notes().front();
+    Accidental* acc = note->accidental();
+    ASSERT_TRUE(acc);
+
+    Segment* chordSeg = ch->segment();
+    ASSERT_TRUE(chordSeg);
+
+    Articulation* artic = Factory::createArticulation(ch);
+    artic->setSymId(SymId::articAccentAbove);
+    artic->setTrack(0);
+    ch->add(artic);
+
+    Tapping* tapping = Factory::createTapping(ch);
+    tapping->setHand(TappingHand::RIGHT);
+    tapping->setTrack(0);
+    ch->add(tapping);
+
+    Ornament* orn = Factory::createOrnament(ch);
+    orn->setSymId(SymId::ornamentTurn);
+    orn->setTrack(0);
+    ch->add(orn);
+
+    Trill* trill = Factory::createTrill(score->dummy());
+    trill->setTrillType(TrillType::TRILL_LINE);
+    trill->setTrack(0);
+    trill->setTrack2(0);
+    trill->setTick(m1->tick());
+    trill->setTick2(m1->tick() + Fraction(1, 4));
+    score->addElement(trill);
+
+    Fermata* fermata = Factory::createFermata(chordSeg);
+    fermata->setSymId(SymId::fermataAbove);
+    fermata->setTrack(0);
+    chordSeg->add(fermata);
+
+    Segment* breathSeg = m1->getSegment(SegmentType::Breath, ch->tick() + ch->actualTicks());
+    Breath* breath = Factory::createBreath(breathSeg);
+    breath->setSymId(SymId::breathMarkComma);
+    breath->setTrack(0);
+    breathSeg->add(breath);
+
+    Harmony* harm = Factory::createHarmony(chordSeg);
+    harm->setTrack(0);
+    harm->setHarmony(u"C7");
+    chordSeg->add(harm);
+
+    Segment* ksSeg = m1->getSegment(SegmentType::KeySig, m1->tick());
+    KeySig* ks = toKeySig(ksSeg->element(0));
+    if (!ks) {
+        ks = Factory::createKeySig(ksSeg);
+        ks->setTrack(0);
+        ksSeg->add(ks);
+    }
+    ks->setKey(Key::D);
+
+    score->doLayout();
+
+    Segment* clefSeg = m1->first(SegmentType::HeaderClef);
+    ASSERT_TRUE(clefSeg);
+    Clef* clef = toClef(clefSeg->element(0));
+    ASSERT_TRUE(clef);
+
+    Segment* tsSeg = m1->first(SegmentType::TimeSig);
+    ASSERT_TRUE(tsSeg);
+    TimeSig* ts = toTimeSig(tsSeg->element(0));
+    ASSERT_TRUE(ts);
+
+    Segment* blSeg = m1->findSegment(SegmentType::EndBarLine, m1->endTick());
+    ASSERT_TRUE(blSeg);
+    BarLine* barLine = toBarLine(blSeg->element(0));
+    ASSERT_TRUE(barLine);
+
+    auto makeProto = [&score](ElementType targetType, ParenthesisStyle style = ParenthesisStyle::PARENTHESIS) {
+        std::unique_ptr<Parenthesis> proto(Factory::createParenthesis(score->dummy()));
+        proto->setPaletteMode(ParenthesesMode::BOTH);
+        proto->setPaletteTargetType(targetType);
+        proto->setParenthesisStyle(style);
+        return proto;
+    };
+
+    const auto noteProto = makeProto(ElementType::NOTE);
+    const auto accProto = makeProto(ElementType::ACCIDENTAL);
+    const auto clefProto = makeProto(ElementType::CLEF);
+    const auto keysigProto = makeProto(ElementType::KEYSIG);
+    const auto timesigProto = makeProto(ElementType::TIMESIG);
+    const auto articProto = makeProto(ElementType::ARTICULATION);
+    const auto ornProto = makeProto(ElementType::ORNAMENT);
+    const auto fermataProto = makeProto(ElementType::FERMATA);
+    const auto barlineProto = makeProto(ElementType::BAR_LINE);
+
+    // 1) canAcceptParenthesisPrototype strict filtering for all 9 typed prototypes
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(note, noteProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(acc, noteProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(harm, noteProto.get()));
+
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(acc, accProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(note, accProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(ks, accProto.get()));
+
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(clef, clefProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(ks, clefProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(ts, clefProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(barLine, clefProto.get()));
+
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(ks, keysigProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(acc, keysigProto.get()));
+
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(ts, timesigProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(clef, timesigProto.get()));
+
+    // Articulations palette accepts Articulation and Tapping, strictly excluding Ornament
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(artic, articProto.get()));
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(tapping, articProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(orn, articProto.get()));
+
+    // Ornaments palette accepts chord-owned Ornament, strictly excluding Articulation, Tapping, and Trill spanners
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(orn, ornProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(artic, ornProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(tapping, ornProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(trill, ornProto.get()));
+    if (Ornament* trillOrn = trill->ornament()) {
+        EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(trillOrn, ornProto.get()));
+    }
+
+    // Breaths & pauses palette (FERMATA targetType) accepts both Fermata and Breath
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(fermata, fermataProto.get()));
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(breath, fermataProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(artic, fermataProto.get()));
+
+    EXPECT_TRUE(EditParentheses::canAcceptParenthesisPrototype(barLine, barlineProto.get()));
+    EXPECT_FALSE(EditParentheses::canAcceptParenthesisPrototype(clef, barlineProto.get()));
+
+    // 2) Mixed list selection filtering
+    score->deselectAll();
+    score->select(std::vector<EngravingItem*> {
+        note, acc, clef, ks, ts, barLine, artic, tapping, orn, fermata, breath, harm
+    }, SelectType::ADD);
+
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), noteProto.get()),
+              (std::vector<EngravingItem*> { note }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), accProto.get()),
+              (std::vector<EngravingItem*> { acc }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), clefProto.get()),
+              (std::vector<EngravingItem*> { clef }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), keysigProto.get()),
+              (std::vector<EngravingItem*> { ks }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), timesigProto.get()),
+              (std::vector<EngravingItem*> { ts }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), barlineProto.get()),
+              (std::vector<EngravingItem*> { barLine }));
+
+    const std::vector<EngravingItem*> listArtics = EditParentheses::collectTargetsForPrototype(score.get(), score->selection(),
+                                                                                               articProto.get());
+    EXPECT_EQ(listArtics.size(), 2u);
+    EXPECT_TRUE(muse::contains(listArtics, static_cast<EngravingItem*>(artic)));
+    EXPECT_TRUE(muse::contains(listArtics, static_cast<EngravingItem*>(tapping)));
+    EXPECT_FALSE(muse::contains(listArtics, static_cast<EngravingItem*>(orn)));
+
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), ornProto.get()),
+              (std::vector<EngravingItem*> { orn }));
+
+    const std::vector<EngravingItem*> listFermatas = EditParentheses::collectTargetsForPrototype(score.get(), score->selection(),
+                                                                                                 fermataProto.get());
+    EXPECT_EQ(listFermatas.size(), 2u);
+    EXPECT_TRUE(muse::contains(listFermatas, static_cast<EngravingItem*>(fermata)));
+    EXPECT_TRUE(muse::contains(listFermatas, static_cast<EngravingItem*>(breath)));
+
+    // 3) Single selection + note fallback for Accidental / Articulation / Ornament / Fermata
+    score->deselectAll();
+    score->select(note);
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), accProto.get()),
+              (std::vector<EngravingItem*> { acc }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), ornProto.get()),
+              (std::vector<EngravingItem*> { orn }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), fermataProto.get()),
+              (std::vector<EngravingItem*> { fermata }));
+    const std::vector<EngravingItem*> fallbackArtics = EditParentheses::collectTargetsForPrototype(score.get(), score->selection(),
+                                                                                                   articProto.get());
+    EXPECT_EQ(fallbackArtics.size(), 2u);
+    EXPECT_TRUE(muse::contains(fallbackArtics, static_cast<EngravingItem*>(artic)));
+    EXPECT_TRUE(muse::contains(fallbackArtics, static_cast<EngravingItem*>(tapping)));
+
+    // Existing Parenthesis selection matches its target host's typed prototype
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize clef"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { clef });
+    });
+    score->doLayout();
+    const ParenthesisGroup* clefGrp = clef->elementParenthesisGroup();
+    ASSERT_TRUE(clefGrp && clefGrp->leftParen());
+    score->deselectAll();
+    score->select(clefGrp->leftParen());
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), clefProto.get()),
+              (std::vector<EngravingItem*> { clefGrp->leftParen() }));
+    EXPECT_TRUE(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), keysigProto.get()).empty());
+
+    // 4) Range selection filtering across all 9 typed prototypes
+    score->deselectAll();
+    score->select(m1, SelectType::RANGE, 0);
+
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), noteProto.get()),
+              (std::vector<EngravingItem*> { note }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), accProto.get()),
+              (std::vector<EngravingItem*> { acc }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), clefProto.get()),
+              (std::vector<EngravingItem*> { clef }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), keysigProto.get()),
+              (std::vector<EngravingItem*> { ks }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), timesigProto.get()),
+              (std::vector<EngravingItem*> { ts }));
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), barlineProto.get()),
+              (std::vector<EngravingItem*> { barLine }));
+
+    const std::vector<EngravingItem*> rangeArtics = EditParentheses::collectTargetsForPrototype(score.get(), score->selection(),
+                                                                                                articProto.get());
+    EXPECT_EQ(rangeArtics.size(), 2u);
+    EXPECT_TRUE(muse::contains(rangeArtics, static_cast<EngravingItem*>(artic)));
+    EXPECT_TRUE(muse::contains(rangeArtics, static_cast<EngravingItem*>(tapping)));
+    EXPECT_FALSE(muse::contains(rangeArtics, static_cast<EngravingItem*>(orn)));
+
+    EXPECT_EQ(EditParentheses::collectTargetsForPrototype(score.get(), score->selection(), ornProto.get()),
+              (std::vector<EngravingItem*> { orn }));
+
+    const std::vector<EngravingItem*> rangeFermatas = EditParentheses::collectTargetsForPrototype(score.get(), score->selection(),
+                                                                                                  fermataProto.get());
+    EXPECT_EQ(rangeFermatas.size(), 2u);
+    EXPECT_TRUE(muse::contains(rangeFermatas, static_cast<EngravingItem*>(fermata)));
+    EXPECT_TRUE(muse::contains(rangeFermatas, static_cast<EngravingItem*>(breath)));
+
+    // 5) layoutPaletteParenthesis multi-symbol, single-symbol, and no-ghost checks for () and []
+    rendering::score::LayoutContext ctx(score.get());
+    struct GhostExpectation {
+        ElementType targetType;
+        std::vector<SymId> expectedSyms;
+    };
+    const std::vector<GhostExpectation> ghostCases {
+        { ElementType::NOTE, { SymId::noteheadBlack } },
+        { ElementType::ACCIDENTAL, { SymId::accidentalSharp } },
+        { ElementType::CLEF, { SymId::gClef } },
+        { ElementType::TIMESIG, { SymId::timeSig4, SymId::timeSig4 } },
+        { ElementType::KEYSIG, { SymId::accidentalSharp, SymId::accidentalSharp } },
+        { ElementType::ARTICULATION, { SymId::articAccentAbove } },
+        { ElementType::FERMATA, { SymId::fermataAbove } },
+        { ElementType::ORNAMENT, { SymId::ornamentTurn } },
+        { ElementType::BAR_LINE, {} },
+    };
+
+    for (const GhostExpectation& gc : ghostCases) {
+        for (ParenthesisStyle style : { ParenthesisStyle::PARENTHESIS, ParenthesisStyle::BRACKET }) {
+            auto proto = makeProto(gc.targetType, style);
+            rendering::score::ParenthesisLayout::layoutPaletteParenthesis(proto.get(), proto->mutldata(), ctx);
+
+            const Parenthesis::LayoutData* ldata = proto->ldata();
+            ASSERT_TRUE(ldata);
+            EXPECT_FALSE(ldata->path().isEmpty());
+            const RectF bbox = ldata->bbox();
+            EXPECT_TRUE(bbox.isValid());
+            EXPECT_TRUE(std::isfinite(bbox.x()) && std::isfinite(bbox.y())
+                        && std::isfinite(bbox.width()) && std::isfinite(bbox.height()));
+            EXPECT_GT(bbox.width(), 0.0);
+            EXPECT_GT(bbox.height(), 0.0);
+
+            const auto& ghosts = ldata->paletteGhostSymbols.value();
+            ASSERT_EQ(ghosts.size(), gc.expectedSyms.size());
+            for (size_t i = 0; i < gc.expectedSyms.size(); ++i) {
+                EXPECT_EQ(ghosts[i].symId, gc.expectedSyms[i]);
+                EXPECT_TRUE(std::isfinite(ghosts[i].pos.x()) && std::isfinite(ghosts[i].pos.y()));
+            }
+            if (gc.targetType == ElementType::TIMESIG) {
+                EXPECT_LT(ghosts[0].pos.y(), ghosts[1].pos.y());
+            } else if (gc.targetType == ElementType::KEYSIG) {
+                EXPECT_LT(ghosts[0].pos.x(), ghosts[1].pos.x());
+                EXPECT_LT(ghosts[0].pos.y(), ghosts[1].pos.y());
+            }
+        }
+    }
+}
+
+TEST_F(Engraving_ParenthesesTests, supportsSmuflSymbolMatrix)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+
+    Segment* seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+    score->setNoteRest(seg0, 0, NoteVal(73), Fraction(3, 8)); // dotted C#5
+    score->doLayout();
+
+    Chord* ch = m1->findChord(m1->tick(), 0);
+    ASSERT_TRUE(ch && !ch->notes().empty() && ch->stem());
+    Note* note = ch->notes().front();
+    Accidental* noteAcc = note->accidental();
+    ASSERT_TRUE(noteAcc);
+    ASSERT_FALSE(note->dots().empty());
+    NoteDot* dot = note->dots().front();
+    Stem* stem = ch->stem();
+
+    Rest* rest = nullptr;
+    for (Segment* s = m1->first(SegmentType::ChordRest); s; s = s->next(SegmentType::ChordRest)) {
+        if (EngravingItem* e = s->element(0); e && e->isRest()) {
+            rest = toRest(e);
+            break;
+        }
+    }
+    ASSERT_TRUE(rest);
+
+    Segment* chordSeg = ch->segment();
+    ASSERT_TRUE(chordSeg);
+
+    Articulation* artic = Factory::createArticulation(ch);
+    artic->setSymId(SymId::articAccentAbove);
+    artic->setTrack(0);
+    ch->add(artic);
+
+    Ornament* orn = Factory::createOrnament(ch);
+    orn->setSymId(SymId::ornamentTurn);
+    orn->setShowAccidental(OrnamentShowAccidental::ALWAYS);
+    orn->setTrack(0);
+    ch->add(orn);
+
+    Harmony* harm = Factory::createHarmony(chordSeg);
+    harm->setTrack(0);
+    harm->setHarmony(u"C7(b9)");
+    chordSeg->add(harm);
+
+    FretDiagram* fd = Factory::createFretDiagram(chordSeg);
+    fd->setTrack(0);
+    chordSeg->add(fd);
+
+    Fermata* fermata = Factory::createFermata(chordSeg);
+    fermata->setSymId(SymId::fermataAbove);
+    fermata->setTrack(0);
+    chordSeg->add(fermata);
+
+    Segment* breathSeg = m1->getSegment(SegmentType::Breath, ch->tick() + ch->actualTicks());
+    Breath* breath = Factory::createBreath(breathSeg);
+    breath->setSymId(SymId::breathMarkComma);
+    breath->setTrack(0);
+    breathSeg->add(breath);
+
+    Segment* ksSeg = m1->getSegment(SegmentType::KeySig, m1->tick());
+    KeySig* ks = toKeySig(ksSeg->element(0));
+    if (!ks) {
+        ks = Factory::createKeySig(ksSeg);
+        ks->setTrack(0);
+        ksSeg->add(ks);
+    }
+    ks->setKey(Key::D);
+
+    Segment* tsSeg = m1->first(SegmentType::TimeSig);
+    ASSERT_TRUE(tsSeg);
+    TimeSig* ts = toTimeSig(tsSeg->element(0));
+    ASSERT_TRUE(ts);
+    ts->setSig(Fraction(5, 8));
+    ts->setNumeratorString(u"(3+2)");
+
+    score->doLayout();
+
+    Accidental* ornAcc = orn->accidentalAbove();
+    ASSERT_TRUE(ornAcc);
+
+    Clef* clef = toClef(m1->first(SegmentType::HeaderClef)->element(0));
+    ASSERT_TRUE(clef);
+    Segment* blSeg = m1->findSegment(SegmentType::EndBarLine, m1->endTick());
+    ASSERT_TRUE(blSeg);
+    BarLine* barLine = toBarLine(blSeg->element(0));
+    ASSERT_TRUE(barLine);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize all hosts"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { note });
+        EditParentheses::addParenthesesToItems(tx, { rest });
+        EditParentheses::addParenthesesToItems(tx, { noteAcc });
+        EditParentheses::addParenthesesToItems(tx, { ornAcc });
+        EditParentheses::addParenthesesToItems(tx, { stem });
+        EditParentheses::addParenthesesToItems(tx, { dot });
+        EditParentheses::addParenthesesToItems(tx, { clef });
+        EditParentheses::addParenthesesToItems(tx, { ks });
+        EditParentheses::addParenthesesToItems(tx, { ts });
+        EditParentheses::addParenthesesToItems(tx, { barLine });
+        EditParentheses::addParenthesesToItems(tx, { harm });
+        EditParentheses::addParenthesesToItems(tx, { fd });
+        EditParentheses::addParenthesesToItems(tx, { artic });
+        EditParentheses::addParenthesesToItems(tx, { orn });
+        EditParentheses::addParenthesesToItems(tx, { fermata });
+        EditParentheses::addParenthesesToItems(tx, { breath });
+    });
+    score->doLayout();
+
+    auto expectHostSmuflSupport = [](const EngravingItem* host, bool expected) {
+        ASSERT_TRUE(host);
+        const Parenthesis* left = nullptr;
+        const Parenthesis* right = nullptr;
+        if (const ParenthesisGroup* grp = host->elementParenthesisGroup()) {
+            left = grp->leftParen();
+            right = grp->rightParen();
+        } else {
+            left = host->leftParen();
+            right = host->rightParen();
+        }
+        ASSERT_TRUE(left && right) << "Missing parentheses on host type " << static_cast<int>(host->type());
+        EXPECT_EQ(left->supportsSmuflSymbol(), expected) << "Left paren host type " << static_cast<int>(host->type());
+        EXPECT_EQ(right->supportsSmuflSymbol(), expected) << "Right paren host type " << static_cast<int>(host->type());
+    };
+
+    // Accidentals (note-owned & ornament-owned) support SMuFL
+    expectHostSmuflSupport(noteAcc, true);
+    expectHostSmuflSupport(ornAcc, true);
+
+    // Internal TimeSig and internal Harmony parentheses support SMuFL
+    ASSERT_EQ(ts->internalParentheses()->size(), 2u);
+    for (const InternalParenthesisSlot& slot : ts->internalParentheses()->items()) {
+        ASSERT_TRUE(slot.paren);
+        EXPECT_TRUE(slot.paren->supportsSmuflSymbol());
+    }
+    ASSERT_EQ(harm->internalParentheses()->size(), 2u);
+    for (const InternalParenthesisSlot& slot : harm->internalParentheses()->items()) {
+        ASSERT_TRUE(slot.paren);
+        EXPECT_TRUE(slot.paren->supportsSmuflSymbol());
+    }
+
+    // Outer TimeSig and outer Harmony parentheses + all other hosts must NOT support SMuFL
+    for (const EngravingItem* host : {
+        static_cast<const EngravingItem*>(ts),
+        static_cast<const EngravingItem*>(harm),
+        static_cast<const EngravingItem*>(note),
+        static_cast<const EngravingItem*>(rest),
+        static_cast<const EngravingItem*>(stem),
+        static_cast<const EngravingItem*>(dot),
+        static_cast<const EngravingItem*>(clef),
+        static_cast<const EngravingItem*>(ks),
+        static_cast<const EngravingItem*>(barLine),
+        static_cast<const EngravingItem*>(fd),
+        static_cast<const EngravingItem*>(artic),
+        static_cast<const EngravingItem*>(orn),
+        static_cast<const EngravingItem*>(fermata),
+        static_cast<const EngravingItem*>(breath)
+    }) {
+        expectHostSmuflSupport(host, false);
+    }
 }

@@ -39,6 +39,7 @@
 #include "../dom/factory.h"
 #include "../dom/measure.h"
 #include "../dom/note.h"
+#include "../dom/ornament.h"
 #include "../dom/parenthesis.h"
 #include "../dom/part.h"
 #include "../dom/rest.h"
@@ -448,20 +449,28 @@ void applyStyledProperty(Parenthesis* paren, Pid pid, const PropertyValue& val, 
 
 bool matchesPaletteTargetType(const EngravingItem* el, ElementType targetType)
 {
+    if (!el) {
+        return false;
+    }
     if (targetType == ElementType::INVALID) {
         return true;
     }
-    if (targetType == ElementType::ARTICULATION) {
-        if (el->isArticulationFamily()) {
-            return true;
-        }
-        if (el->isParenthesis()) {
-            const EngravingItem* target = toParenthesis(el)->targetItem();
-            return target && target->isArticulationFamily();
-        }
-        return false;
+    if (el->isParenthesis()) {
+        const EngravingItem* target = toParenthesis(el)->targetItem();
+        return target && matchesPaletteTargetType(target, targetType);
     }
-    return el->type() == targetType;
+    switch (targetType) {
+    case ElementType::ARTICULATION:
+        // Separate Articulations & Tapping from Ornaments (which have their own palette)
+        return el->type() == ElementType::ARTICULATION || el->type() == ElementType::TAPPING;
+    case ElementType::ORNAMENT:
+        return el->type() == ElementType::ORNAMENT;
+    case ElementType::FERMATA:
+        // Shared "Breaths & pauses" palette prototype accepts both Fermata and Breath
+        return el->type() == ElementType::FERMATA || el->type() == ElementType::BREATH;
+    default:
+        return el->type() == targetType;
+    }
 }
 
 bool haveSameSyncedProperties(const Parenthesis* a, const Parenthesis* b)
@@ -1118,9 +1127,14 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
         return !toRest(item)->isMMRest() && !toRest(item)->isGap();
     case ElementType::ARTICULATION:
     case ElementType::ORNAMENT:
-    case ElementType::TAPPING:
-        // Only chord-attached articulations have layout/rendering support so far
-        return item->ownershipParent() && item->ownershipParent()->isChord();
+    case ElementType::TAPPING: {
+        // Only chord-attached articulations (not Trill-owned internal ornaments) have layout/rendering support
+        if (!item->ownershipParent() || !item->ownershipParent()->isChord()) {
+            return false;
+        }
+        const auto& artics = toChord(item->ownershipParent())->articulations();
+        return std::find(artics.cbegin(), artics.cend(), item) != artics.cend();
+    }
     default:
         return false;
     }
@@ -1159,82 +1173,6 @@ std::vector<EngravingItem*> EditParentheses::collectTargetsForPrototype(const Sc
         }
     };
 
-    if (targetType == ElementType::ARTICULATION) {
-        if (sel.isRange()) {
-            const track_idx_t track1 = staff2track(sel.staffStart());
-            const track_idx_t track2 = staff2track(sel.staffEnd());
-            for (Segment* s = sel.startSegment(); s && s != sel.endSegment(); s = s->next1()) {
-                if (!s->isChordRestType()) {
-                    continue;
-                }
-                for (track_idx_t track = track1; track < track2; ++track) {
-                    if (!score->selectionFilter().canSelectVoice(track)) {
-                        continue;
-                    }
-                    EngravingItem* e = s->element(track);
-                    if (!e || !e->isChord()) {
-                        continue;
-                    }
-                    Chord* chord = toChord(e);
-                    for (Articulation* artic : chord->articulations()) {
-                        if (artic && score->selectionFilter().canSelect(artic) && canHaveParentheses(artic)) {
-                            appendUnique(artic);
-                        }
-                    }
-                    for (Chord* grace : chord->graceNotes()) {
-                        for (Articulation* artic : grace->articulations()) {
-                            if (artic && score->selectionFilter().canSelect(artic) && canHaveParentheses(artic)) {
-                                appendUnique(artic);
-                            }
-                        }
-                    }
-                }
-            }
-            return targets;
-        }
-
-        if (sel.isList()) {
-            for (EngravingItem* el : sel.elements()) {
-                if (!el || !canHaveParentheses(el)) {
-                    continue;
-                }
-                if (matchesPaletteTargetType(el, ElementType::ARTICULATION)) {
-                    appendUnique(el);
-                }
-            }
-
-            if (!targets.empty()) {
-                return targets;
-            }
-
-            std::vector<Chord*> chords;
-            for (EngravingItem* el : sel.elements()) {
-                if (!el) {
-                    continue;
-                }
-                Chord* chord = nullptr;
-                if (el->isNote()) {
-                    chord = toNote(el)->chord();
-                } else if (el->isChord()) {
-                    chord = toChord(el);
-                }
-                if (chord && !muse::contains(chords, chord)) {
-                    chords.push_back(chord);
-                }
-            }
-
-            for (Chord* chord : chords) {
-                for (Articulation* artic : chord->articulations()) {
-                    if (canHaveParentheses(artic)) {
-                        appendUnique(artic);
-                    }
-                }
-            }
-        }
-
-        return targets;
-    }
-
     // Universal prototype: RANGE passage bracketing is not enabled yet (clipboard paste may still target range notes)
     if (targetType == ElementType::INVALID) {
         if (sel.isRange()) {
@@ -1253,6 +1191,205 @@ std::vector<EngravingItem*> EditParentheses::collectTargetsForPrototype(const Sc
             for (EngravingItem* el : sel.elements()) {
                 if (el && !el->isNote() && canHaveParentheses(el)) {
                     appendUnique(el);
+                }
+            }
+        }
+        return targets;
+    }
+
+    if (sel.isRange()) {
+        const track_idx_t track1 = staff2track(sel.staffStart());
+        const track_idx_t track2 = staff2track(sel.staffEnd());
+
+        if (targetType == ElementType::NOTE) {
+            for (Note* note : sel.uniqueNotes(muse::nidx, false)) {
+                if (canHaveParentheses(note)) {
+                    appendUnique(note);
+                }
+            }
+            return targets;
+        }
+
+        if (targetType == ElementType::ACCIDENTAL) {
+            for (Note* note : sel.uniqueNotes(muse::nidx, false)) {
+                if (Accidental* acc = note ? note->accidental() : nullptr) {
+                    if (canHaveParentheses(acc)) {
+                        appendUnique(acc);
+                    }
+                }
+            }
+            return targets;
+        }
+
+        if (targetType == ElementType::ARTICULATION || targetType == ElementType::ORNAMENT) {
+            for (Segment* s = sel.startSegment(); s && s != sel.endSegment(); s = s->next1()) {
+                if (!s->isChordRestType()) {
+                    continue;
+                }
+                for (track_idx_t track = track1; track < track2; ++track) {
+                    if (!score->selectionFilter().canSelectVoice(track)) {
+                        continue;
+                    }
+                    EngravingItem* e = s->element(track);
+                    if (!e || !e->isChord()) {
+                        continue;
+                    }
+                    Chord* chord = toChord(e);
+                    for (Articulation* artic : chord->articulations()) {
+                        if (artic && score->selectionFilter().canSelect(artic)
+                            && canHaveParentheses(artic) && matchesPaletteTargetType(artic, targetType)) {
+                            appendUnique(artic);
+                        }
+                    }
+                    for (Chord* grace : chord->graceNotes()) {
+                        for (Articulation* artic : grace->articulations()) {
+                            if (artic && score->selectionFilter().canSelect(artic)
+                                && canHaveParentheses(artic) && matchesPaletteTargetType(artic, targetType)) {
+                                appendUnique(artic);
+                            }
+                        }
+                    }
+                }
+            }
+            return targets;
+        }
+
+        if (targetType == ElementType::FERMATA) {
+            for (Segment* s = sel.startSegment(); s && s != sel.endSegment(); s = s->next1()) {
+                for (EngravingItem* a : s->annotations()) {
+                    if (a && a->track() >= track1 && a->track() < track2
+                        && score->selectionFilter().canSelect(a)
+                        && canHaveParentheses(a) && matchesPaletteTargetType(a, ElementType::FERMATA)) {
+                        appendUnique(a);
+                    }
+                }
+                if (s->isBreathType()) {
+                    for (track_idx_t track = track1; track < track2; ++track) {
+                        EngravingItem* e = s->element(track);
+                        if (e && e->isBreath() && score->selectionFilter().canSelect(e) && canHaveParentheses(e)) {
+                            appendUnique(e);
+                        }
+                    }
+                }
+            }
+            return targets;
+        }
+
+        // A full-measure range starts at first(ChordRest) and ends at the measure's EndBarLine;
+        // include measure-leading signature/barline segments and the closing EndBarLine when the range spans them.
+        Segment* walkStart = sel.startSegment();
+        if (walkStart && walkStart->measure() && walkStart == walkStart->measure()->first(SegmentType::ChordRest)) {
+            walkStart = walkStart->measure()->first();
+        }
+        Segment* walkEnd = sel.endSegment();
+        if (targetType == ElementType::BAR_LINE && walkEnd && walkEnd->isEndBarLineType()) {
+            walkEnd = walkEnd->next1();
+        }
+        for (Segment* s = walkStart; s && s != walkEnd; s = s->next1()) {
+            for (track_idx_t track = track1; track < track2; ++track) {
+                EngravingItem* e = s->element(track);
+                if (e && canHaveParentheses(e) && matchesPaletteTargetType(e, targetType)
+                    && score->selectionFilter().canSelect(e)) {
+                    appendUnique(e);
+                }
+            }
+        }
+        return targets;
+    }
+
+    if (sel.isList()) {
+        for (EngravingItem* el : sel.elements()) {
+            if (el && canHaveParentheses(el) && matchesPaletteTargetType(el, targetType)) {
+                appendUnique(el);
+            }
+        }
+
+        if (!targets.empty()) {
+            return targets;
+        }
+
+        // Convenience fallback: clicking a typed palette button while a note/chord/segment item is selected
+        if (targetType == ElementType::NOTE) {
+            for (EngravingItem* el : sel.elements()) {
+                if (el && el->isChord()) {
+                    for (Note* note : toChord(el)->notes()) {
+                        if (canHaveParentheses(note)) {
+                            appendUnique(note);
+                        }
+                    }
+                }
+            }
+        } else if (targetType == ElementType::ACCIDENTAL) {
+            for (EngravingItem* el : sel.elements()) {
+                if (!el) {
+                    continue;
+                }
+                if (el->isNote()) {
+                    if (Accidental* acc = toNote(el)->accidental(); canHaveParentheses(acc)) {
+                        appendUnique(acc);
+                    }
+                } else if (el->isChord()) {
+                    for (Note* note : toChord(el)->notes()) {
+                        if (Accidental* acc = note ? note->accidental() : nullptr; canHaveParentheses(acc)) {
+                            appendUnique(acc);
+                        }
+                    }
+                } else if (el->isOrnament()) {
+                    Ornament* orn = toOrnament(el);
+                    if (Accidental* acc = orn->accidentalAbove(); canHaveParentheses(acc)) {
+                        appendUnique(acc);
+                    }
+                    if (Accidental* acc = orn->accidentalBelow(); canHaveParentheses(acc)) {
+                        appendUnique(acc);
+                    }
+                }
+            }
+        } else if (targetType == ElementType::ARTICULATION || targetType == ElementType::ORNAMENT) {
+            std::vector<Chord*> chords;
+            for (EngravingItem* el : sel.elements()) {
+                if (!el) {
+                    continue;
+                }
+                Chord* chord = nullptr;
+                if (el->isNote()) {
+                    chord = toNote(el)->chord();
+                } else if (el->isChord()) {
+                    chord = toChord(el);
+                }
+                if (chord && !muse::contains(chords, chord)) {
+                    chords.push_back(chord);
+                }
+            }
+
+            for (Chord* chord : chords) {
+                for (Articulation* artic : chord->articulations()) {
+                    if (canHaveParentheses(artic) && matchesPaletteTargetType(artic, targetType)) {
+                        appendUnique(artic);
+                    }
+                }
+            }
+        } else if (targetType == ElementType::FERMATA) {
+            for (EngravingItem* el : sel.elements()) {
+                if (!el) {
+                    continue;
+                }
+                Segment* seg = nullptr;
+                if (el->isNote() && toNote(el)->chord()) {
+                    seg = toNote(el)->chord()->segment();
+                } else if (el->isChordRest()) {
+                    seg = toChordRest(el)->segment();
+                } else if (el->isBarLine()) {
+                    seg = toBarLine(el)->segment();
+                }
+                if (!seg) {
+                    continue;
+                }
+                const staff_idx_t staffIdx = el->staffIdx();
+                for (EngravingItem* a : seg->annotations()) {
+                    if (a && a->staffIdx() == staffIdx
+                        && canHaveParentheses(a) && matchesPaletteTargetType(a, ElementType::FERMATA)) {
+                        appendUnique(a);
+                    }
                 }
             }
         }

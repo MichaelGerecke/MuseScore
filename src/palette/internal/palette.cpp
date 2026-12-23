@@ -678,8 +678,24 @@ Palette::Type Palette::guessType() const
 ElementType Palette::parenthesisTargetTypeForPaletteType(Type type)
 {
     switch (type) {
+    case Type::NoteHead:
+        return ElementType::NOTE;
+    case Type::Accidental:
+        return ElementType::ACCIDENTAL;
+    case Type::Clef:
+        return ElementType::CLEF;
+    case Type::KeySig:
+        return ElementType::KEYSIG;
+    case Type::TimeSig:
+        return ElementType::TIMESIG;
     case Type::Articulation:
         return ElementType::ARTICULATION;
+    case Type::Ornament:
+        return ElementType::ORNAMENT;
+    case Type::Breath:
+        return ElementType::FERMATA;
+    case Type::BarLine:
+        return ElementType::BAR_LINE;
     default:
         return ElementType::INVALID;
     }
