@@ -2663,6 +2663,7 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
 
     xml.startElement(item);
     writeProperty(item, xml, Pid::HORIZONTAL_DIRECTION);
+    writeProperty(item, xml, Pid::PARENTHESIS_STYLE, true);
     writeItemProperties(item, xml, ctx);
     xml.endElement();
 }

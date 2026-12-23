@@ -38,9 +38,14 @@ public:
     Parenthesis* clone() const override { return new Parenthesis(*this); }
     Segment* segment() const { return ownershipParent() && ownershipParent()->isSegment() ? toSegment(ownershipParent()) : nullptr; }
 
+    ParenthesisStyle parenthesisStyle() const { return m_parenthesisStyle; }
+    void setParenthesisStyle(ParenthesisStyle style) { m_parenthesisStyle = style; }
+
     PropertyValue getProperty(Pid) const override;
     bool setProperty(Pid, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid) const override;
+    Sid getPropertyStyle(Pid) const override;
+    void triggerLayout() const override;
 
     String accessibleInfo() const override;
 
@@ -64,6 +69,7 @@ public:
     DECLARE_LAYOUTDATA_METHODS(Parenthesis);
 
 private:
+    ParenthesisStyle m_parenthesisStyle = ParenthesisStyle::PARENTHESIS;
     bool m_followParentColor = false;
 };
 
@@ -79,10 +85,11 @@ public:
     Parenthesis* rightParen() const { return m_rightParen; }
     Parenthesis* anyParen() const { return m_leftParen ? m_leftParen : m_rightParen; }
     bool hasParen(const Parenthesis* paren) const { return paren && (paren == m_leftParen || paren == m_rightParen); }
-    void setLeftParen(Parenthesis* paren) { m_leftParen = paren; }
-    void setRightParen(Parenthesis* paren) { m_rightParen = paren; }
+    void setLeftParen(Parenthesis* paren);
+    void setRightParen(Parenthesis* paren);
 
     ParenthesesMode parenthesesMode() const;
+    ParenthesisStyle parenthesisStyle() const { return anyParen() ? anyParen()->parenthesisStyle() : ParenthesisStyle::PARENTHESIS; }
 
     const std::vector<EngravingItem*>& elements() const { return m_elements; }
     bool contains(const EngravingItem* item) const;

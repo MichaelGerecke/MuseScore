@@ -485,6 +485,8 @@ PropertyValue TRead::readPropertyValue(Pid id, XmlReader& e, ReadContext& ctx)
         return PropertyValue(TConv::fromXml(e.readAsciiText(), PartialSpannerDirection::OUTGOING));
     case P_TYPE::PARENTHESES_MODE:
         return PropertyValue(TConv::fromXml(e.readAsciiText(), ParenthesesMode::NONE));
+    case P_TYPE::PARENTHESIS_STYLE:
+        return PropertyValue(TConv::fromXml(e.readAsciiText(), ParenthesisStyle::PARENTHESIS));
     case P_TYPE::AUTO_CUSTOM_HIDE:
         return PropertyValue(TConv::fromXml(e.readAsciiText(), AutoCustomHide::AUTO));
     case P_TYPE::MARKER_TYPE:
@@ -3479,6 +3481,7 @@ void TRead::read(Parenthesis* p, XmlReader& xml, ReadContext& ctx)
     while (xml.readNextStartElement()) {
         const AsciiStringView tag(xml.name());
         if (TRead::readProperty(p, tag, xml, ctx, Pid::HORIZONTAL_DIRECTION)) {
+        } else if (TRead::readStyledProperty(p, tag, xml, ctx)) {
         } else if (!readItemProperties(p, xml, ctx)) {
             xml.unknown();
         }

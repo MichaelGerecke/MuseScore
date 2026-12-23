@@ -1122,6 +1122,7 @@ void EngravingItem::add(EngravingItem* e)
             }
             m_rightParenthesis = p;
         }
+        p->styleChanged();
         break;
     }
     default:

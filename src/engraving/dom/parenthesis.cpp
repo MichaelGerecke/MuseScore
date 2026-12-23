@@ -35,15 +35,21 @@
 
 using namespace mu::engraving;
 
+static const ElementStyle parenthesisElementStyle {
+    { Sid::NOSTYLE, Pid::PARENTHESIS_STYLE },
+};
+
 Parenthesis::Parenthesis(DummyParentOr<EngravingItem> parent)
     : EngravingItem(ElementType::PARENTHESIS, parent, ElementFlag::MOVABLE)
 {
+    initElementStyle(&parenthesisElementStyle);
 }
 
 Parenthesis::Parenthesis(const Parenthesis& p)
     : EngravingItem(p)
 {
     _direction = p._direction;
+    m_parenthesisStyle = p.m_parenthesisStyle;
     m_followParentColor = p.m_followParentColor;
 }
 
@@ -52,6 +58,8 @@ PropertyValue Parenthesis::getProperty(Pid pid) const
     switch (pid) {
     case Pid::HORIZONTAL_DIRECTION:
         return direction();
+    case Pid::PARENTHESIS_STYLE:
+        return parenthesisStyle();
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();
@@ -66,6 +74,9 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
     case Pid::HORIZONTAL_DIRECTION:
         setDirection(v.value<DirectionH>());
         break;
+    case Pid::PARENTHESIS_STYLE:
+        setParenthesisStyle(v.isValid() ? v.value<ParenthesisStyle>() : ParenthesisStyle::PARENTHESIS);
+        break;
     case Pid::PLAY:
     case Pid::SMALL:
         return false;
@@ -73,6 +84,7 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
         return EngravingItem::setProperty(pid, v);
     }
 
+    triggerLayout();
     return true;
 }
 
@@ -81,12 +93,47 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
     switch (pid) {
     case Pid::HORIZONTAL_DIRECTION:
         return DirectionH::LEFT;
+    case Pid::PARENTHESIS_STYLE: {
+        Sid sid = getPropertyStyle(pid);
+        return sid != Sid::NOSTYLE ? styleValue(pid, sid) : PropertyValue(ParenthesisStyle::PARENTHESIS);
+    }
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();
     default:
         return EngravingItem::propertyDefault(pid);
     }
+}
+
+Sid Parenthesis::getPropertyStyle(Pid pid) const
+{
+    if (pid == Pid::PARENTHESIS_STYLE) {
+        const EngravingItem* owner = ownershipParentItem();
+        if (!owner) {
+            return Sid::NOSTYLE;
+        }
+        if (owner->isArticulationFamily()) {
+            return Sid::parenthesisStyleArticulations;
+        }
+        if (const ParenthesisGroup* group = owner->findParenthesisGroup(this); group && !group->empty()) {
+            if (group->elements().front()->isArticulationFamily()) {
+                return Sid::parenthesisStyleArticulations;
+            }
+        }
+        return Sid::NOSTYLE;
+    }
+
+    return EngravingItem::getPropertyStyle(pid);
+}
+
+void Parenthesis::triggerLayout() const
+{
+    if (const EngravingItem* owner = ownershipParentItem()) {
+        owner->triggerLayout();
+        return;
+    }
+
+    EngravingItem::triggerLayout();
 }
 
 String Parenthesis::accessibleInfo() const
@@ -126,6 +173,22 @@ ParenthesisGroup::~ParenthesisGroup()
 {
     delete m_leftParen;
     delete m_rightParen;
+}
+
+void ParenthesisGroup::setLeftParen(Parenthesis* paren)
+{
+    m_leftParen = paren;
+    if (m_leftParen) {
+        m_leftParen->styleChanged();
+    }
+}
+
+void ParenthesisGroup::setRightParen(Parenthesis* paren)
+{
+    m_rightParen = paren;
+    if (m_rightParen) {
+        m_rightParen->styleChanged();
+    }
 }
 
 ParenthesesMode ParenthesisGroup::parenthesesMode() const

@@ -1504,6 +1504,12 @@ void Chord::addParenthesisGroup(ParenthesisGroup* group)
         return;
     }
     m_parenGroups.push_back(group);
+    if (group->leftParen()) {
+        group->leftParen()->styleChanged();
+    }
+    if (group->rightParen()) {
+        group->rightParen()->styleChanged();
+    }
 }
 
 void Chord::removeParenthesisGroup(const ParenthesisGroup* group)

@@ -958,6 +958,11 @@ constexpr void operator&=(ParenthesesMode& t1, const ParenthesesMode& t2)
     t1 = ParenthesesMode(t1i);
 }
 
+enum class ParenthesisStyle : unsigned char {
+    PARENTHESIS = 0,
+    BRACKET = 1,
+};
+
 enum RepeatPlayCountPreset : unsigned char {
     X_N,
     N_X,

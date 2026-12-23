@@ -2305,10 +2305,16 @@ enum class Sid : short {
     jianpuDiminutionBeamPlacement,
     jianpuDurationLineThickness,
 
+    parenthesisStyleArticulations,
     parenthesisInternalPadding,
     parenthesisExternalPadding,
     parenthesisVerticalExtension,
     parenthesisMinHeight,
+    parenthesisEndWidth,
+    parenthesisMidWidth,
+    parenthesisCurvature,
+    parenthesisBracketLineWidth,
+    parenthesisBracketHookLen,
     STYLES
 };
 
