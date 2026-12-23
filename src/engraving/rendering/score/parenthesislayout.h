@@ -40,6 +40,9 @@ public:
     static void layoutSpannerParentheses(Spanner* spanner, const LayoutContext& ctx);
     static void layoutElementParenthesisGroups(const EngravingItem* owner, const LayoutContext& ctx);
     static void layoutMeasureAccidentalParenthesisGroups(const Measure* measure, const LayoutContext& ctx);
+    static void layoutPlacedAccidentalGroups(const std::vector<Chord*>& chords, const std::vector<Accidental*>& allAccidentals,
+                                             const std::vector<std::pair<Measure*, const ParenthesisGroup*> >& accidentalGroups,
+                                             const LayoutContext& ctx);
     static void expandAccidentalShapeForParentheses(Accidental* acc);
     static void layoutMeasureParenthesisGroups(const Measure* measure, const LayoutContext& ctx);
     static void layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx);

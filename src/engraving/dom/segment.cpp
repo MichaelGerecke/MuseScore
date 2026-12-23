@@ -2685,6 +2685,12 @@ void Segment::createShape(staff_idx_t staffIdx)
 
     if (isChordRestType()) {
         if (const Measure* m = measure(); m && m->parenthesisGroups() && !m->parenthesisGroups()->empty()) {
+            const System* sys = m->system();
+            const size_t nstaves = score()->nstaves();
+            const Staff* curStaff = (staffIdx < nstaves) ? score()->staff(staffIdx) : nullptr;
+            const bool curStaffVisible = curStaff && curStaff->show()
+                                         && (!sys || staffIdx >= sys->staves().size() || sys->staff(staffIdx)->show());
+
             for (const ParenthesisGroup* group : *m->parenthesisGroups()) {
                 if (!group || group->empty()) {
                     continue;
@@ -2692,6 +2698,7 @@ void Segment::createShape(staff_idx_t staffIdx)
                 bool matchesSegment = false;
                 bool touchesStaff = false;
                 bool isCrossStaff = false;
+                staff_idx_t anchorStaff = muse::nidx;
                 double minY = DBL_MAX;
                 double maxY = -DBL_MAX;
                 for (const EngravingItem* groupEl : group->elements()) {
@@ -2707,6 +2714,9 @@ void Segment::createShape(staff_idx_t staffIdx)
                     }
                     matchesSegment = true;
                     const staff_idx_t elStaff = groupEl->vStaffIdx();
+                    if (elStaff != muse::nidx && (anchorStaff == muse::nidx || elStaff < anchorStaff)) {
+                        anchorStaff = elStaff;
+                    }
                     if (elStaff == staffIdx) {
                         touchesStaff = true;
                         const RectF elBbox = groupEl->ldata()->bbox().translated(groupEl->pos());
@@ -2718,19 +2728,54 @@ void Segment::createShape(staff_idx_t staffIdx)
                         isCrossStaff = true;
                     }
                 }
-                if (!matchesSegment || !touchesStaff) {
+                if (!matchesSegment) {
                     continue;
                 }
+
+                const Part* anchorPart = (anchorStaff != muse::nidx && anchorStaff < nstaves && score()->staff(anchorStaff))
+                                         ? score()->staff(anchorStaff)->part()
+                                         : nullptr;
 
                 for (Parenthesis* p : { group->leftParen(), group->rightParen() }) {
                     if (!p || !p->addToSkyline() || p->ldata()->isSkipDraw() || p->shape().empty()) {
                         continue;
                     }
+                    if (p->spanStaff() && !curStaffVisible) {
+                        continue;
+                    }
+
+                    bool spansThisStaff = false;
+                    if (p->spanStaff() && anchorStaff != muse::nidx && nstaves > 0
+                        && (!anchorPart || curStaff->part() == anchorPart)) {
+                        const staff_idx_t lo = (anchorStaff >= static_cast<staff_idx_t>(p->spanStavesAbove()))
+                                               ? (anchorStaff - static_cast<staff_idx_t>(p->spanStavesAbove()))
+                                               : 0;
+                        const staff_idx_t hi = std::min(anchorStaff + static_cast<staff_idx_t>(p->spanStavesBelow()),
+                                                        nstaves - 1);
+                        spansThisStaff = (staffIdx >= lo && staffIdx <= hi);
+                    }
+
+                    if (!touchesStaff && !spansThisStaff) {
+                        continue;
+                    }
+
                     // Subtract the anchor origin recorded when ParenthesisLayout positioned p so
                     // intermediate Segment X moves before final Measure layout never shift the shape.
                     const PointF localPos = p->pos() - p->ldata()->anchorOriginInMeasure;
-                    if (!isCrossStaff) {
+                    const bool multiStaffSpan = p->spanStaff() && (p->spanStavesAbove() > 0 || p->spanStavesBelow() > 0);
+                    if (!isCrossStaff && !multiStaffSpan) {
                         s.add(p->shape().translated(localPos));
+                    } else if (p->spanStaff()) {
+                        const RectF pBbox = p->ldata()->bbox().translated(localPos);
+                        const double staffH = curStaff ? curStaff->staffHeight(tick()) : 4.0 * spatium();
+                        const double margin = 0.25 * spatium();
+                        double yTop = -margin;
+                        double yBottom = staffH + margin;
+                        if (minY < maxY) {
+                            yTop = std::min(yTop, minY - margin);
+                            yBottom = std::max(yBottom, maxY + margin);
+                        }
+                        s.add(RectF(pBbox.left(), yTop, pBbox.width(), yBottom - yTop), p);
                     } else {
                         const RectF pBbox = p->ldata()->bbox().translated(localPos);
                         const double yTop = (minY < maxY) ? minY : 0.0;

@@ -120,7 +120,9 @@ void AccidentalsLayout::layoutAccidentals(const std::vector<Chord*>& chords, Lay
     // Pre-layout accidental parenthesis groups and temporarily expand accidental shapes for column placement,
     // then restore bare glyph shapes so accidental hit-testing/selection stays independent of its parentheses.
     for (const auto& [m, group] : accidentalGroups) {
-        ParenthesisLayout::layoutParenthesisGroup(m, group, ctx);
+        if (group->size() == 1) {
+            ParenthesisLayout::layoutParenthesisGroup(m, group, ctx);
+        }
     }
     std::vector<std::pair<Accidental*, Shape> > savedBareShapes;
     for (Accidental* acc : allAccidentals) {
@@ -137,10 +139,8 @@ void AccidentalsLayout::layoutAccidentals(const std::vector<Chord*>& chords, Lay
         acc->mutldata()->setShape(bareShape);
     }
 
-    // Snap accidental parenthesis groups to final placed accidental coordinates
-    for (const auto& [m, group] : accidentalGroups) {
-        ParenthesisLayout::layoutParenthesisGroup(m, group, ctx);
-    }
+    // Snap accidental parenthesis groups and shift multi-accidental groups clear of the chord
+    ParenthesisLayout::layoutPlacedAccidentalGroups(chords, accidentalsLayoutContext.allAccidentals, accidentalGroups, ctx);
 }
 
 void AccidentalsLayout::collectAccidentals(const std::vector<Chord*> chords, std::vector<Accidental*>& allAccidentals,
