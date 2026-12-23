@@ -73,13 +73,16 @@ void ArticulationSettingsModel::loadProperties()
 }
 
 void ArticulationSettingsModel::onNotationChanged(const mu::engraving::PropertyIdSet& changedPropertyIdSet,
-                                                  const mu::engraving::StyleIdSet&)
+                                                  const mu::engraving::StyleIdSet& changedStyleIdSet)
 {
     if (muse::contains(changedPropertyIdSet, Pid::ARTICULATION_ANCHOR)) {
         loadPropertyItem(m_placement);
     }
 
-    if (changedPropertyIdSet.empty() || muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)) {
+    if (changedPropertyIdSet.empty()
+        || muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)
+        || muse::contains(changedPropertyIdSet, Pid::PARENTHESIS_STYLE)
+        || muse::contains(changedStyleIdSet, Sid::parenthesisStyleArticulations)) {
         loadParenthesesPropertyItem(m_parentheses);
     }
 }

@@ -22,13 +22,16 @@
 
 #include "propertiespanelabstractmodel.h"
 
+#include "engraving/dom/accidental.h"
 #include "engraving/dom/barline.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/dynamic.h"
 #include "engraving/dom/note.h"
+#include "engraving/dom/parenthesis.h"
 #include "engraving/dom/property.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/tempotext.h"
+#include "engraving/dom/timesig.h"
 #include "engraving/editing/editparentheses.h"
 #include "engraving/editing/transaction/transaction.h"
 
@@ -143,6 +146,7 @@ static const QMap<mu::engraving::ElementType, PropertiesPanelModelType> NOTATION
     { mu::engraving::ElementType::SYMBOL, PropertiesPanelModelType::TYPE_SYMBOL },
     { mu::engraving::ElementType::SYSTEM_DIVIDER, PropertiesPanelModelType::TYPE_SYMBOL },
     { mu::engraving::ElementType::CHORD_BRACKET, PropertiesPanelModelType::TYPE_CHORD_BRACKET },
+    { mu::engraving::ElementType::PARENTHESIS, PropertiesPanelModelType::TYPE_PARENTHESIS },
 };
 
 static const QMap<mu::engraving::HairpinType, PropertiesPanelModelType> HAIRPIN_ELEMENT_MODEL_TYPES = {
@@ -382,24 +386,56 @@ static bool hasValidTextLineBaseSegment(const QList<mu::engraving::EngravingItem
     return false;
 }
 
-static ParenthesesMode itemParenthesesMode(const EngravingItem* item)
+static std::optional<ParenthesisTypes::Style> parenPairStyle(const Parenthesis* left, const Parenthesis* right, bool& hasAny)
 {
-    if (item->isNote()) {
-        const NoteParenthesisInfo* info = toNote(item)->parenthesisInfo();
-        if (!info) {
-            return ParenthesesMode::NONE;
-        }
-        ParenthesesMode mode = ParenthesesMode::NONE;
-        if (info->leftParen()) {
-            mode |= ParenthesesMode::LEFT;
-        }
-        if (info->rightParen()) {
-            mode |= ParenthesesMode::RIGHT;
-        }
-        return mode;
+    if (!left && !right) {
+        hasAny = false;
+        return ParenthesisTypes::Style::STYLE_NONE;
     }
 
-    return item->parenthesesMode();
+    hasAny = true;
+    if (!left || !right) {
+        return std::nullopt;
+    }
+
+    if (left->parenthesisStyle() != right->parenthesisStyle()) {
+        return std::nullopt;
+    }
+
+    return left->parenthesisStyle() == ParenthesisStyle::BRACKET
+           ? ParenthesisTypes::Style::STYLE_BRACKET
+           : ParenthesisTypes::Style::STYLE_PARENTHESIS;
+}
+
+static std::optional<ParenthesisTypes::Style> itemParenthesesStyle(const EngravingItem* item, bool& hasAny)
+{
+    if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
+        return parenPairStyle(group->leftParen(), group->rightParen(), hasAny);
+    }
+    if (item->isNote()) {
+        const NoteParenthesisInfo* info = toNote(item)->parenthesisInfo();
+        return parenPairStyle(info ? info->leftParen() : nullptr, info ? info->rightParen() : nullptr, hasAny);
+    }
+    if (item->isAccidental()) {
+        const AccidentalBracket bracket = toAccidental(item)->bracket();
+        hasAny = bracket != AccidentalBracket::NONE;
+        if (bracket == AccidentalBracket::NONE) {
+            return ParenthesisTypes::Style::STYLE_NONE;
+        }
+        if (bracket == AccidentalBracket::PARENTHESIS) {
+            return ParenthesisTypes::Style::STYLE_PARENTHESIS;
+        }
+        if (bracket == AccidentalBracket::BRACKET) {
+            return ParenthesisTypes::Style::STYLE_BRACKET;
+        }
+        return std::nullopt;
+    }
+    if (item->isTimeSig()) {
+        hasAny = toTimeSig(item)->largeParentheses();
+        return hasAny ? ParenthesisTypes::Style::STYLE_PARENTHESIS : ParenthesisTypes::Style::STYLE_NONE;
+    }
+
+    return parenPairStyle(item->leftParen(), item->rightParen(), hasAny);
 }
 
 PropertiesPanelSectionTypeSet PropertiesPanelAbstractModel::sectionTypesByElementKeys(const ElementKeySet& elementKeySet, bool isRange,
@@ -627,7 +663,8 @@ mu::engraving::PropertyIdSet PropertiesPanelAbstractModel::propertyIdSetFromStyl
         }
 
         for (const StyledProperty& property : *style) {
-            if (muse::contains(styleIdSet, property.sid)) {
+            const Sid sid = element->getPropertyStyle(property.pid);
+            if (sid != Sid::NOSTYLE && muse::contains(styleIdSet, sid)) {
                 result.insert(property.pid);
             }
         }
@@ -951,19 +988,18 @@ void PropertiesPanelAbstractModel::loadParenthesesPropertyItem(PropertyItem* pro
             continue;
         }
 
-        const ParenthesesMode mode = itemParenthesesMode(element);
-        if (mode != ParenthesesMode::NONE) {
+        bool hasAny = false;
+        const std::optional<ParenthesisTypes::Style> style = itemParenthesesStyle(element, hasAny);
+        if (hasAny) {
             isModified = true;
         }
 
-        if (mode == ParenthesesMode::LEFT || mode == ParenthesesMode::RIGHT) {
+        if (!style.has_value()) {
             isUndefined = true;
             continue;
         }
 
-        const QVariant elementValue = static_cast<int>(mode == ParenthesesMode::BOTH
-                                                       ? ParenthesisTypes::Style::STYLE_PARENTHESIS
-                                                       : ParenthesisTypes::Style::STYLE_NONE);
+        const QVariant elementValue = static_cast<int>(*style);
         if (!propertyValue.isValid()) {
             propertyValue = elementValue;
         } else if (propertyValue != elementValue) {
@@ -997,17 +1033,28 @@ void PropertiesPanelAbstractModel::onParenthesesValueChanged(PropertyItem* prope
     }
 
     const auto style = static_cast<ParenthesisTypes::Style>(newValue.toInt());
-    const bool add = style != ParenthesisTypes::Style::STYLE_NONE;
-    const muse::TranslatableString actionName = add
-                                                ? TranslatableString("undoableAction", "Add parentheses")
-                                                : TranslatableString("undoableAction", "Remove parentheses");
+    muse::TranslatableString actionName;
+    switch (style) {
+    case ParenthesisTypes::Style::STYLE_NONE:
+        actionName = TranslatableString("undoableAction", "Remove parentheses");
+        break;
+    case ParenthesisTypes::Style::STYLE_BRACKET:
+        actionName = TranslatableString("undoableAction", "Add brackets");
+        break;
+    case ParenthesisTypes::Style::STYLE_PARENTHESIS:
+        actionName = TranslatableString("undoableAction", "Add parentheses");
+        break;
+    }
 
     beginCommand(actionName);
 
     Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
     const std::vector<EngravingItem*> items(targets.cbegin(), targets.cend());
-    if (add) {
-        EditParentheses::addParenthesesToItems(tx, items);
+    if (style != ParenthesisTypes::Style::STYLE_NONE) {
+        const ParenthesisStyle targetStyle = style == ParenthesisTypes::Style::STYLE_BRACKET
+                                             ? ParenthesisStyle::BRACKET
+                                             : ParenthesisStyle::PARENTHESIS;
+        EditParentheses::addParenthesesToItems(tx, items, targetStyle);
     } else {
         EditParentheses::removeParenthesesFromItems(tx, items);
     }

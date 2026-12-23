@@ -24,6 +24,8 @@
 
 #include <qqmlintegration.h>
 
+#include "engraving/types/types.h"
+
 namespace mu::propertiespanel {
 namespace ParenthesisTypes {
 Q_NAMESPACE;
@@ -31,7 +33,8 @@ QML_ELEMENT;
 
 enum class Style {
     STYLE_NONE = -1,
-    STYLE_PARENTHESIS = 0,
+    STYLE_PARENTHESIS = int(engraving::ParenthesisStyle::PARENTHESIS),
+    STYLE_BRACKET = int(engraving::ParenthesisStyle::BRACKET),
 };
 
 Q_ENUM_NS(Style)

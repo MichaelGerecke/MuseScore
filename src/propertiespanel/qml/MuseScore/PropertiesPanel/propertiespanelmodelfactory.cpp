@@ -80,6 +80,7 @@
 #include "notation/symbols/symbolsettingsmodel.h"
 #include "notation/playcounttext/playcounttextsettingsmodel.h"
 #include "notation/lines/chordbracketsettingsmodel.h"
+#include "notation/parentheses/parenthesissettingsmodel.h"
 
 #include "general/playback/internal/arpeggioplaybackmodel.h"
 #include "general/playback/internal/breathplaybackmodel.h"
@@ -227,6 +228,8 @@ PropertiesPanelAbstractModel* PropertiesPanelModelFactory::newPropertiesPanelLis
         return new SymbolSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_CHORD_BRACKET:
         return new ChordBracketSettingsModel(parent, iocCtx, repository);
+    case PropertiesPanelModelType::TYPE_PARENTHESIS:
+        return new ParenthesisSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_BREATH:
         return new BreathPlaybackModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_ARPEGGIO:

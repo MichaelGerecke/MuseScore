@@ -168,6 +168,8 @@ qt_add_qml_module(propertiespanel_qml
         notation/notes/stems/stemsettingsmodel.h
         notation/ornaments/ornamentsettingsmodel.cpp
         notation/ornaments/ornamentsettingsmodel.h
+        notation/parentheses/parenthesissettingsmodel.cpp
+        notation/parentheses/parenthesissettingsmodel.h
         notation/playcounttext/playcounttextsettingsmodel.cpp
         notation/playcounttext/playcounttextsettingsmodel.h
         notation/rests/beams/restbeamsettingsmodel.cpp
@@ -352,6 +354,7 @@ qt_add_qml_module(propertiespanel_qml
         notation/notes/NoteSettings.qml
         notation/notes/stems/StemSettings.qml
         notation/ornaments/OrnamentSettings.qml
+        notation/parentheses/ParenthesisSettings.qml
         notation/playcounttext/PlayCountSettings.qml
         notation/rests/beams/RestBeamSettings.qml
         notation/rests/RestSettings.qml
@@ -430,6 +433,7 @@ target_include_directories(propertiespanel_qml PRIVATE
     notation/notes/noteheads
     notation/notes/stems
     notation/ornaments
+    notation/parentheses
     notation/playcounttext
     notation/rests
     notation/rests/beams

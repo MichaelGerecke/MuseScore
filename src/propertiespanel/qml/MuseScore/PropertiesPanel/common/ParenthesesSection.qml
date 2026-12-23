@@ -40,6 +40,11 @@ FlatRadioButtonGroupPropertyView {
             iconCode: IconCode.BRACKET_PARENTHESES,
             value: ParenthesisTypes.STYLE_PARENTHESIS,
             title: qsTrc("propertiespanel", "Parentheses", "parenthesis style")
+        },
+        {
+            iconCode: IconCode.BRACKET_PARENTHESES_SQUARE,
+            value: ParenthesisTypes.STYLE_BRACKET,
+            title: qsTrc("propertiespanel", "Brackets", "parenthesis style")
         }
     ]
 }
