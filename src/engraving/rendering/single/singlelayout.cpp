@@ -73,6 +73,7 @@
 #include "dom/ottava.h"
 #include "dom/page.h"
 #include "dom/palmmute.h"
+#include "dom/parenthesis.h"
 #include "dom/pedal.h"
 #include "dom/playcounttext.h"
 #include "dom/playtechannotation.h"
@@ -104,6 +105,7 @@
 
 #include "dom/utils.h"
 
+#include "rendering/score/parenthesislayout.h"
 #include "rendering/score/tlayout.h"
 #include "rendering/score/textlayout.h"
 #include "rendering/score/tremololayout.h"
@@ -204,6 +206,8 @@ void SingleLayout::layoutItem(EngravingItem* item)
     case ElementType::ORNAMENT:     layout(toOrnament(item), ctx);
         break;
     case ElementType::PALM_MUTE:    layout(toPalmMute(item), ctx);
+        break;
+    case ElementType::PARENTHESIS:  layout(toParenthesis(item), ctx);
         break;
     case ElementType::PEDAL:        layout(toPedal(item), ctx);
         break;
@@ -1478,6 +1482,12 @@ void SingleLayout::layout(PalmMute* item, const Context& ctx)
 void SingleLayout::layout(PalmMuteSegment* item, const Context& ctx)
 {
     layoutTextLineBaseSegment(item, ctx);
+}
+
+void SingleLayout::layout(Parenthesis* item, const Context& ctx)
+{
+    LayoutContext tctx(ctx.dontUseScore());
+    ParenthesisLayout::layoutParenthesis(item, item->mutldata(), tctx);
 }
 
 void SingleLayout::layout(Pedal* item, const Context& ctx)

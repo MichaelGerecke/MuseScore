@@ -2578,6 +2578,7 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
 {
     TRACE_DRAW_ITEM;
 
+    const Parenthesis::LayoutData* ldata = item->ldata();
     EngravingObject* parent = item->ownershipParent();
     TimeSig* parentTs = parent && parent->isTimeSig() ? toTimeSig(parent) : nullptr;
 
@@ -2585,13 +2586,22 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
         return;
     }
 
-    Color penColor = item->curColor(opt);
+    const Color penColor = item->curColor(opt);
+    const bool isPalettePrototype = item->score() && item->score()->isPaletteScore()
+                                    && (!parent || parent->type() == ElementType::DUMMY);
+    if (isPalettePrototype && ldata->paletteGhostSymId != SymId::noSym) {
+        static constexpr double PALETTE_GHOST_ALPHA = 0.32;
+        Color ghostColor = penColor;
+        ghostColor.setAlpha(static_cast<int>(ghostColor.alpha() * PALETTE_GHOST_ALPHA + 0.5));
+        painter->setPen(Pen(ghostColor));
+        item->drawSymbol(ldata->paletteGhostSymId, painter, ldata->paletteGhostPos, ldata->paletteGhostScale);
+    }
 
     Pen pen(penColor);
 
-    if (item->ldata()->symId != SymId::noSym) {
+    if (ldata->symId != SymId::noSym) {
         painter->setPen(pen);
-        item->drawSymbol(item->ldata()->symId, painter, PointF(), item->ldata()->symScale);
+        item->drawSymbol(ldata->symId, painter, PointF(), ldata->symScale);
         return;
     }
 
@@ -2600,7 +2610,7 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
         // Fill closed bracket polygon without stroke so 90-degree corners stay sharp
         painter->setNoPen();
     } else {
-        const double strokeWidth = item->ldata()->endPointThickness * item->spatium() * item->ldata()->intrinsicMag();
+        const double strokeWidth = ldata->endPointThickness * item->spatium() * ldata->intrinsicMag();
         if (strokeWidth > 0.0) {
             pen.setCapStyle(PenCapStyle::RoundCap);
             pen.setJoinStyle(PenJoinStyle::RoundJoin);
@@ -2611,7 +2621,7 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
         }
     }
 
-    painter->drawPath(item->ldata()->path());
+    painter->drawPath(ldata->path());
 }
 
 void TDraw::draw(const PartialTieSegment* item, muse::draw::Painter* painter, const PaintOptions& opt)
@@ -2962,7 +2972,7 @@ void TDraw::draw(const Spacer* item, Painter* painter, const PaintOptions& opt)
 
     auto conf = item->configuration();
 
-    Pen pen(item->selected() ? conf->selectionColor() : conf->formattingColor(), item->spatium()* 0.3);
+    Pen pen(item->selected() ? conf->selectionColor() : conf->formattingColor(), item->spatium() * 0.3);
 
     painter->setPen(pen);
     painter->setBrush(BrushStyle::NoBrush);

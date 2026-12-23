@@ -130,6 +130,9 @@ public:
         ld_field<double> intrinsicMag = { "[Parenthesis] intrinsicMag", 1.0 };      // Mag separate from staff scale
         ld_field<SymId> symId = { "[Parenthesis] symId", SymId::noSym };
         ld_field<double> symScale = { "[Parenthesis] symScale", 1.0 };
+        ld_field<SymId> paletteGhostSymId = { "[Parenthesis] paletteGhostSymId", SymId::noSym };
+        ld_field<PointF> paletteGhostPos = { "[Parenthesis] paletteGhostPos", PointF() };
+        ld_field<double> paletteGhostScale = { "[Parenthesis] paletteGhostScale", 1.0 };
     };
     DECLARE_LAYOUTDATA_METHODS(Parenthesis);
 
