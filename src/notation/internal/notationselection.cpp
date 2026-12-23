@@ -197,6 +197,28 @@ bool NotationSelection::elementsSelected(const mu::engraving::ElementTypeSet& ty
     return score()->selection().elementsSelected(types);
 }
 
+bool NotationSelection::hasIsolatedParentheses() const
+{
+    return score()->selection().hasIsolatedParentheses();
+}
+
+bool NotationSelection::isParenthesisIsolated(const mu::engraving::Parenthesis* paren) const
+{
+    return score()->selection().isParenthesisIsolated(paren);
+}
+
+void NotationSelection::setParenthesisIsolated(const mu::engraving::Parenthesis* paren, bool isolated)
+{
+    score()->selection().setParenthesisIsolated(paren, isolated);
+    notifyAboutSelectionChangedIfNeed();
+}
+
+void NotationSelection::clearParenthesisIsolation()
+{
+    score()->selection().clearParenthesisIsolation();
+    notifyAboutSelectionChangedIfNeed();
+}
+
 muse::Ret NotationSelection::select(SelectionTarget target)
 {
     //! TODO It's better to change the implementation,
@@ -404,6 +426,7 @@ muse::Ret NotationSelection::select(const std::vector<EngravingItem*>& elements,
     const mu::engraving::Selection& selection = score()->selection();
     const std::vector<EngravingItem*> oldSelectedElements = selection.elements();
     const mu::engraving::SelState oldSelectionState = selection.state();
+    const std::unordered_set<const mu::engraving::Parenthesis*> oldIsolatedParentheses = selection.isolatedParentheses();
 
     const Fraction oldStartTick = selection.tickStart();
     const Fraction oldEndTick = selection.tickEnd();
@@ -424,7 +447,8 @@ muse::Ret NotationSelection::select(const std::vector<EngravingItem*>& elements,
         rangeChanged = ticksChanged || stavesChanged || boxesChanged;
     }
 
-    if (rangeChanged || oldSelectionState != selection.state() || oldSelectedElements != selection.elements()) {
+    if (rangeChanged || oldSelectionState != selection.state() || oldSelectedElements != selection.elements()
+        || oldIsolatedParentheses != selection.isolatedParentheses()) {
         notifyAboutSelectionChangedIfNeed();
     } else {
         score()->setSelectionChanged(false);
@@ -437,7 +461,10 @@ void NotationSelection::doSelect(const std::vector<EngravingItem*>& elements, Se
 {
     TRACEFUNC;
 
-    if (elements.size() == 1 && type == SelectType::ADD && QGuiApplication::keyboardModifiers() == Qt::KeyboardModifier::ControlModifier) {
+    const Qt::KeyboardModifiers mods = QGuiApplication::keyboardModifiers()
+                                       & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const bool isCtrlToggleSelect = (mods == Qt::ControlModifier) || (mods == (Qt::ControlModifier | Qt::AltModifier));
+    if (elements.size() == 1 && type == SelectType::ADD && isCtrlToggleSelect) {
         if (score()->selection().isRange()) {
             score()->selection().setState(mu::engraving::SelState::LIST);
             score()->setUpdateAll();

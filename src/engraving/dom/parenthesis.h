@@ -63,6 +63,9 @@ public:
     Parenthesis* matchingParenthesis();
     const Parenthesis* matchingParenthesis() const;
 
+    bool isIsolatedInSelection() const;
+    void commitIsolationUnlinkIfNeeded();
+
     struct ScopedPairSyncGuard {
         ScopedPairSyncGuard();
         ~ScopedPairSyncGuard();

@@ -29,9 +29,11 @@
 #include "articulation.h"
 #include "chord.h"
 #include "editing/elementeditdata.h"
+#include "iengravingconfiguration.h"
 #include "note.h"
 #include "score.h"
 #include "segment.h"
+#include "select.h"
 #include "types/typesconv.h"
 #include "utils.h"
 
@@ -294,6 +296,17 @@ Parenthesis::ScopedPairSyncGuard::~ScopedPairSyncGuard()
 
 void Parenthesis::undoChangeProperty(Pid pid, const PropertyValue& val, PropertyFlags ps)
 {
+    const bool willChange = (getProperty(pid) != val) || (propertyFlags(pid) != ps);
+    if (willChange && !s_pairSyncGuardActive && !isExcludedFromPairSync(pid)) {
+        if (pid == Pid::PARENTHESIS_SYNC_PAIR) {
+            if (isIsolatedInSelection()) {
+                score()->selection().setParenthesisIsolated(this, false);
+            }
+        } else {
+            commitIsolationUnlinkIfNeeded();
+        }
+    }
+
     EngravingItem::undoChangeProperty(pid, val, ps);
 
     if (s_pairSyncGuardActive || isExcludedFromPairSync(pid)) {
@@ -329,6 +342,23 @@ Parenthesis* Parenthesis::matchingParenthesis()
 const Parenthesis* Parenthesis::matchingParenthesis() const
 {
     return findMatchingParenthesis(this, ownershipParentItem());
+}
+
+bool Parenthesis::isIsolatedInSelection() const
+{
+    return score() && score()->selection().isParenthesisIsolated(this);
+}
+
+void Parenthesis::commitIsolationUnlinkIfNeeded()
+{
+    if (!isIsolatedInSelection()) {
+        return;
+    }
+
+    score()->selection().setParenthesisIsolated(this, false);
+    if (m_syncPair) {
+        undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, false);
+    }
 }
 
 std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const
@@ -379,7 +409,8 @@ void Parenthesis::startDrag(EditData& ed)
     ped->startAutoplace = autoplace();
     ped->hasDragData = true;
 
-    Parenthesis* partner = m_syncPair ? matchingParenthesis() : nullptr;
+    const bool isolated = isIsolatedInSelection();
+    Parenthesis* partner = (m_syncPair && !isolated) ? matchingParenthesis() : nullptr;
     // Skip live partner sync when partner is also selected (dragged by its own group) to avoid double-applying evtDelta
     ped->syncedPartner = (partner && !partner->selected()) ? partner : nullptr;
     if (ped->syncedPartner) {
@@ -387,7 +418,9 @@ void Parenthesis::startDrag(EditData& ed)
         ped->partnerStartAutoplace = ped->syncedPartner->autoplace();
     }
 
-    if (ed.modifiers & AltModifier) {
+    const bool skipAltAutoplaceDisable = isolated
+                                         || (score() && score()->selection().hasIsolatedParentheses() && (ed.modifiers & ControlModifier));
+    if (!skipAltAutoplaceDisable && (ed.modifiers & AltModifier)) {
         setAutoplace(false);
         if (ped->syncedPartner) {
             ped->syncedPartner->setAutoplace(false);
@@ -456,7 +489,8 @@ void Parenthesis::startDragGrip(EditData& ed)
     ped->startHeight = ldata()->height > 0.0 ? ldata()->height.value() : ldata()->bbox().height();
     ped->hasDragData = true;
 
-    ped->syncedPartner = m_syncPair ? matchingParenthesis() : nullptr;
+    const bool isolated = isIsolatedInSelection();
+    ped->syncedPartner = (m_syncPair && !isolated) ? matchingParenthesis() : nullptr;
     if (ped->syncedPartner) {
         ped->partnerStartTopExtension = ped->syncedPartner->topExtension();
         ped->partnerStartBottomExtension = ped->syncedPartner->bottomExtension();
@@ -464,7 +498,7 @@ void Parenthesis::startDragGrip(EditData& ed)
         ped->partnerStartAutoplace = ped->syncedPartner->autoplace();
     }
 
-    if (ed.curGrip == Grip::MIDDLE && (ed.modifiers & AltModifier)) {
+    if (!isolated && ed.curGrip == Grip::MIDDLE && (ed.modifiers & AltModifier)) {
         setAutoplace(false);
         if (ped->syncedPartner) {
             ped->syncedPartner->setAutoplace(false);
@@ -475,7 +509,9 @@ void Parenthesis::startDragGrip(EditData& ed)
 void Parenthesis::dragGrip(EditData& ed)
 {
     std::shared_ptr<ParenthesisEditData> ped = std::dynamic_pointer_cast<ParenthesisEditData>(ed.getData(this));
-    Parenthesis* partner = (ped && ped->hasDragData) ? ped->syncedPartner : (m_syncPair ? matchingParenthesis() : nullptr);
+    Parenthesis* partner = (ped && ped->hasDragData)
+                           ? ped->syncedPartner
+                           : ((m_syncPair && !isIsolatedInSelection()) ? matchingParenthesis() : nullptr);
 
     if (ed.curGrip == Grip::MIDDLE) {
         setOffset(offset() + ed.delta);
@@ -600,7 +636,22 @@ Color Parenthesis::curColor(const rendering::PaintOptions& opt) const
         return layoutParent()->curColor(opt);
     }
 
-    return EngravingItem::curColor(getProperty(Pid::VISIBLE).toBool(),
+    const bool isVisible = getProperty(Pid::VISIBLE).toBool();
+
+    if (!opt.isPrinting && !selected() && !flag(ElementFlag::DROP_TARGET) && m_syncPair) {
+        if (const Parenthesis* partner = matchingParenthesis();
+            partner && partner->syncPair() && partner->selected() && !partner->isIsolatedInSelection()) {
+            const voice_idx_t voiceIdx = track() == muse::nidx ? 0 : voice();
+            Color secondaryColor = configuration()->selectionColor(voiceIdx, true, isUnlinkedFromMaster());
+            secondaryColor.applyTint(isVisible ? 0.55 : 0.80);
+            if (opt.overrideItemColor) {
+                return opt.overrideItemColor(this, secondaryColor);
+            }
+            return secondaryColor;
+        }
+    }
+
+    return EngravingItem::curColor(isVisible,
                                    getProperty(Pid::COLOR).value<Color>(),
                                    opt);
 }

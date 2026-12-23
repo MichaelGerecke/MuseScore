@@ -273,6 +273,7 @@ NotationInteraction::NotationInteraction(Notation* notation, INotationUndoStackP
     });
 
     m_undoStack->undoRedoNotification().onNotify(this, [this]() {
+        m_selection->clearParenthesisIsolation();
         if (!isTextEditingStarted()) {
             endEditElement();
         }
@@ -4012,7 +4013,7 @@ void NotationInteraction::nudge(MoveDirection d, bool quickly, const std::vector
         }
         if (el->isParenthesis()) {
             const Parenthesis* paren = toParenthesis(el);
-            if (paren->syncPair()) {
+            if (paren->syncPair() && !paren->isIsolatedInSelection()) {
                 if (const Parenthesis* partner = paren->matchingParenthesis()) {
                     handled.insert(partner);
                 }

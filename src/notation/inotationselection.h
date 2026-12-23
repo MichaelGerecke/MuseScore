@@ -36,6 +36,7 @@ class EngravingItem;
 class MeasureBase;
 class Note;
 class Page;
+class Parenthesis;
 class System;
 enum class SelState : char;
 }
@@ -82,6 +83,11 @@ public:
     virtual std::vector<mu::engraving::Page*> pagesContainingSelection() const = 0;
 
     virtual bool elementsSelected(const mu::engraving::ElementTypeSet& types) const = 0;
+
+    virtual bool hasIsolatedParentheses() const = 0;
+    virtual bool isParenthesisIsolated(const mu::engraving::Parenthesis* paren) const = 0;
+    virtual void setParenthesisIsolated(const mu::engraving::Parenthesis* paren, bool isolated = true) = 0;
+    virtual void clearParenthesisIsolation() = 0;
 };
 
 using INotationSelectionPtr = std::shared_ptr<INotationSelection>;

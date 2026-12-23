@@ -39,6 +39,7 @@
 #include "engraving/dom/fret.h"
 #include "engraving/dom/harmony.h"
 #include "engraving/dom/mscore.h"
+#include "engraving/dom/parenthesis.h"
 #include "engraving/dom/shadownote.h"
 #include "engraving/dom/staff.h"
 
@@ -74,6 +75,36 @@ static bool seekAllowed(const mu::engraving::EngravingItem* element)
     };
 
     return muse::contains(ALLOWED_TYPES, element->type());
+}
+
+static Qt::KeyboardModifiers relevantModifiers(const QMouseEvent* event)
+{
+    if (!event) {
+        return Qt::NoModifier;
+    }
+
+    return event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+}
+
+static bool isAltOnlyLeftClick(const QMouseEvent* event)
+{
+    return event && event->button() == Qt::LeftButton && relevantModifiers(event) == Qt::AltModifier;
+}
+
+static bool isCtrlAltLeftClick(const QMouseEvent* event)
+{
+    return event && event->button() == Qt::LeftButton
+           && relevantModifiers(event) == (Qt::ControlModifier | Qt::AltModifier);
+}
+
+static bool canIsolateParenthesis(const EngravingItem* item)
+{
+    if (!item || !item->isParenthesis()) {
+        return false;
+    }
+
+    const Parenthesis* paren = toParenthesis(item);
+    return paren->syncPair() && paren->matchingParenthesis() != nullptr;
 }
 
 NotationViewInputController::NotationViewInputController(IControlledView* view, const muse::modularity::ContextPtr& iocCtx)
@@ -766,6 +797,20 @@ void NotationViewInputController::handleClickInNoteInputMode(QMouseEvent* event)
 bool NotationViewInputController::mousePress_considerGrip(const ClickContext& ctx)
 {
     if (ctx.isHitGrip && ctx.event->button() == Qt::LeftButton) {
+        if (const INotationSelectionPtr selection = viewInteraction()->selection()) {
+            EngravingItem* selectedEl = selection->element();
+            if (isAltOnlyLeftClick(ctx.event) && canIsolateParenthesis(selectedEl)) {
+                selection->setParenthesisIsolated(toParenthesis(selectedEl), true);
+            } else if (isCtrlAltLeftClick(ctx.event) && canIsolateParenthesis(selectedEl)) {
+                const Parenthesis* paren = toParenthesis(selectedEl);
+                if (selection->isParenthesisIsolated(paren)) {
+                    // Let mousePress_considerSelect deselect the already-isolated parenthesis
+                    viewInteraction()->endEditGrip();
+                    return false;
+                }
+                selection->setParenthesisIsolated(paren, true);
+            }
+        }
         viewInteraction()->startEditGrip(ctx.logicClickPos);
         return true;
     } else if (viewInteraction()->isGripEditStarted()) {
@@ -832,13 +877,46 @@ void NotationViewInputController::mousePress_considerSelect(const ClickContext& 
         return;
     }
 
-    m_hitElementWasAlreadySingleSelected = ctx.hitElement == viewInteraction()->selection()->element();
+    const INotationSelectionPtr selection = viewInteraction()->selection();
+    m_hitElementWasAlreadySingleSelected = ctx.hitElement == selection->element();
+
+    if (isAltOnlyLeftClick(ctx.event) && canIsolateParenthesis(ctx.hitElement)) {
+        viewInteraction()->select({ ctx.hitElement }, SelectType::SINGLE, ctx.hitStaff);
+        selection->setParenthesisIsolated(toParenthesis(ctx.hitElement), true);
+        return;
+    }
+
+    const bool ctrlAltClick = isCtrlAltLeftClick(ctx.event);
+    if (ctrlAltClick && !selection->isRange() && ctx.hitElement->selected() && canIsolateParenthesis(ctx.hitElement)) {
+        const Parenthesis* paren = toParenthesis(ctx.hitElement);
+        const Parenthesis* partner = paren->matchingParenthesis();
+        if (!selection->isParenthesisIsolated(paren) && partner && !partner->selected()) {
+            selection->setParenthesisIsolated(paren, true);
+            return;
+        }
+    }
 
     if (ctx.event->button() == Qt::LeftButton) {
         if (ctx.event->modifiers() & Qt::ControlModifier) {
             const std::vector<EngravingItem*> overlappingHitElements = viewInteraction()->hitElements(ctx.logicClickPos, hitWidth());
             if (overlappingHitElements.size() > 1) {
+                std::set<const EngravingItem*> previouslySelected;
+                if (ctrlAltClick) {
+                    for (const EngravingItem* el : overlappingHitElements) {
+                        if (el && el->selected()) {
+                            previouslySelected.insert(el);
+                        }
+                    }
+                }
                 cycleOverlappingHitElements(overlappingHitElements, ctx.hitStaff);
+                if (ctrlAltClick) {
+                    for (const EngravingItem* el : overlappingHitElements) {
+                        if (el && el->selected() && previouslySelected.count(el) == 0 && canIsolateParenthesis(el)) {
+                            selection->setParenthesisIsolated(toParenthesis(el), true);
+                            break;
+                        }
+                    }
+                }
                 return;
             }
         }
@@ -854,8 +932,6 @@ void NotationViewInputController::mousePress_considerSelect(const ClickContext& 
     } else if (ctx.event->modifiers() & Qt::ControlModifier) {
         selectType = SelectType::ADD;
     } else {
-        const INotationSelectionPtr selection = viewInteraction()->selection();
-
         if (selection->isRange()
             && (selection->range()->containsItem(ctx.hitElement, ctx.hitStaff)
                 || selection->range()->containsPoint(ctx.logicClickPos))) {
@@ -869,7 +945,12 @@ void NotationViewInputController::mousePress_considerSelect(const ClickContext& 
         }
     }
 
+    const bool wasSelected = ctx.hitElement->selected();
     viewInteraction()->select({ ctx.hitElement }, selectType, ctx.hitStaff);
+
+    if (ctrlAltClick && !wasSelected && ctx.hitElement->selected() && canIsolateParenthesis(ctx.hitElement)) {
+        selection->setParenthesisIsolated(toParenthesis(ctx.hitElement), true);
+    }
 }
 
 void NotationViewInputController::mousePress_seekSelection(const ClickContext& ctx)
@@ -1212,7 +1293,8 @@ void NotationViewInputController::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    if (event->modifiers() != Qt::ControlModifier && event->modifiers() != Qt::ShiftModifier) {
+    const Qt::KeyboardModifiers mods = relevantModifiers(event);
+    if (mods != Qt::ControlModifier && mods != Qt::ShiftModifier && mods != (Qt::ControlModifier | Qt::AltModifier)) {
         if (!hitElement && !m_isCanvasDragged && !interaction->isGripEditStarted()
             && !interaction->isDragStarted() && !noteInput->isNoteInputMode()) {
             interaction->clearSelection();

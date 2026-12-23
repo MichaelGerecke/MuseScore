@@ -574,6 +574,7 @@ muse::Ret NotationActionController::resetState()
 
     if (interaction->isGripEditStarted()) {
         // Exit grip edit but leave element selected
+        interaction->selection()->clearParenthesisIsolation();
         interaction->endEditElement();
         return muse::make_ok();
     }

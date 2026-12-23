@@ -1709,6 +1709,7 @@ void Score::deleteItem(EngravingItem* el)
     break;
     case ElementType::PARENTHESIS: {
         Parenthesis* paren = toParenthesis(el);
+        paren->commitIsolationUnlinkIfNeeded();
         EngravingItem* owner = el->ownershipParentItem();
         if (owner) {
             if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
@@ -2525,7 +2526,7 @@ void Score::cmdDeleteSelection()
                     }
                 } else if (e->isParenthesis()) {
                     const Parenthesis* paren = toParenthesis(e);
-                    if (paren->syncPair()) {
+                    if (paren->syncPair() && !paren->isIsolatedInSelection()) {
                         if (const Parenthesis* partner = paren->matchingParenthesis()) {
                             for (EngravingObject* pe : partner->linkList()) {
                                 deletedElements.insert(pe);
@@ -4946,6 +4947,7 @@ void Score::undoRemoveElement(EngravingItem* element, bool removeLinked)
     Parenthesis* pairedPartnerToRemove = nullptr;
     if (element->isParenthesis()) {
         Parenthesis* paren = toParenthesis(element);
+        paren->commitIsolationUnlinkIfNeeded();
         if (EngravingItem* owner = paren->ownershipParentItem()) {
             if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
                 if (paren->syncPair() && paren->matchingParenthesis()) {
