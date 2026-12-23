@@ -80,6 +80,13 @@ public:
     bool syncPair() const { return m_syncPair; }
     void setSyncPair(bool val) { m_syncPair = val; }
 
+    bool spanStaff() const { return m_spanStaff; }
+    void setSpanStaff(bool val) { m_spanStaff = val; }
+    int spanStavesAbove() const { return m_spanStavesAbove; }
+    void setSpanStavesAbove(int val) { m_spanStavesAbove = val > 0 ? val : 0; }
+    int spanStavesBelow() const { return m_spanStavesBelow; }
+    void setSpanStavesBelow(int val) { m_spanStavesBelow = val > 0 ? val : 0; }
+
     //! Non-owning layout anchor when owned by a Spanner (cleared in ~SpannerSegment).
     SpannerSegment* spannerSegment() const { return m_spannerSegment; }
     void setSpannerSegment(SpannerSegment* seg) { m_spannerSegment = seg; }
@@ -206,6 +213,9 @@ private:
     DirectionV m_bracketHookPos = DirectionV::AUTO;
     bool m_useSmuflSymbol = false;
     bool m_syncPair = true;
+    bool m_spanStaff = false;
+    int m_spanStavesAbove = 0;
+    int m_spanStavesBelow = 0;
     bool m_followParentColor = false;
     ParenthesesMode m_paletteMode = ParenthesesMode::NONE;
     ElementType m_paletteTargetType = ElementType::INVALID;

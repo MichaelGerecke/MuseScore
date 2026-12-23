@@ -22,6 +22,8 @@
 
 #include "excerpt.h"
 
+#include <algorithm>
+
 #include "containers.h"
 
 #include "../editing/addremoveelement.h"
@@ -919,6 +921,17 @@ static void cloneMeasureParenthesisGroups(const Measure* srcMeasure, Measure* ds
         }
 
         const track_idx_t groupTrack = dstElements.front()->track();
+        staff_idx_t dstAnchorStaff = muse::nidx;
+        for (const EngravingItem* dstEl : dstElements) {
+            if (!dstEl) {
+                continue;
+            }
+            const staff_idx_t idx = dstEl->vStaffIdx() != muse::nidx ? dstEl->vStaffIdx() : dstEl->staffIdx();
+            if (idx != muse::nidx && (dstAnchorStaff == muse::nidx || idx < dstAnchorStaff)) {
+                dstAnchorStaff = idx;
+            }
+        }
+
         auto cloneParen = [&](Parenthesis* srcParen) -> Parenthesis* {
             if (!srcParen) {
                 return nullptr;
@@ -927,6 +940,29 @@ static void cloneMeasureParenthesisGroups(const Measure* srcMeasure, Measure* ds
             newParen->setOwnershipParent(dstMeasure);
             newParen->setScore(dstScore);
             newParen->setTrack(groupTrack);
+            if (newParen->spanStaff() && dstAnchorStaff != muse::nidx && dstAnchorStaff < dstScore->nstaves()) {
+                int maxAbove = 0;
+                int maxBelow = 0;
+                if (!dstStaff) {
+                    const Staff* anchorSt = dstScore->staff(dstAnchorStaff);
+                    const Part* dstPart = anchorSt ? anchorSt->part() : nullptr;
+                    if (dstPart) {
+                        staff_idx_t partFirst = dstAnchorStaff;
+                        staff_idx_t partLast = dstAnchorStaff;
+                        for (const Staff* st : dstPart->staves()) {
+                            const staff_idx_t si = st ? st->idx() : muse::nidx;
+                            if (si != muse::nidx) {
+                                partFirst = std::min(partFirst, si);
+                                partLast = std::max(partLast, si);
+                            }
+                        }
+                        maxAbove = (dstAnchorStaff > partFirst) ? static_cast<int>(dstAnchorStaff - partFirst) : 0;
+                        maxBelow = (partLast > dstAnchorStaff) ? static_cast<int>(partLast - dstAnchorStaff) : 0;
+                    }
+                }
+                newParen->setSpanStavesAbove(std::min(newParen->spanStavesAbove(), maxAbove));
+                newParen->setSpanStavesBelow(std::min(newParen->spanStavesBelow(), maxBelow));
+            }
             if (!srcParen->generated()) {
                 dstScore->undo(new Link(newParen, srcParen));
             }

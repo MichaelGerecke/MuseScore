@@ -2310,14 +2310,20 @@ bool NotationInteraction::doApplyPaletteElement(EngravingItem* element, Qt::Keyb
 
     if (element->isParenthesis()) {
         const Parenthesis* prototype = toParenthesis(element);
-        const std::vector<EngravingItem*> targets = EditParentheses::collectTargetsForPrototype(score, sel, prototype);
-        if (targets.empty()) {
-            return false;
+        const bool isUniversalRange = sel.isRange() && prototype->paletteTargetType() == ElementType::INVALID;
+        std::vector<EngravingItem*> targets;
+        if (!isUniversalRange) {
+            targets = EditParentheses::collectTargetsForPrototype(score, sel, prototype);
+            if (targets.empty()) {
+                return false;
+            }
         }
 
         startEdit(TranslatableString("undoableAction", "Apply palette element: %1").arg(element->typeUserName()));
         engraving::Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
-        const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisToItems(tx, targets, prototype);
+        const std::vector<EngravingItem*> applied = isUniversalRange
+                                                    ? EditParentheses::applyParenthesisToRange(tx, score, sel, prototype)
+                                                    : EditParentheses::applyParenthesisToItems(tx, targets, prototype);
         if (applied.empty()) {
             rollback();
             return false;

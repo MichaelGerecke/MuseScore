@@ -2803,6 +2803,11 @@ void TWrite::writeParenthesis(const Parenthesis* item, XmlWriter& xml, WriteCont
     } else {
         writeProperty(item, xml, Pid::PARENTHESIS_SYNC_PAIR);
     }
+    writeProperty(item, xml, Pid::PARENTHESIS_SPAN_STAFF);
+    if (item->spanStaff()) {
+        writeProperty(item, xml, Pid::PARENTHESIS_SPAN_STAVES_ABOVE);
+        writeProperty(item, xml, Pid::PARENTHESIS_SPAN_STAVES_BELOW);
+    }
     if (item->paletteMode() != ParenthesesMode::NONE) {
         xml.tag("paletteMode", TConv::toXml(item->paletteMode()));
     }

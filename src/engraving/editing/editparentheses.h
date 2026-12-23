@@ -69,6 +69,9 @@ public:
         bool useSmuflSymbol = false;
         PropertyFlags useSmuflSymbolFlags = PropertyFlags::STYLED;
         bool syncPair = true;
+        bool spanStaff = false;
+        int spanStavesAbove = 0;
+        int spanStavesBelow = 0;
 
         static ParenthesisState capture(const Parenthesis* paren);
         void applyPropertiesTo(Parenthesis* paren, bool applySyncPair = true) const;
@@ -99,6 +102,9 @@ public:
     static std::vector<EngravingItem*> applyParenthesisToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
                                                                const Parenthesis* prototype,
                                                                std::optional<ParenthesesMode> mode = std::nullopt);
+    static std::vector<EngravingItem*> applyParenthesisToRange(Transaction& tx, Score* score, const Selection& sel,
+                                                               const Parenthesis* prototype,
+                                                               std::optional<ParenthesesMode> modeOverride = std::nullopt);
 
     static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 

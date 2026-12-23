@@ -244,6 +244,9 @@ Parenthesis::Parenthesis(const Parenthesis& p)
     m_bracketHookPos = p.m_bracketHookPos;
     m_useSmuflSymbol = p.m_useSmuflSymbol;
     m_syncPair = p.m_syncPair;
+    m_spanStaff = p.m_spanStaff;
+    m_spanStavesAbove = p.m_spanStavesAbove;
+    m_spanStavesBelow = p.m_spanStavesBelow;
     m_followParentColor = p.m_followParentColor;
     m_paletteMode = p.m_paletteMode;
     m_paletteTargetType = p.m_paletteTargetType;
@@ -401,6 +404,12 @@ PropertyValue Parenthesis::getProperty(Pid pid) const
         return useSmuflSymbol();
     case Pid::PARENTHESIS_SYNC_PAIR:
         return syncPair();
+    case Pid::PARENTHESIS_SPAN_STAFF:
+        return spanStaff();
+    case Pid::PARENTHESIS_SPAN_STAVES_ABOVE:
+        return spanStavesAbove();
+    case Pid::PARENTHESIS_SPAN_STAVES_BELOW:
+        return spanStavesBelow();
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();
@@ -448,6 +457,15 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
     case Pid::PARENTHESIS_SYNC_PAIR:
         setSyncPair(v.toBool());
         break;
+    case Pid::PARENTHESIS_SPAN_STAFF:
+        setSpanStaff(v.toBool());
+        break;
+    case Pid::PARENTHESIS_SPAN_STAVES_ABOVE:
+        setSpanStavesAbove(v.toInt());
+        break;
+    case Pid::PARENTHESIS_SPAN_STAVES_BELOW:
+        setSpanStavesBelow(v.toInt());
+        break;
     case Pid::PLAY:
     case Pid::SMALL:
         return false;
@@ -485,6 +503,11 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
     }
     case Pid::PARENTHESIS_SYNC_PAIR:
         return true;
+    case Pid::PARENTHESIS_SPAN_STAFF:
+        return false;
+    case Pid::PARENTHESIS_SPAN_STAVES_ABOVE:
+    case Pid::PARENTHESIS_SPAN_STAVES_BELOW:
+        return 0;
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();

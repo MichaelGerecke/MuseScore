@@ -3556,6 +3556,9 @@ void TRead::read(Parenthesis* p, XmlReader& xml, ReadContext& ctx)
         } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_BOTTOM_EXTENSION)) {
         } else if (TRead::readProperty(p, tag, xml, ctx, Pid::BRACKET_HOOK_POS)) {
         } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_SYNC_PAIR)) {
+        } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_SPAN_STAFF)) {
+        } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_SPAN_STAVES_ABOVE)) {
+        } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_SPAN_STAVES_BELOW)) {
         } else if (tag == "paletteMode") {
             p->setPaletteMode(TConv::fromXml(xml.readAsciiText(), ParenthesesMode::NONE));
         } else if (tag == "paletteTargetType") {

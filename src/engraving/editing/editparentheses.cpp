@@ -487,6 +487,9 @@ bool haveSameSyncedProperties(const Parenthesis* a, const Parenthesis* b)
         || a->propertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL) != b->propertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL)
         || a->topExtension() != b->topExtension()
         || a->bottomExtension() != b->bottomExtension()
+        || a->spanStaff() != b->spanStaff()
+        || a->spanStavesAbove() != b->spanStavesAbove()
+        || a->spanStavesBelow() != b->spanStavesBelow()
         || a->visible() != b->visible()
         || a->autoplace() != b->autoplace()
         || a->offset() != b->offset()
@@ -965,6 +968,301 @@ std::vector<Parenthesis*> snapshotLinkedParens(Parenthesis* paren)
     }
     return result;
 }
+
+struct PartStaffSlice {
+    Part* part = nullptr;
+    staff_idx_t firstStaff = 0;
+    staff_idx_t lastStaff = 0;
+};
+
+struct SliceRangeAnchor {
+    PartStaffSlice slice;
+    Measure* startMeasure = nullptr;
+    Fraction startTick;
+    std::vector<EngravingItem*> startElements;
+    Measure* endMeasure = nullptr;
+    Fraction endTick;
+    std::vector<EngravingItem*> endElements;
+
+    bool empty() const { return startElements.empty(); }
+    bool isSinglePosition() const { return !empty() && startTick == endTick; }
+    bool isMultiPosition() const { return !empty() && startTick < endTick; }
+};
+
+std::vector<PartStaffSlice> partitionSelectionByPart(const Score* score, const Selection& sel)
+{
+    std::vector<PartStaffSlice> slices;
+    if (!score || !sel.isRange()) {
+        return slices;
+    }
+
+    const staff_idx_t endStaff = std::min(sel.staffEnd(), score->nstaves());
+    for (staff_idx_t s = sel.staffStart(); s < endStaff; ++s) {
+        Staff* staff = score->staff(s);
+        Part* part = staff ? staff->part() : nullptr;
+        if (!part) {
+            continue;
+        }
+        if (!slices.empty() && slices.back().part == part && slices.back().lastStaff + 1 == s) {
+            slices.back().lastStaff = s;
+        } else {
+            slices.push_back({ part, s, s });
+        }
+    }
+
+    return slices;
+}
+
+staff_idx_t anchorStaffForElements(const std::vector<EngravingItem*>& elements)
+{
+    staff_idx_t anchor = muse::nidx;
+    for (const EngravingItem* el : elements) {
+        if (!el) {
+            continue;
+        }
+        const staff_idx_t idx = el->vStaffIdx() != muse::nidx ? el->vStaffIdx() : el->staffIdx();
+        if (idx != muse::nidx && (anchor == muse::nidx || idx < anchor)) {
+            anchor = idx;
+        }
+    }
+    return anchor;
+}
+
+std::pair<int, int> spanOffsetsForSlice(const PartStaffSlice& slice, const std::vector<EngravingItem*>& elements)
+{
+    const staff_idx_t anchor = anchorStaffForElements(elements);
+    if (anchor == muse::nidx) {
+        return { 0, 0 };
+    }
+    const int above = (anchor > slice.firstStaff) ? static_cast<int>(anchor - slice.firstStaff) : 0;
+    const int below = (slice.lastStaff > anchor) ? static_cast<int>(slice.lastStaff - anchor) : 0;
+    return { above, below };
+}
+
+SliceRangeAnchor resolveSliceRangeAnchor(const Score* score, const Selection& sel, const PartStaffSlice& slice)
+{
+    SliceRangeAnchor anchor;
+    anchor.slice = slice;
+    if (!score || !sel.isRange() || !sel.startSegment()) {
+        return anchor;
+    }
+
+    const Fraction rangeStart = sel.tickStart();
+    const Fraction rangeEnd = sel.tickEnd();
+    if (rangeStart < Fraction(0, 1) || rangeStart >= rangeEnd) {
+        return anchor;
+    }
+
+    const track_idx_t trackStart = staff2track(slice.firstStaff);
+    const track_idx_t trackEnd = staff2track(slice.lastStaff + 1);
+
+    for (Segment* s = sel.startSegment(); s && s != sel.endSegment(); s = s->next1()) {
+        if (s->tick() < rangeStart) {
+            continue;
+        }
+        if (s->tick() >= rangeEnd) {
+            break;
+        }
+        if (!s->isChordRestType()) {
+            continue;
+        }
+        Measure* m = s->measure();
+        if (!m) {
+            continue;
+        }
+
+        std::vector<EngravingItem*> segItems;
+        for (track_idx_t track = trackStart; track < trackEnd; ++track) {
+            if (!score->selectionFilter().canSelectVoice(track)) {
+                continue;
+            }
+            EngravingItem* e = s->element(track);
+            if (!e || e->isMeasureRepeat()) {
+                continue;
+            }
+            if (e->isChord()) {
+                for (Note* note : toChord(e)->notes()) {
+                    if (note) {
+                        segItems.push_back(note);
+                    }
+                }
+            } else if (e->isRest()) {
+                Rest* rest = toRest(e);
+                if (!rest->isMMRest() && !rest->isGap()) {
+                    segItems.push_back(rest);
+                }
+            }
+        }
+
+        if (segItems.empty()) {
+            continue;
+        }
+
+        std::sort(segItems.begin(), segItems.end(), ParenthesisGroup::elementIsBefore);
+        segItems.erase(std::unique(segItems.begin(), segItems.end()), segItems.end());
+
+        if (anchor.startElements.empty()) {
+            anchor.startMeasure = m;
+            anchor.startTick = s->tick();
+            anchor.startElements = segItems;
+        }
+        anchor.endMeasure = m;
+        anchor.endTick = s->tick();
+        anchor.endElements = std::move(segItems);
+    }
+
+    return anchor;
+}
+
+bool hasMatchingPassageBoundary(const Measure* measure, const std::vector<EngravingItem*>& elements, DirectionH side,
+                                int expectedAbove, int expectedBelow, std::optional<ParenthesisStyle> targetStyle)
+{
+    if (!measure || elements.empty()) {
+        return false;
+    }
+
+    const ParenthesisGroup* group = measure->findParenthesisGroupForItem(elements.front());
+    if (!group || group->elements() != elements) {
+        return false;
+    }
+
+    const Parenthesis* sideParen = (side == DirectionH::LEFT) ? group->leftParen() : group->rightParen();
+    const Parenthesis* otherParen = (side == DirectionH::LEFT) ? group->rightParen() : group->leftParen();
+    if (!sideParen || otherParen || sideParen->generated()) {
+        return false;
+    }
+
+    if (!sideParen->spanStaff()
+        || sideParen->spanStavesAbove() != expectedAbove
+        || sideParen->spanStavesBelow() != expectedBelow) {
+        return false;
+    }
+
+    if (targetStyle.has_value() && sideParen->parenthesisStyle() != *targetStyle) {
+        return false;
+    }
+
+    return true;
+}
+
+Parenthesis* applyPassageBoundary(Measure* measure, const std::vector<EngravingItem*>& elements, DirectionH side,
+                                  int spanAbove, int spanBelow, const Parenthesis* prototype,
+                                  std::optional<ParenthesisStyle> style)
+{
+    if (!measure || elements.empty()) {
+        return nullptr;
+    }
+
+    // Reuse an existing single-sided group on the same elements and side in place
+    const ParenthesisGroup* existing = measure->findParenthesisGroupForItem(elements.front());
+    Parenthesis* existingSide = nullptr;
+    if (existing && existing->elements() == elements) {
+        Parenthesis* candidate = (side == DirectionH::LEFT) ? existing->leftParen() : existing->rightParen();
+        Parenthesis* opposite = (side == DirectionH::LEFT) ? existing->rightParen() : existing->leftParen();
+        if (candidate && !opposite && !candidate->generated()) {
+            existingSide = candidate;
+        }
+    }
+
+    if (existingSide) {
+        const bool wasSpanStaff = existingSide->spanStaff();
+        Parenthesis::ScopedPairSyncGuard guard;
+        if (!wasSpanStaff) {
+            if (existingSide->topExtension() != 0.0_sp) {
+                existingSide->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, 0.0_sp);
+            }
+            if (existingSide->bottomExtension() != 0.0_sp) {
+                existingSide->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, 0.0_sp);
+            }
+            existingSide->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAFF, true);
+        }
+        if (existingSide->spanStavesAbove() != spanAbove) {
+            existingSide->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAVES_ABOVE, spanAbove);
+        }
+        if (existingSide->spanStavesBelow() != spanBelow) {
+            existingSide->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAVES_BELOW, spanBelow);
+        }
+        if (prototype) {
+            applyPrototypeToParenthesis(existingSide, prototype);
+        } else if (style.has_value()) {
+            applyStyleToParenthesis(existingSide, *style);
+        }
+        return existingSide;
+    }
+
+    markNotesHideGeneratedParens(elements);
+    for (EngravingItem* item : elements) {
+        if (item && (item->leftParen() || item->rightParen())) {
+            item->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+        }
+    }
+    EditParentheses::removeElementsFromParenthesisGroup(measure, elements);
+
+    const bool anyVisible = std::any_of(elements.begin(), elements.end(), [](const EngravingItem* el) {
+        return el && el->visible();
+    });
+
+    Parenthesis* paren = Factory::createParenthesis(measure);
+    paren->setTrack(elements.front()->track());
+    paren->setDirection(side);
+    paren->setVisible(anyVisible);
+    paren->setSpanStaff(true);
+    paren->setSpanStavesAbove(spanAbove);
+    paren->setSpanStavesBelow(spanBelow);
+
+    EditParentheses::undoAddParenthesisGroup(measure,
+                                             side == DirectionH::LEFT ? paren : nullptr,
+                                             side == DirectionH::RIGHT ? paren : nullptr,
+                                             elements, /*addToLinked*/ true);
+
+    {
+        Parenthesis::ScopedPairSyncGuard guard;
+        if (prototype) {
+            applyPrototypeToParenthesis(paren, prototype);
+        } else if (style.has_value()) {
+            applyStyleToParenthesis(paren, *style);
+        }
+    }
+
+    return paren;
+}
+
+void clampSpanStavesForLinkedTarget(Parenthesis* paren, const EngravingItem* targetOwner, const EngravingItem* srcOwner,
+                                    const std::vector<EngravingItem*>& targetElements)
+{
+    if (!paren || !paren->spanStaff() || !targetOwner || !targetOwner->isMeasure()) {
+        return;
+    }
+
+    const Score* dstScore = targetOwner->score();
+    const staff_idx_t anchorStaff = anchorStaffForElements(targetElements);
+    if (!dstScore || anchorStaff == muse::nidx || anchorStaff >= dstScore->nstaves()) {
+        return;
+    }
+
+    int maxAbove = 0;
+    int maxBelow = 0;
+    if (targetOwner != srcOwner) {
+        const Staff* anchorSt = dstScore->staff(anchorStaff);
+        const Part* dstPart = anchorSt ? anchorSt->part() : nullptr;
+        if (dstPart) {
+            staff_idx_t partFirst = anchorStaff;
+            staff_idx_t partLast = anchorStaff;
+            for (const Staff* st : dstPart->staves()) {
+                const staff_idx_t si = st ? st->idx() : muse::nidx;
+                if (si != muse::nidx) {
+                    partFirst = std::min(partFirst, si);
+                    partLast = std::max(partLast, si);
+                }
+            }
+            maxAbove = (anchorStaff > partFirst) ? static_cast<int>(anchorStaff - partFirst) : 0;
+            maxBelow = (partLast > anchorStaff) ? static_cast<int>(partLast - anchorStaff) : 0;
+        }
+    }
+
+    paren->setSpanStavesAbove(std::min(paren->spanStavesAbove(), maxAbove));
+    paren->setSpanStavesBelow(std::min(paren->spanStavesBelow(), maxBelow));
+}
 } // namespace
 
 EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(const Parenthesis* paren)
@@ -999,6 +1297,9 @@ EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(con
     state.useSmuflSymbol = paren->useSmuflSymbol();
     state.useSmuflSymbolFlags = paren->propertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL);
     state.syncPair = paren->syncPair();
+    state.spanStaff = paren->spanStaff();
+    state.spanStavesAbove = paren->spanStavesAbove();
+    state.spanStavesBelow = paren->spanStavesBelow();
     return state;
 }
 
@@ -1033,6 +1334,9 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
             linkedParen->setTopExtension(topExtension);
             linkedParen->setBottomExtension(bottomExtension);
             linkedParen->setBracketHookPos(bracketHookPos);
+            linkedParen->setSpanStaff(spanStaff);
+            linkedParen->setSpanStavesAbove(spanStavesAbove);
+            linkedParen->setSpanStavesBelow(spanStavesBelow);
             if (applySyncPair) {
                 linkedParen->setSyncPair(syncPair);
             }
@@ -1070,6 +1374,15 @@ void EditParentheses::ParenthesisState::applyCommonPropertiesTo(Parenthesis* par
     }
     paren->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, topExtension);
     paren->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, bottomExtension);
+    if (paren->spanStaff() != spanStaff) {
+        paren->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAFF, spanStaff);
+    }
+    if (paren->spanStavesAbove() != spanStavesAbove) {
+        paren->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAVES_ABOVE, spanStavesAbove);
+    }
+    if (paren->spanStavesBelow() != spanStavesBelow) {
+        paren->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAVES_BELOW, spanStavesBelow);
+    }
     applyStyledProperty(paren, Pid::PARENTHESIS_USE_SMUFL_SYMBOL, useSmuflSymbol, useSmuflSymbolFlags);
 }
 
@@ -1248,7 +1561,7 @@ std::vector<EngravingItem*> EditParentheses::collectTargetsForPrototype(const Sc
         }
     };
 
-    // Universal prototype: RANGE passage bracketing is not enabled yet (clipboard paste may still target range notes)
+    // Universal prototype: RANGE passage bracketing is routed via applyParenthesisToRange (clipboard paste may still target range notes)
     if (targetType == ElementType::INVALID) {
         if (sel.isRange()) {
             if (allowRangeNotes) {
@@ -1675,8 +1988,118 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
     return result;
 }
 
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToRange(Transaction&, Score* score, const Selection& sel,
+                                                                     const Parenthesis* prototype,
+                                                                     std::optional<ParenthesesMode> modeOverride)
+{
+    std::vector<EngravingItem*> result;
+    if (!score || !prototype || !sel.isRange()) {
+        return result;
+    }
+
+    const ParenthesesMode resolvedMode = prototype->effectiveApplyMode(modeOverride);
+    if (resolvedMode == ParenthesesMode::NONE) {
+        return result;
+    }
+
+    for (const PartStaffSlice& slice : partitionSelectionByPart(score, sel)) {
+        SliceRangeAnchor anchor = resolveSliceRangeAnchor(score, sel, slice);
+        if (anchor.empty()) {
+            continue;
+        }
+
+        if (anchor.isSinglePosition()) {
+            std::vector<EngravingItem*> applied = applyParenthesisToNoteRestItems(anchor.startElements, prototype, resolvedMode);
+            result.insert(result.end(), applied.begin(), applied.end());
+            continue;
+        }
+
+        if (resolvedMode == ParenthesesMode::BOTH || resolvedMode == ParenthesesMode::LEFT) {
+            const auto [spanAbove, spanBelow] = spanOffsetsForSlice(anchor.slice, anchor.startElements);
+            if (Parenthesis* applied = applyPassageBoundary(anchor.startMeasure, anchor.startElements, DirectionH::LEFT,
+                                                            spanAbove, spanBelow, prototype, std::nullopt)) {
+                result.push_back(applied);
+            }
+        }
+        if (resolvedMode == ParenthesesMode::BOTH || resolvedMode == ParenthesesMode::RIGHT) {
+            const auto [spanAbove, spanBelow] = spanOffsetsForSlice(anchor.slice, anchor.endElements);
+            if (Parenthesis* applied = applyPassageBoundary(anchor.endMeasure, anchor.endElements, DirectionH::RIGHT,
+                                                            spanAbove, spanBelow, prototype, std::nullopt)) {
+                result.push_back(applied);
+            }
+        }
+    }
+
+    return result;
+}
+
 void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style)
 {
+    if (score && score->selection().isRange()) {
+        const Selection& sel = score->selection();
+        std::vector<SliceRangeAnchor> anchors;
+        for (const PartStaffSlice& slice : partitionSelectionByPart(score, sel)) {
+            SliceRangeAnchor anchor = resolveSliceRangeAnchor(score, sel, slice);
+            if (!anchor.empty()) {
+                anchors.push_back(std::move(anchor));
+            }
+        }
+        if (anchors.empty()) {
+            return;
+        }
+
+        bool allMatch = true;
+        for (const SliceRangeAnchor& anchor : anchors) {
+            if (anchor.isSinglePosition()) {
+                for (const EngravingItem* el : anchor.startElements) {
+                    if (!itemHasParenthesisPair(el, style)) {
+                        allMatch = false;
+                        break;
+                    }
+                }
+            } else {
+                const auto [startAbove, startBelow] = spanOffsetsForSlice(anchor.slice, anchor.startElements);
+                const auto [endAbove, endBelow] = spanOffsetsForSlice(anchor.slice, anchor.endElements);
+                if (!hasMatchingPassageBoundary(anchor.startMeasure, anchor.startElements, DirectionH::LEFT,
+                                                startAbove, startBelow, style)
+                    || !hasMatchingPassageBoundary(anchor.endMeasure, anchor.endElements, DirectionH::RIGHT,
+                                                   endAbove, endBelow, style)) {
+                    allMatch = false;
+                }
+            }
+            if (!allMatch) {
+                break;
+            }
+        }
+
+        if (allMatch) {
+            for (const SliceRangeAnchor& anchor : anchors) {
+                if (anchor.isSinglePosition()) {
+                    removeParenthesesFromItems(tx, anchor.startElements);
+                } else {
+                    markNotesHideGeneratedParens(anchor.startElements);
+                    removeElementsFromParenthesisGroup(anchor.startMeasure, anchor.startElements);
+                    markNotesHideGeneratedParens(anchor.endElements);
+                    removeElementsFromParenthesisGroup(anchor.endMeasure, anchor.endElements);
+                }
+            }
+        } else {
+            for (const SliceRangeAnchor& anchor : anchors) {
+                if (anchor.isSinglePosition()) {
+                    addParenthesesToItems(tx, anchor.startElements, style);
+                } else {
+                    const auto [startAbove, startBelow] = spanOffsetsForSlice(anchor.slice, anchor.startElements);
+                    const auto [endAbove, endBelow] = spanOffsetsForSlice(anchor.slice, anchor.endElements);
+                    applyPassageBoundary(anchor.startMeasure, anchor.startElements, DirectionH::LEFT,
+                                         startAbove, startBelow, /*prototype*/ nullptr, style);
+                    applyPassageBoundary(anchor.endMeasure, anchor.endElements, DirectionH::RIGHT,
+                                         endAbove, endBelow, /*prototype*/ nullptr, style);
+                }
+            }
+        }
+        return;
+    }
+
     const std::vector<Note*> notes = score->selection().uniqueNotes(muse::nidx, false);
     std::vector<EngravingItem*> items;
     items.reserve(notes.size() + score->selection().elements().size());
@@ -2091,6 +2514,7 @@ void EditParentheses::undoAddParenthesisGroup(EngravingItem* owner, Parenthesis*
             linkedLeft->setOwnershipParent(target.owner);
             linkedLeft->setTrack(linkedTrack);
             linkedLeft->setVisible(linkedAnyVisible);
+            clampSpanStavesForLinkedTarget(linkedLeft, target.owner, owner, target.elements);
         }
 
         Parenthesis* linkedRight = cloneLinkedParen(rightParen);
@@ -2099,6 +2523,7 @@ void EditParentheses::undoAddParenthesisGroup(EngravingItem* owner, Parenthesis*
             linkedRight->setOwnershipParent(target.owner);
             linkedRight->setTrack(linkedTrack);
             linkedRight->setVisible(linkedAnyVisible);
+            clampSpanStavesForLinkedTarget(linkedRight, target.owner, owner, target.elements);
         }
 
         doAddParenthesisGroup(target.owner, std::move(target.elements), linkedLeft, linkedRight);
