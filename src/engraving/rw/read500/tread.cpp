@@ -3861,12 +3861,9 @@ void TRead::readNoteParenGroup(Chord* ch, XmlReader& e, ReadContext& ctx)
         }
     }
 
-    if (!leftParen) {
+    if (!leftParen && !rightParen) {
         leftParen = Factory::createParenthesis(ch);
         leftParen->setTrack(ctx.track());
-    }
-
-    if (!rightParen) {
         rightParen = Factory::createParenthesis(ch);
         rightParen->setDirection(DirectionH::RIGHT);
         rightParen->setTrack(ctx.track());

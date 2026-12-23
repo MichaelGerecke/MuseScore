@@ -1163,8 +1163,12 @@ void TWrite::write(const Chord* item, XmlWriter& xml, WriteContext& ctx)
     for (const NoteParenthesisInfo* parenPair : item->noteParentheses()) {
         xml.startElement("NoteParenGroup");
 
-        write(parenPair->leftParen(), xml, ctx);
-        write(parenPair->rightParen(), xml, ctx);
+        if (parenPair->leftParen()) {
+            write(parenPair->leftParen(), xml, ctx);
+        }
+        if (parenPair->rightParen()) {
+            write(parenPair->rightParen(), xml, ctx);
+        }
 
         xml.startElement("Notes");
         for (const Note* note : parenPair->notes()) {

@@ -479,6 +479,10 @@ UndoableTransaction::ChangesInfo UndoableTransaction::changesInfo(bool undo) con
             result.changedStyleIdSet.insert(styleIds.cbegin(), styleIds.cend());
         } else if (type == CommandType::TextEdit) {
             result.isTextEditing |= static_cast<const TextEditUndoableCommand*>(command)->cursor().editing();
+        } else if (type == CommandType::AddNoteParenthesesInfo
+                   || type == CommandType::RemoveNoteParenthesesInfo
+                   || type == CommandType::RemoveSingleNoteParentheses) {
+            result.changedPropertyIdSet.insert(Pid::HAS_PARENTHESES);
         }
 
         if (undo) {

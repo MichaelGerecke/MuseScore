@@ -4055,10 +4055,10 @@ void Note::setParenthesesMode(const ParenthesesMode& v, bool addToLinked, bool g
 
     const NoteParenthesisInfo* noteParenInfo = parenthesisInfo();
 
-    Parenthesis* leftParen = noteParenInfo ? noteParenInfo->leftParen() : nullptr;
+    Parenthesis* paren = noteParenInfo ? noteParenInfo->anyParen() : nullptr;
 
-    const bool hasGeneratedParen = leftParen && leftParen->generated();
-    const bool hasUserParen = leftParen && !leftParen->generated();
+    const bool hasGeneratedParen = paren && paren->generated();
+    const bool hasUserParen = paren && !paren->generated();
 
     bool hasParen = v == ParenthesesMode::BOTH;
 

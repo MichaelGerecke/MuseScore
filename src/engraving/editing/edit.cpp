@@ -1707,19 +1707,9 @@ void Score::deleteItem(EngravingItem* el)
     break;
     case ElementType::PARENTHESIS: {
         Parenthesis* paren = toParenthesis(el);
-        // Use EditChord::removeChordParentheses when parent is a chord
-        if (el->parent() && el->parent()->isChord()) {
-            Chord* chord = toChord(el->parent());
-            NoteParenthesisInfo* parenInfo = chord->findNoteParenthesisInfo(paren);
-            IF_ASSERT_FAILED(parenInfo) {
-                LOGD() << "deleteItem: This parenthesis does not belong to this chord";
-                return;
-            }
-            for (Note* note : parenInfo->notes()) {
-                note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-                note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
-            }
-            EditChord::removeChordParentheses(chord, parenInfo->notes());
+        EngravingItem* owner = el->ownershipParentItem();
+        if (owner && owner->isChord() && toChord(owner)->findNoteParenthesisInfo(paren)) {
+            EditChord::removeSingleChordParenthesis(toChord(owner), paren);
         } else {
             undoRemoveElement(el);
         }

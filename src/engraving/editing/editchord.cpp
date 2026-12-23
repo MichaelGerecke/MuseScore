@@ -160,6 +160,7 @@ void EditChord::removeChordParentheses(Chord* chord, std::vector<Note*> notes, b
             const std::vector<Note*> notesList = curParenInfo->notes();
             Parenthesis* leftParen = curParenInfo->leftParen();
             Parenthesis* rightParen = curParenInfo->rightParen();
+            Parenthesis* parenKey = curParenInfo->anyParen();
             auto notePos = std::find(notesList.begin(), notesList.end(), note);
 
             if (notePos != notesList.end() && std::next(notePos) != notesList.end() && notePos != notesList.begin()) {
@@ -170,17 +171,98 @@ void EditChord::removeChordParentheses(Chord* chord, std::vector<Note*> notes, b
                     if (curParenInfo->notes().size() == 1) {
                         undoClearParenthesisGroup(chord, { noteToRemove }, leftParen, rightParen, addToLinked);
                     } else {
-                        undoRemoveParenthesesFromNote(chord, noteToRemove, leftParen, addToLinked);
+                        undoRemoveParenthesesFromNote(chord, noteToRemove, parenKey, addToLinked);
                     }
                 }
 
                 undoAddParenthesesToNotes(chord, newNoteGroup, addToLinked, generated);
+                // Preserve single-sided state on the newly split lower group
+                if (!leftParen || !rightParen) {
+                    const NoteParenthesisInfo* splitInfo = newNoteGroup.front()->parenthesisInfo();
+                    Parenthesis* sideToRemove = splitInfo ? (!leftParen ? splitInfo->leftParen() : splitInfo->rightParen()) : nullptr;
+                    if (sideToRemove) {
+                        removeSingleChordParenthesis(chord, sideToRemove, addToLinked);
+                    }
+                }
             }
             if (curParenInfo->notes().size() == 1) {
                 undoClearParenthesisGroup(chord, { note }, leftParen, rightParen, addToLinked);
             } else {
-                undoRemoveParenthesesFromNote(chord, note, leftParen, addToLinked);
+                undoRemoveParenthesesFromNote(chord, note, parenKey, addToLinked);
             }
+        }
+    }
+}
+
+void EditChord::removeSingleChordParenthesis(Chord* chord, Parenthesis* paren, bool removeFromLinked)
+{
+    IF_ASSERT_FAILED(chord && paren) {
+        return;
+    }
+
+    NoteParenthesisInfo* parenInfo = chord->findNoteParenthesisInfo(paren);
+    IF_ASSERT_FAILED(parenInfo) {
+        LOGD() << "removeSingleChordParenthesis: This parenthesis does not belong to this chord";
+        return;
+    }
+
+    Parenthesis* otherParen = (paren == parenInfo->leftParen()) ? parenInfo->rightParen() : parenInfo->leftParen();
+    if (!otherParen) {
+        // Removing the last remaining parenthesis dissolves the note group
+        for (Note* note : parenInfo->notes()) {
+            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
+            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+        }
+        removeChordParentheses(chord, parenInfo->notes(), removeFromLinked, paren->generated());
+        return;
+    }
+
+    auto removeOne = [](Chord* targetChord, NoteParenthesisInfo* targetInfo, Parenthesis* targetParen) {
+        if (targetParen->generated()) {
+            if (targetParen->selected() && targetChord->score()) {
+                targetChord->score()->deselect(targetParen);
+            }
+            if (targetParen == targetInfo->leftParen()) {
+                targetInfo->setLeftParen(nullptr);
+            } else if (targetParen == targetInfo->rightParen()) {
+                targetInfo->setRightParen(nullptr);
+            }
+            // Move to dummy instead of deleting because PropertiesPanel may still reference it
+            targetParen->moveToDummy();
+            targetChord->triggerLayout();
+        } else {
+            targetChord->score()->undo(new RemoveSingleChordParenthesis(targetChord, targetInfo, targetParen));
+        }
+    };
+
+    if (!removeFromLinked) {
+        removeOne(chord, parenInfo, paren);
+        return;
+    }
+
+    for (EngravingObject* linkedObject : chord->linkList()) {
+        if (linkedObject == chord) {
+            removeOne(chord, parenInfo, paren);
+            continue;
+        }
+
+        Chord* linkedChord = toChord(linkedObject);
+        Staff* linkedStaff = linkedChord->staff();
+        Parenthesis* linkedParen = toParenthesis(paren->findLinkedInStaff(linkedStaff));
+        if (!linkedParen) {
+            continue;
+        }
+
+        NoteParenthesisInfo* linkedInfo = linkedChord->findNoteParenthesisInfo(linkedParen);
+        if (!linkedInfo) {
+            continue;
+        }
+
+        Parenthesis* linkedOther = (linkedParen == linkedInfo->leftParen()) ? linkedInfo->rightParen() : linkedInfo->leftParen();
+        if (linkedOther) {
+            removeOne(linkedChord, linkedInfo, linkedParen);
+        } else {
+            doRemoveAllNoteParentheses(linkedChord, linkedParen);
         }
     }
 }
@@ -238,23 +320,27 @@ void EditChord::undoAddParenthesesToNotes(Chord* chord, std::vector<Note*> notes
     }
 }
 
-void EditChord::undoRemoveParenthesesFromNote(Chord* chord, Note* note, Parenthesis* leftParen, bool removeFromLinked)
+void EditChord::undoRemoveParenthesesFromNote(Chord* chord, Note* note, Parenthesis* parenKey, bool removeFromLinked)
 {
+    if (!parenKey) {
+        return;
+    }
+
     if (!removeFromLinked) {
-        doRemoveSingleNoteParenthesis(chord, note, leftParen);
+        doRemoveSingleNoteParenthesis(chord, note, parenKey);
         return;
     }
 
     for (EngravingObject* linkedObject : chord->linkList()) {
         if (linkedObject == chord) {
-            doRemoveSingleNoteParenthesis(chord, note, leftParen);
+            doRemoveSingleNoteParenthesis(chord, note, parenKey);
             continue;
         }
 
         Chord* linkedChord = toChord(linkedObject);
         Staff* linkedStaff = linkedChord->staff();
-        Parenthesis* linkedLeftParen = toParenthesis(leftParen->findLinkedInStaff(linkedStaff));
-        if (!linkedLeftParen) {
+        Parenthesis* linkedParenKey = toParenthesis(parenKey->findLinkedInStaff(linkedStaff));
+        if (!linkedParenKey) {
             continue;
         }
 
@@ -265,7 +351,7 @@ void EditChord::undoRemoveParenthesesFromNote(Chord* chord, Note* note, Parenthe
 
         const NoteParenthesisInfo* noteParenInfo = linkedChord->findNoteParenthesisInfo(linkedNote);
         if (noteParenInfo) {
-            doRemoveSingleNoteParenthesis(linkedChord, linkedNote, linkedLeftParen);
+            doRemoveSingleNoteParenthesis(linkedChord, linkedNote, linkedParenKey);
         }
     }
 }
@@ -273,23 +359,29 @@ void EditChord::undoRemoveParenthesesFromNote(Chord* chord, Note* note, Parenthe
 void EditChord::undoClearParenthesisGroup(Chord* chord, std::vector<Note*> notes, Parenthesis* leftParen, Parenthesis* rightParen,
                                           bool removeFromLinked)
 {
+    Parenthesis* parenKey = leftParen ? leftParen : rightParen;
+    if (!parenKey) {
+        return;
+    }
+
     if (!removeFromLinked) {
-        doRemoveAllNoteParentheses(chord, leftParen);
+        doRemoveAllNoteParentheses(chord, parenKey);
         return;
     }
 
     for (EngravingObject* linkedObject : chord->linkList()) {
         if (linkedObject == chord) {
-            doRemoveAllNoteParentheses(chord, leftParen);
+            doRemoveAllNoteParentheses(chord, parenKey);
             continue;
         }
 
         Chord* linkedChord = toChord(linkedObject);
         Staff* linkedStaff = linkedChord->staff();
-        Parenthesis* linkedLeftParen = toParenthesis(leftParen->findLinkedInStaff(linkedStaff));
-        Parenthesis* linkedRightParen = toParenthesis(rightParen->findLinkedInStaff(linkedStaff));
+        Parenthesis* linkedLeftParen = leftParen ? toParenthesis(leftParen->findLinkedInStaff(linkedStaff)) : nullptr;
+        Parenthesis* linkedRightParen = rightParen ? toParenthesis(rightParen->findLinkedInStaff(linkedStaff)) : nullptr;
+        Parenthesis* linkedParenKey = linkedLeftParen ? linkedLeftParen : linkedRightParen;
 
-        if (!linkedLeftParen && !linkedRightParen) {
+        if (!linkedParenKey) {
             continue;
         }
 
@@ -303,14 +395,15 @@ void EditChord::undoClearParenthesisGroup(Chord* chord, std::vector<Note*> notes
             linkedNotes.push_back(linkedNote);
         }
 
-        doRemoveAllNoteParentheses(linkedChord, linkedLeftParen);
+        doRemoveAllNoteParentheses(linkedChord, linkedParenKey);
     }
 }
 
 void EditChord::doAddNoteParentheses(Chord* chord, std::vector<Note*> notes, Parenthesis* leftParen, Parenthesis* rightParen)
 {
     NoteParenthesisInfo* parenInfo = new NoteParenthesisInfo(leftParen, rightParen, notes);
-    if (leftParen->generated()) {
+    Parenthesis* parenKey = parenInfo->anyParen();
+    if (parenKey && parenKey->generated()) {
         chord->addNoteParenthesisInfo(parenInfo);
     } else {
         Score* score = chord->score();
@@ -318,22 +411,28 @@ void EditChord::doAddNoteParentheses(Chord* chord, std::vector<Note*> notes, Par
     }
 }
 
-void EditChord::doRemoveSingleNoteParenthesis(Chord* chord, Note* note, Parenthesis* leftParen)
+void EditChord::doRemoveSingleNoteParenthesis(Chord* chord, Note* note, Parenthesis* parenKey)
 {
-    if (leftParen->generated()) {
-        chord->removeNoteFromParenthesisInfo(note, leftParen);
+    if (!parenKey) {
+        return;
+    }
+    if (parenKey->generated()) {
+        chord->removeNoteFromParenthesisInfo(note, parenKey);
 
         chord->triggerLayout();
     } else {
         Score* score = chord->score();
-        score->undo(new RemoveSingleNoteParentheses(chord, note, leftParen));
+        score->undo(new RemoveSingleNoteParentheses(chord, note, parenKey));
     }
 }
 
-void EditChord::doRemoveAllNoteParentheses(Chord* chord, Parenthesis* leftParen)
+void EditChord::doRemoveAllNoteParentheses(Chord* chord, Parenthesis* parenKey)
 {
-    if (leftParen->generated()) {
-        const NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(leftParen);
+    if (!parenKey) {
+        return;
+    }
+    if (parenKey->generated()) {
+        const NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(parenKey);
 
         chord->removeNoteParenthesisInfo(noteParenInfo);
         //! HACK: don't delete as it may still be used in PropertiesPanel - see Score::doUndoRemoveElement
@@ -342,7 +441,7 @@ void EditChord::doRemoveAllNoteParentheses(Chord* chord, Parenthesis* leftParen)
         chord->triggerLayout();
     } else {
         Score* score = chord->score();
-        NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(leftParen);
+        NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(parenKey);
 
         score->undo(new RemoveNoteParenthesisInfo(chord, noteParenInfo));
     }
@@ -470,4 +569,43 @@ void RemoveSingleNoteParentheses::undo()
     m_chord->addNoteToParenthesisInfo(m_note, m_paren);
 
     m_chord->triggerLayout();
+}
+
+RemoveSingleChordParenthesis::RemoveSingleChordParenthesis(Chord* chord, NoteParenthesisInfo* parenInfo, Parenthesis* paren)
+    : m_chord(chord), m_parenInfo(parenInfo), m_paren(paren), m_direction(paren ? paren->direction() : DirectionH::LEFT)
+{
+}
+
+void RemoveSingleChordParenthesis::redo()
+{
+    if (m_direction == DirectionH::LEFT) {
+        m_parenInfo->setLeftParen(nullptr);
+    } else {
+        m_parenInfo->setRightParen(nullptr);
+    }
+
+    if (m_paren && m_paren->selected() && m_chord->score()) {
+        m_chord->score()->deselect(m_paren);
+    }
+
+    m_chord->triggerLayout();
+}
+
+void RemoveSingleChordParenthesis::undo()
+{
+    if (m_direction == DirectionH::LEFT) {
+        m_parenInfo->setLeftParen(m_paren);
+    } else {
+        m_parenInfo->setRightParen(m_paren);
+    }
+
+    m_chord->triggerLayout();
+}
+
+void RemoveSingleChordParenthesis::cleanup(bool wasDone)
+{
+    if (wasDone) {
+        delete m_paren;
+        m_paren = nullptr;
+    }
 }

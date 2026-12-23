@@ -1358,8 +1358,12 @@ std::unordered_set<EngravingItem*> collectElementsAnchoredToNote(const Note* not
     }
     const NoteParenthesisInfo* noteParenInfo = note->parenthesisInfo();
     if (noteParenInfo && noteParenInfo->notes().size()) {
-        elems.emplace(noteParenInfo->leftParen());
-        elems.emplace(noteParenInfo->rightParen());
+        if (noteParenInfo->leftParen()) {
+            elems.emplace(noteParenInfo->leftParen());
+        }
+        if (noteParenInfo->rightParen()) {
+            elems.emplace(noteParenInfo->rightParen());
+        }
     }
     return elems;
 }

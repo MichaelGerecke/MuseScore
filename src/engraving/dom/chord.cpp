@@ -397,16 +397,22 @@ Chord::Chord(const Chord& c, bool link)
 
     if (!c.noteParentheses().empty()) {
         for (const NoteParenthesisInfo* info : c.noteParentheses()) {
-            Parenthesis* newLeftParen = toParenthesis(info->leftParen()->clone());
-            newLeftParen->setOwnershipParent(this);
-            Parenthesis* newRightParen = toParenthesis(info->rightParen()->clone());
-            newRightParen->setOwnershipParent(this);
-
-            if (link && !info->leftParen()->generated()) {
-                score()->undo(new Link(newLeftParen, info->leftParen()));
+            Parenthesis* newLeftParen = nullptr;
+            if (info->leftParen()) {
+                newLeftParen = toParenthesis(info->leftParen()->clone());
+                newLeftParen->setOwnershipParent(this);
+                if (link && !info->leftParen()->generated()) {
+                    score()->undo(new Link(newLeftParen, info->leftParen()));
+                }
             }
-            if (link && !info->rightParen()->generated()) {
-                score()->undo(new Link(newRightParen, info->rightParen()));
+
+            Parenthesis* newRightParen = nullptr;
+            if (info->rightParen()) {
+                newRightParen = toParenthesis(info->rightParen()->clone());
+                newRightParen->setOwnershipParent(this);
+                if (link && !info->rightParen()->generated()) {
+                    score()->undo(new Link(newRightParen, info->rightParen()));
+                }
             }
 
             std::vector<Note*> newNotes;
@@ -435,6 +441,14 @@ void Chord::undoUnlink()
     }
     for (Articulation* a : m_articulations) {
         a->undoUnlink();
+    }
+    for (NoteParenthesisInfo* info : m_noteParens) {
+        if (info->leftParen()) {
+            info->leftParen()->undoUnlink();
+        }
+        if (info->rightParen()) {
+            info->rightParen()->undoUnlink();
+        }
     }
 /*      if (_glissando)
             _glissando->undoUnlink(); */
@@ -995,6 +1009,14 @@ void Chord::setScore(Score* s)
 {
     ChordRest::setScore(s);
     processSiblings([s](EngravingItem* e) { e->setScore(s); }, true);
+    for (NoteParenthesisInfo* info : m_noteParens) {
+        if (info->leftParen()) {
+            info->leftParen()->setScore(s);
+        }
+        if (info->rightParen()) {
+            info->rightParen()->setScore(s);
+        }
+    }
 }
 
 Fraction Chord::endTickIncludingTied() const
@@ -1294,8 +1316,12 @@ void Chord::scanElements(std::function<void(EngravingItem*)> func)
     }
 
     for (auto& p : m_noteParens) {
-        p->leftParen()->scanElements(func);
-        p->rightParen()->scanElements(func);
+        if (p->leftParen()) {
+            p->leftParen()->scanElements(func);
+        }
+        if (p->rightParen()) {
+            p->rightParen()->scanElements(func);
+        }
     }
     ChordRest::scanElements(func);
 }

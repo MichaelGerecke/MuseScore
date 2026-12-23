@@ -122,6 +122,9 @@ struct NoteParenthesisInfo {
     ~NoteParenthesisInfo();
     Parenthesis* leftParen() const { return m_leftParen; }
     Parenthesis* rightParen() const { return m_rightParen; }
+    Parenthesis* anyParen() const { return m_leftParen ? m_leftParen : m_rightParen; }
+    void setLeftParen(Parenthesis* paren) { m_leftParen = paren; }
+    void setRightParen(Parenthesis* paren) { m_rightParen = paren; }
     const std::vector<Note*>& notes() const { return m_notes; }
 
     void insertNote(Note* note);

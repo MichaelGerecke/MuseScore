@@ -3742,8 +3742,8 @@ void ChordLayout::createParenGroups(Chord* chord)
 
     for (Note* note : chord->notes()) {
         const NoteParenthesisInfo* noteParenInfo = note->parenthesisInfo();
-        const Parenthesis* leftParen = noteParenInfo ? noteParenInfo->leftParen() : nullptr;
-        bool parenGenerated = leftParen && leftParen->generated();
+        const Parenthesis* paren = noteParenInfo ? noteParenInfo->anyParen() : nullptr;
+        bool parenGenerated = paren && paren->generated();
 
         if (note->ldata()->hasGeneratedParens()) {
             if (noteParenInfo) {

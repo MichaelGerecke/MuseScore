@@ -513,8 +513,12 @@ RectF GuitarDiveLayout::getNoteAndParenthesesShape(const Note* note)
     const Parenthesis* leftParen = parenInfo->leftParen();
     const Parenthesis* rightParen = parenInfo->rightParen();
 
-    noteBbox.unite(leftParen->ldata()->bbox().translated(leftParen->pos() - note->pos()));
-    noteBbox.unite(rightParen->ldata()->bbox().translated(rightParen->pos() - note->pos()));
+    if (leftParen) {
+        noteBbox.unite(leftParen->ldata()->bbox().translated(leftParen->pos() - note->pos()));
+    }
+    if (rightParen) {
+        noteBbox.unite(rightParen->ldata()->bbox().translated(rightParen->pos() - note->pos()));
+    }
 
     return noteBbox;
 }
