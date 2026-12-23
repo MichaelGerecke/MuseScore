@@ -1068,11 +1068,11 @@ EngravingItem* FretDiagram::drop(Transaction&, EditData& data)
 
 void FretDiagram::scanElements(std::function<void(EngravingItem*)> func)
 {
-    func(this);
+    EngravingItem::scanElements(func);
 
     // don't display harmony in palette
     if (m_harmony && !score()->isPaletteScore()) {
-        func(m_harmony);
+        m_harmony->scanElements(func);
     }
 }
 

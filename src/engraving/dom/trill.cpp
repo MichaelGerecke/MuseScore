@@ -130,7 +130,7 @@ void TrillSegment::rebaseAnchors(EditData& ed, Grip grip)
 
 void TrillSegment::scanElements(std::function<void(EngravingItem*)> func)
 {
-    func(this);
+    LineSegment::scanElements(func);
     if (isSingleType() || isBeginType()) {
         Accidental* a = trill()->accidental();
         if (a) {

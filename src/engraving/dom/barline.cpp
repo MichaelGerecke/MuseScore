@@ -715,7 +715,7 @@ void BarLine::endDragGrip(EditData& ed)
 
 void BarLine::scanElements(std::function<void(EngravingItem*)> func)
 {
-    func(this);
+    EngravingItem::scanElements(func);
     for (EngravingItem* e : m_el) {
         e->scanElements(func);
     }

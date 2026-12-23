@@ -3027,17 +3027,25 @@ const RectF& EngravingItem::LayoutData::bbox(LD_ACCESS mode) const
 
 Shape EngravingItem::LayoutData::shape(LD_ACCESS mode) const
 {
-    //! NOTE Temporary disabled CHECK - a lot of messages
-    Shape sh = m_shape.value(LD_ACCESS::MAYBE_NOTINITED);
+    // Ensure elements that lazily populate m_shape in the switch below also include attached parentheses
+    auto addParensToShape = [this](Shape s) -> Shape {
+        if (m_item->isChord()) {
+            // Chord parentheses are already added in ChordLayout::fillShape
+            return s;
+        }
+        const Parenthesis* leftParen = m_item->leftParen();
+        if (leftParen && leftParen->addToSkyline()) {
+            s.add(leftParen->ldata()->shape().translated(leftParen->pos()));
+        }
+        const Parenthesis* rightParen = m_item->rightParen();
+        if (rightParen && rightParen->addToSkyline()) {
+            s.add(rightParen->ldata()->shape().translated(rightParen->pos()));
+        }
+        return s;
+    };
 
-    const Parenthesis* leftParen = m_item->leftParen();
-    if (leftParen && leftParen->addToSkyline()) {
-        sh.add(leftParen->ldata()->shape().translated(leftParen->pos()));
-    }
-    const Parenthesis* rightParen = m_item->rightParen();
-    if (rightParen && rightParen->addToSkyline()) {
-        sh.add(rightParen->ldata()->shape().translated(rightParen->pos()));
-    }
+    //! NOTE Temporary disabled CHECK - a lot of messages
+    Shape sh = addParensToShape(m_shape.value(LD_ACCESS::MAYBE_NOTINITED));
 
     //! NOTE Temporary
     //! Reimplementation: done
@@ -3073,21 +3081,21 @@ Shape EngravingItem::LayoutData::shape(LD_ACCESS mode) const
                 ChordRest::LayoutData* ldata = static_cast<ChordRest::LayoutData*>(const_cast<LayoutData*>(this));
                 ChordLayout::checkAndFillShape(toChordRest(m_item), ldata, ctx.conf());
             }
-            return m_shape.value(LD_ACCESS::CHECK);
+            return addParensToShape(m_shape.value(LD_ACCESS::CHECK));
         } break;
         case ElementType::GUITAR_BEND_SEGMENT: {
             //! NOTE Temporary fix
             //! We can remove it the moment we figure out the layout order of the elements
             TLayout::fillGuitarBendSegmentShape(toGuitarBendSegment(m_item),
                                                 static_cast<GuitarBendSegment::LayoutData*>(const_cast<LayoutData*>(this)));
-            return m_shape.value(LD_ACCESS::CHECK);
+            return addParensToShape(m_shape.value(LD_ACCESS::CHECK));
         } break;
         case ElementType::HAIRPIN_SEGMENT: {
             //! To be removed when we're confident enough...
             IF_ASSERT_FAILED(m_shape.has_value()) {
                 const_cast<LayoutData*>(this)->setShape(TLayout::recalculateTextLineBaseSegmentShape(toHairpinSegment(m_item)));
             }
-            return m_shape.value(LD_ACCESS::CHECK);
+            return addParensToShape(m_shape.value(LD_ACCESS::CHECK));
         } break;
         case ElementType::TRILL_SEGMENT: {
             //! NOTE Temporary fix
@@ -3096,13 +3104,13 @@ Shape EngravingItem::LayoutData::shape(LD_ACCESS mode) const
             TLayout::fillTrillSegmentShape(toTrillSegment(m_item),
                                            static_cast<HairpinSegment::LayoutData*>(const_cast<LayoutData*>(this)),
                                            ctx.conf());
-            return m_shape.value(LD_ACCESS::CHECK);
+            return addParensToShape(m_shape.value(LD_ACCESS::CHECK));
         } break;
         case ElementType::TUPLET: {
             //! NOTE Temporary fix
             //! We can remove it the moment we figure out the layout order of the elements
             TLayout::fillTupletShape(toTuplet(m_item), static_cast<Tuplet::LayoutData*>(const_cast<LayoutData*>(this)));
-            return m_shape.value(LD_ACCESS::CHECK);
+            return addParensToShape(m_shape.value(LD_ACCESS::CHECK));
         } break;
         default:
             break;

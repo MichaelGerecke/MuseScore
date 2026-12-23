@@ -413,10 +413,10 @@ void Rest::scanElements(std::function<void(EngravingItem*)> func)
         func(this);
     }
     if (leftParen()) {
-        func(leftParen());
+        leftParen()->scanElements(func);
     }
     if (rightParen()) {
-        func(rightParen());
+        rightParen()->scanElements(func);
     }
 }
 

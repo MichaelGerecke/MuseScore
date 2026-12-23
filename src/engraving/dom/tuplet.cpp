@@ -345,7 +345,7 @@ void Tuplet::scanElements(std::function<void(EngravingItem*)> func)
         m_number->scanElements(func);
     }
 
-    func(this);
+    EngravingItem::scanElements(func);
 }
 
 //---------------------------------------------------------
@@ -380,7 +380,10 @@ void Tuplet::add(EngravingItem* e)
         }
     }
     break;
-
+    case ElementType::PARENTHESIS:
+        e->setOwnershipParent(this);
+        EngravingItem::add(e);
+        break;
     default:
         LOGD("Tuplet::add() unknown element");
         return;
@@ -413,6 +416,10 @@ void Tuplet::remove(EngravingItem* e)
         }
     }
     break;
+    case ElementType::PARENTHESIS:
+        EngravingItem::remove(e);
+        e->removed();
+        break;
     default:
         LOGD("Tuplet::remove: unknown element");
         break;

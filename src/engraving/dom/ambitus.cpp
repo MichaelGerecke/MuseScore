@@ -224,7 +224,7 @@ void Ambitus::setBottomTpc(int val, bool applyLogic)
 
 void Ambitus::scanElements(std::function<void(EngravingItem*)> func)
 {
-    func(this);
+    EngravingItem::scanElements(func);
     if (m_topAccidental->accidentalType() != AccidentalType::NONE) {
         func(m_topAccidental);
     }

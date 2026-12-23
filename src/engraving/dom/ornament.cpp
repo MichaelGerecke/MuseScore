@@ -121,7 +121,7 @@ void Ornament::setTrack(track_idx_t val)
 
 void Ornament::scanElements(std::function<void(EngravingItem*)> func)
 {
-    func(this);
+    Articulation::scanElements(func);
     for (Accidental* accidental : m_accidentalsAboveAndBelow) {
         if (accidental) {
             func(accidental);
