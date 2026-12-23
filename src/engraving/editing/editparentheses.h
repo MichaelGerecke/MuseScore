@@ -28,6 +28,7 @@
 #include "../types/types.h"
 
 namespace mu::engraving {
+class Articulation;
 class Chord;
 class EngravingItem;
 class Note;
@@ -43,7 +44,9 @@ public:
     struct ParenthesisState {
         bool exists = false;
         bool visible = true;
+        bool autoplace = true;
         PointF offset;
+        Color color;
 
         static ParenthesisState capture(const Parenthesis* paren);
         void applyPropertiesTo(Parenthesis* paren) const;
@@ -63,11 +66,18 @@ public:
 
     static void toggleParentheses(Transaction& tx, Score* score);
 
+    static void addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items);
+    static void removeParenthesesFromItems(Transaction& tx, const std::vector<EngravingItem*>& items);
+
     static void addParenthesesToNotes(Transaction& tx, const std::vector<Note*>& notes);
     static void addParenthesesToNotes(Transaction& tx, Score* score);
     static void removeParenthesesFromNotes(Transaction& tx, const std::vector<Note*>& notes);
     static void removeParenthesesFromNotes(Transaction& tx, Score* score);
     static void toggleParenthesesOnNotes(Transaction& tx, Score* score);
+
+    static void addParenthesesToArticulations(Transaction& tx, const std::vector<Articulation*>& articulations);
+    static void removeParenthesesFromArticulations(Transaction& tx, const std::vector<Articulation*>& articulations);
+    static void toggleParenthesesOnArticulations(Transaction& tx, const std::vector<Articulation*>& articulations);
 
     static void addParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked = true,
                                     bool generated = false);
@@ -76,7 +86,7 @@ public:
     static void removeSingleGroupParenthesis(EngravingItem* owner, Parenthesis* paren, bool removeFromLinked = true);
 
 private:
-    static void toggleParenthesesOnItem(Transaction& tx, EngravingItem* el);
+    static void addParenthesesToItem(EngravingItem* el);
 
     static void undoAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked, bool generated);
     static void undoRemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* parenKey,

@@ -310,6 +310,7 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
         EditParentheses::ParenthesisPairState state;
     };
     std::vector<std::pair<const Parenthesis*, ParenGroup> > parenEntries;
+    std::vector<std::pair<const Chord*, Chord*> > createdChords;
 
     for (Note* n : notes) {
         if (n->isGrace() || n->incomingPartialTie() || n->outgoingPartialTie()) {
@@ -349,6 +350,9 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
         Chord* newChord = newNote->chord();
 
         newChord->updateArticulations(sourceChord->articulationSymbolIds());
+        if (!addFlag) {
+            createdChords.emplace_back(sourceChord, newChord);
+        }
 
         const TremoloSingleChord* oldTsc = sourceChord->tremoloSingleChord();
         if (!newChord->tremoloSingleChord() && oldTsc) {
@@ -394,6 +398,39 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
         group.notes = std::move(notesForParen);
         group.state = EditParentheses::ParenthesisPairState::capture(parenInfo);
         parenEntries.emplace_back(anyParen, std::move(group));
+    }
+
+    // Recreate articulation parenthesis groups on newly repeated chords
+    for (const auto& [sourceChord, newChord] : createdChords) {
+        const ParenthesisGroupList* srcGroups = sourceChord->parenthesisGroups();
+        if (!srcGroups) {
+            continue;
+        }
+        for (const ParenthesisGroup* srcGroup : *srcGroups) {
+            if (!srcGroup || !srcGroup->anyParen()) {
+                continue;
+            }
+            std::vector<EngravingItem*> dstElements;
+            for (const EngravingItem* srcEl : srcGroup->elements()) {
+                if (!srcEl || !srcEl->isArticulationFamily()) {
+                    continue;
+                }
+                const SymId sym = toArticulation(srcEl)->symId();
+                for (Articulation* dstArtic : newChord->articulations()) {
+                    if (dstArtic->symId() == sym && !muse::contains(dstElements, static_cast<EngravingItem*>(dstArtic))) {
+                        dstElements.push_back(dstArtic);
+                        break;
+                    }
+                }
+            }
+            if (dstElements.empty()) {
+                continue;
+            }
+
+            const auto state = EditParentheses::ParenthesisPairState::capture(srcGroup);
+            EditParentheses::addParenthesisGroup(newChord, dstElements, /*addToLinked*/ true, state.generated);
+            EditParentheses::applyPairStateToParenthesisGroup(newChord, newChord->findParenthesisGroupForItem(dstElements.front()), state);
+        }
     }
 
     for (auto& [paren, group] : parenEntries) {

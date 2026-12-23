@@ -65,6 +65,7 @@
 #include "../dom/noteline.h"
 #include "../dom/ottava.h"
 #include "../dom/pagelockindicator.h"
+#include "../dom/parenthesis.h"
 #include "../dom/part.h"
 #include "../dom/partialtie.h"
 #include "../dom/playcounttext.h"
@@ -105,6 +106,7 @@
 #include "editmeasures.h"
 #include "editnote.h"
 #include "editpagelocks.h"
+#include "editparentheses.h"
 #include "editpart.h"
 #include "editproperty.h"
 #include "editrehearsalmark.h"
@@ -1708,7 +1710,9 @@ void Score::deleteItem(EngravingItem* el)
     case ElementType::PARENTHESIS: {
         Parenthesis* paren = toParenthesis(el);
         EngravingItem* owner = el->ownershipParentItem();
-        if (owner && owner->isChord() && toChord(owner)->findNoteParenthesisInfo(paren)) {
+        if (owner && owner->findParenthesisGroup(paren)) {
+            EditParentheses::removeSingleGroupParenthesis(owner, paren);
+        } else if (owner && owner->isChord() && toChord(owner)->findNoteParenthesisInfo(paren)) {
             EditChord::removeSingleChordParenthesis(toChord(owner), paren);
         } else {
             undoRemoveElement(el);
@@ -4909,6 +4913,19 @@ void Score::undoRemoveElement(EngravingItem* element, bool removeLinked)
 {
     if (!element) {
         return;
+    }
+
+    // Must run before doUndoRemoveElement detaches ownershipParent() to dummy
+    if (element->isParenthesis()) {
+        if (EngravingItem* owner = element->ownershipParentItem(); owner && owner->findParenthesisGroup(toParenthesis(element))) {
+            EditParentheses::removeSingleGroupParenthesis(owner, toParenthesis(element), removeLinked);
+            return;
+        }
+    } else if (const ParenthesisGroup* group = element->elementParenthesisGroup()) {
+        if (EngravingItem* owner = element->ownershipParentItem()) {
+            const Parenthesis* paren = group->anyParen();
+            EditParentheses::removeElementsFromParenthesisGroup(owner, { element }, removeLinked, paren && paren->generated());
+        }
     }
     std::vector<Segment*> segments;
     for (EngravingObject* ee : element->linkList()) {

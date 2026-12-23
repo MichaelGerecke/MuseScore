@@ -85,6 +85,13 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
     };
     std::map<const NoteParenthesisInfo*, MovedParenGroup> movedParenGroups;
 
+    struct MovedElementParenGroup {
+        Chord* dstChord = nullptr;
+        EditParentheses::ParenthesisPairState state;
+        std::vector<EngravingItem*> elements;
+    };
+    std::vector<MovedElementParenGroup> movedElementParenGroups;
+
     std::vector<EngravingItem*> newElements;
     std::vector<EngravingItem*> oel = score->selection().elements();       // make copy
     for (EngravingItem* e : oel) {
@@ -279,6 +286,33 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
                         elementScore->undoChangeSpannerElements(slur, slur->startElement(), dstChord);
                     }
                 }
+
+                // Save and detach articulation parenthesis groups
+                if (const ParenthesisGroupList* groups = chord->parenthesisGroups(); groups && !groups->empty()) {
+                    const ParenthesisGroupList groupsCopy = *groups;
+                    for (const ParenthesisGroup* group : groupsCopy) {
+                        const Parenthesis* anyParen = group ? group->anyParen() : nullptr;
+                        if (!anyParen) {
+                            continue;
+                        }
+                        std::vector<EngravingItem*> movingElements;
+                        for (EngravingItem* el : group->elements()) {
+                            if (el && el->isArticulationFamily() && !dstChord->hasArticulation(toArticulation(el))) {
+                                movingElements.push_back(el);
+                            }
+                        }
+                        if (!movingElements.empty()) {
+                            MovedElementParenGroup movedGroup;
+                            movedGroup.dstChord = dstChord;
+                            movedGroup.state = EditParentheses::ParenthesisPairState::capture(group);
+                            movedGroup.elements = std::move(movingElements);
+                            movedElementParenGroups.push_back(std::move(movedGroup));
+                        }
+                        EditParentheses::removeElementsFromParenthesisGroup(chord, group->elements(), /*removeFromLinked*/ true,
+                                                                            anyParen->generated());
+                    }
+                }
+
                 // move articulations
                 for (Articulation* artic : chord->articulations()) {
                     if (dstChord->hasArticulation(artic)) {
@@ -351,6 +385,20 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
         }
 
         EditParentheses::applyPairStateToNoteParenInfo(movedGroup.dstChord, info, movedGroup.state);
+    }
+
+    for (MovedElementParenGroup& movedGroup : movedElementParenGroups) {
+        if (movedGroup.elements.empty() || !movedGroup.dstChord) {
+            continue;
+        }
+        EditParentheses::addParenthesisGroup(movedGroup.dstChord, movedGroup.elements, /*addToLinked*/ true, movedGroup.state.generated);
+
+        const ParenthesisGroup* group = movedGroup.dstChord->findParenthesisGroupForItem(movedGroup.elements.front());
+        IF_ASSERT_FAILED(group && group->leftParen() && group->rightParen()) {
+            continue;
+        }
+
+        EditParentheses::applyPairStateToParenthesisGroup(movedGroup.dstChord, group, movedGroup.state);
     }
 
     if (!newElements.empty()) {
