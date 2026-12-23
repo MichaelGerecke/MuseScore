@@ -234,6 +234,10 @@ protected:
     void loadPropertyItem(PropertyItem* propertyItem, const QList<engraving::EngravingItem*>& elements,
                           ConvertPropertyValueFunc convertElementPropertyValueFunc = nullptr);
 
+    PropertyItem* buildParenthesesPropertyItem();
+    void loadParenthesesPropertyItem(PropertyItem* propertyItem);
+    virtual QList<mu::engraving::EngravingItem*> parenthesesTargetElements() const;
+
     bool isNotationExisting() const;
 
     engraving::PropertyValue valueToElementUnits(const mu::engraving::Pid& pid, const QVariant& value,
@@ -281,6 +285,9 @@ private:
                           std::function<void(const mu::engraving::Pid propertyId)> onPropertyResetCallBack = nullptr);
 
     mu::engraving::Sid styleIdByPropertyId(const mu::engraving::Pid pid) const;
+
+    void onParenthesesValueChanged(PropertyItem* propertyItem, const QVariant& newValue);
+    void onParenthesesValueReset(PropertyItem* propertyItem);
 
     QString m_title;
     muse::ui::IconCode::Code m_icon = muse::ui::IconCode::Code::NONE;

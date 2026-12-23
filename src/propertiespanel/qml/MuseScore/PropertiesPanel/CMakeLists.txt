@@ -232,6 +232,7 @@ qt_add_qml_module(propertiespanel_qml
         types/linetypes.h
         types/noteheadtypes.h
         types/ornamenttypes.h
+        types/parenthesistypes.h
         types/slurtietypes.h
         types/stafftypelabeltypes.h
         types/texttypes.h
@@ -252,6 +253,7 @@ qt_add_qml_module(propertiespanel_qml
         common/PropertiesPanelTabBar.qml
         common/PropertiesPanelTabButton.qml
         common/OffsetSection.qml
+        common/ParenthesesSection.qml
         common/PlacementSection.qml
         common/PropertiesPanelPopupButton.qml
         common/PropertyCheckBox.qml

@@ -44,6 +44,7 @@ ArticulationSettingsModel::ArticulationSettingsModel(QObject* parent, const muse
 void ArticulationSettingsModel::createProperties()
 {
     m_placement = buildPropertyItem(mu::engraving::Pid::ARTICULATION_ANCHOR);
+    m_parentheses = buildParenthesesPropertyItem();
 }
 
 void ArticulationSettingsModel::requestElements()
@@ -67,7 +68,20 @@ void ArticulationSettingsModel::requestElements()
 void ArticulationSettingsModel::loadProperties()
 {
     loadPropertyItem(m_placement);
+    loadParenthesesPropertyItem(m_parentheses);
     updateIsPlacementAvailable();
+}
+
+void ArticulationSettingsModel::onNotationChanged(const mu::engraving::PropertyIdSet& changedPropertyIdSet,
+                                                  const mu::engraving::StyleIdSet&)
+{
+    if (muse::contains(changedPropertyIdSet, Pid::ARTICULATION_ANCHOR)) {
+        loadPropertyItem(m_placement);
+    }
+
+    if (changedPropertyIdSet.empty() || muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)) {
+        loadParenthesesPropertyItem(m_parentheses);
+    }
 }
 
 void ArticulationSettingsModel::updateIsPlacementAvailable()
@@ -93,9 +107,25 @@ void ArticulationSettingsModel::updateIsPlacementAvailable()
     }
 }
 
+QList<EngravingItem*> ArticulationSettingsModel::parenthesesTargetElements() const
+{
+    QList<EngravingItem*> targets;
+    for (EngravingItem* item : m_elementList) {
+        if (item && item->type() == ElementType::ARTICULATION) {
+            targets.push_back(item);
+        }
+    }
+    return targets;
+}
+
 PropertyItem* ArticulationSettingsModel::placement() const
 {
     return m_placement;
+}
+
+PropertyItem* ArticulationSettingsModel::parentheses() const
+{
+    return m_parentheses;
 }
 
 bool ArticulationSettingsModel::isPlacementAvailable() const

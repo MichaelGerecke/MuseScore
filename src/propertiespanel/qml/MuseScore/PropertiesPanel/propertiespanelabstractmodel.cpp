@@ -23,10 +23,14 @@
 #include "propertiespanelabstractmodel.h"
 
 #include "engraving/dom/barline.h"
+#include "engraving/dom/chord.h"
 #include "engraving/dom/dynamic.h"
+#include "engraving/dom/note.h"
 #include "engraving/dom/property.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/tempotext.h"
+#include "engraving/editing/editparentheses.h"
+#include "engraving/editing/transaction/transaction.h"
 
 #include "notation/inotationinteraction.h" // IWYU pragma: keep
 #include "notation/inotationstyle.h"
@@ -35,6 +39,7 @@
 
 #include "modularity/ioc.h"
 
+#include "types/parenthesistypes.h"
 #include "types/texttypes.h"
 
 #include "log.h"
@@ -377,8 +382,29 @@ static bool hasValidTextLineBaseSegment(const QList<mu::engraving::EngravingItem
     return false;
 }
 
+static ParenthesesMode itemParenthesesMode(const EngravingItem* item)
+{
+    if (item->isNote()) {
+        const NoteParenthesisInfo* info = toNote(item)->parenthesisInfo();
+        if (!info) {
+            return ParenthesesMode::NONE;
+        }
+        ParenthesesMode mode = ParenthesesMode::NONE;
+        if (info->leftParen()) {
+            mode |= ParenthesesMode::LEFT;
+        }
+        if (info->rightParen()) {
+            mode |= ParenthesesMode::RIGHT;
+        }
+        return mode;
+    }
+
+    return item->parenthesesMode();
+}
+
 PropertiesPanelSectionTypeSet PropertiesPanelAbstractModel::sectionTypesByElementKeys(const ElementKeySet& elementKeySet, bool isRange,
-                                                                                      const QList<mu::engraving::EngravingItem*>& elementList)
+                                                                                      const QList<mu::engraving::EngravingItem*>&
+                                                                                      elementList)
 {
     PropertiesPanelSectionTypeSet types;
 
@@ -884,6 +910,134 @@ void PropertiesPanelAbstractModel::loadPropertyItem(PropertyItem* propertyItem, 
 
     propertyItem->updateCurrentValue(propertyValue);
     propertyItem->setIsModified(isModified);
+}
+
+PropertyItem* PropertiesPanelAbstractModel::buildParenthesesPropertyItem()
+{
+    PropertyItem* item = new PropertyItem(Pid::HAS_PARENTHESES, this);
+
+    initPropertyItem(item, [this, item](const mu::engraving::Pid, const QVariant& newValue) {
+        onParenthesesValueChanged(item, newValue);
+    }, nullptr, [this, item](const mu::engraving::Pid) {
+        onParenthesesValueReset(item);
+    });
+
+    return item;
+}
+
+void PropertiesPanelAbstractModel::loadParenthesesPropertyItem(PropertyItem* propertyItem)
+{
+    if (!propertyItem) {
+        return;
+    }
+
+    const QList<EngravingItem*> targets = parenthesesTargetElements();
+    if (targets.isEmpty()) {
+        propertyItem->setIsVisible(false);
+        propertyItem->setIsEnabled(false);
+        return;
+    }
+
+    propertyItem->setIsVisible(true);
+    propertyItem->setIsEnabled(true);
+    propertyItem->setStyleId(Sid::NOSTYLE);
+
+    QVariant propertyValue;
+    bool isUndefined = false;
+    bool isModified = false;
+
+    for (const EngravingItem* element : targets) {
+        IF_ASSERT_FAILED(element) {
+            continue;
+        }
+
+        const ParenthesesMode mode = itemParenthesesMode(element);
+        if (mode != ParenthesesMode::NONE) {
+            isModified = true;
+        }
+
+        if (mode == ParenthesesMode::LEFT || mode == ParenthesesMode::RIGHT) {
+            isUndefined = true;
+            continue;
+        }
+
+        const QVariant elementValue = static_cast<int>(mode == ParenthesesMode::BOTH
+                                                       ? ParenthesisTypes::Style::STYLE_PARENTHESIS
+                                                       : ParenthesisTypes::Style::STYLE_NONE);
+        if (!propertyValue.isValid()) {
+            propertyValue = elementValue;
+        } else if (propertyValue != elementValue) {
+            isUndefined = true;
+        }
+    }
+
+    if (isUndefined) {
+        propertyValue = QVariant();
+    }
+
+    propertyItem->updateCurrentValue(propertyValue);
+    propertyItem->setIsModified(isModified);
+}
+
+QList<EngravingItem*> PropertiesPanelAbstractModel::parenthesesTargetElements() const
+{
+    return m_elementList;
+}
+
+void PropertiesPanelAbstractModel::onParenthesesValueChanged(PropertyItem* propertyItem, const QVariant& newValue)
+{
+    const QList<EngravingItem*> targets = parenthesesTargetElements();
+    if (targets.isEmpty() || !newValue.isValid()) {
+        return;
+    }
+
+    Score* score = targets.front() ? targets.front()->score() : nullptr;
+    if (!score) {
+        return;
+    }
+
+    const auto style = static_cast<ParenthesisTypes::Style>(newValue.toInt());
+    const bool add = style != ParenthesisTypes::Style::STYLE_NONE;
+    const muse::TranslatableString actionName = add
+                                                ? TranslatableString("undoableAction", "Add parentheses")
+                                                : TranslatableString("undoableAction", "Remove parentheses");
+
+    beginCommand(actionName);
+
+    Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
+    const std::vector<EngravingItem*> items(targets.cbegin(), targets.cend());
+    if (add) {
+        EditParentheses::addParenthesesToItems(tx, items);
+    } else {
+        EditParentheses::removeParenthesesFromItems(tx, items);
+    }
+
+    updateNotation();
+    endCommand();
+    loadParenthesesPropertyItem(propertyItem);
+}
+
+void PropertiesPanelAbstractModel::onParenthesesValueReset(PropertyItem* propertyItem)
+{
+    const QList<EngravingItem*> targets = parenthesesTargetElements();
+    if (targets.isEmpty()) {
+        return;
+    }
+
+    Score* score = targets.front() ? targets.front()->score() : nullptr;
+    if (!score) {
+        return;
+    }
+
+    beginCommand(TranslatableString("undoableAction", "Reset %1").arg(propertyUserName(Pid::HAS_PARENTHESES)));
+
+    Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
+    const std::vector<EngravingItem*> items(targets.cbegin(), targets.cend());
+    EditParentheses::removeParenthesesFromItems(tx, items);
+
+    updateNotation();
+    endCommand();
+    loadParenthesesPropertyItem(propertyItem);
 }
 
 bool PropertiesPanelAbstractModel::isNotationExisting() const
