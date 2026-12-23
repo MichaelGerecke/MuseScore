@@ -46,9 +46,9 @@ class Painter;
 }
 
 #define DECLARE_LAYOUTDATA_METHODS(Class) \
-    const LayoutData* ldata() const { return static_cast<const Class::LayoutData*>(EngravingItem::ldata()); } \
-    LayoutData* mutldata() { return static_cast<Class::LayoutData*>(EngravingItem::mutldata()); } \
-    LayoutData* createLayoutData() const override { return new Class::LayoutData(); } \
+        const LayoutData* ldata() const { return static_cast<const Class::LayoutData*>(EngravingItem::ldata()); } \
+        LayoutData* mutldata() { return static_cast<Class::LayoutData*>(EngravingItem::mutldata()); } \
+        LayoutData* createLayoutData() const override { return new Class::LayoutData(); } \
 
 namespace mu::engraving::rendering {
 class IScoreRenderer;
@@ -81,6 +81,7 @@ typedef std::shared_ptr<AccessibleItem> AccessibleItemPtr;
 enum class Pid : short;
 class StaffType;
 
+class InternalParenthesisList;
 class ParenthesisGroup;
 using ParenthesisGroupList = std::vector<ParenthesisGroup*>;
 
@@ -521,6 +522,11 @@ public:
     void addElementToParenthesisGroup(EngravingItem* item, const Parenthesis* paren);
     void removeElementFromParenthesisGroup(EngravingItem* item, const Parenthesis* paren);
     const ParenthesisGroup* elementParenthesisGroup() const;
+
+    virtual const InternalParenthesisList* internalParentheses() const { return nullptr; }
+    virtual InternalParenthesisList* internalParentheses() { return nullptr; }
+    virtual Parenthesis* matchingInternalParenthesis(const Parenthesis*) const;
+    virtual bool removeInternalParenthesis(Parenthesis*, bool /*removePair*/, bool /*removeLinked*/) { return false; }
 
     struct BarBeat
     {

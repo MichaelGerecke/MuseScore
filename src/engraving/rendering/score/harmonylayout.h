@@ -47,6 +47,9 @@ private:
         // Reset every single chord
         bool hAlign = true;
         HarmonyInfo* info = nullptr;
+        int chordIdx = 0;
+        size_t internalParenCursor = 0;
+        bool usePersistentParens = true;
 
         // Reset every render() call
         std::stack<PointF> stack;

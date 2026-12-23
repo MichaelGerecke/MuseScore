@@ -390,6 +390,9 @@ void EngravingItem::setScore(Score* s)
     if (m_rightParenthesis) {
         m_rightParenthesis->setScore(s);
     }
+    if (InternalParenthesisList* internalParens = internalParentheses()) {
+        internalParens->setScore(s);
+    }
 }
 
 //---------------------------------------------------------
@@ -404,6 +407,9 @@ void EngravingItem::undoUnlink()
     }
     if (m_rightParenthesis) {
         m_rightParenthesis->undoUnlink();
+    }
+    if (InternalParenthesisList* internalParens = internalParentheses()) {
+        internalParens->undoUnlink();
     }
 }
 
@@ -435,6 +441,10 @@ void EngravingItem::scanElements(std::function<void(EngravingItem*)> func)
 
     if (m_rightParenthesis) {
         m_rightParenthesis->scanElements(func);
+    }
+
+    if (InternalParenthesisList* internalParens = internalParentheses()) {
+        internalParens->scanElements(func);
     }
 
     func(this);
@@ -542,6 +552,9 @@ void EngravingItem::setTrack(track_idx_t val)
     }
     if (m_rightParenthesis) {
         m_rightParenthesis->setTrack(val);
+    }
+    if (InternalParenthesisList* internalParens = internalParentheses()) {
+        internalParens->setTrack(val);
     }
 }
 
@@ -2796,6 +2809,12 @@ const ParenthesisGroup* EngravingItem::elementParenthesisGroup() const
         }
     }
     return nullptr;
+}
+
+Parenthesis* EngravingItem::matchingInternalParenthesis(const Parenthesis* paren) const
+{
+    const InternalParenthesisList* list = internalParentheses();
+    return list ? list->matchingParenthesis(paren) : nullptr;
 }
 
 void EngravingItem::setHasLeftParenthesis(bool v, bool addToLinked, bool generated)

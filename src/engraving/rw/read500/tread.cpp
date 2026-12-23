@@ -592,6 +592,19 @@ bool TRead::readItemProperties(EngravingItem* item, XmlReader& e, ReadContext& c
         item->add(p);
     } else if (tag == "ParenGroup") {
         readParenGroup(item, e, ctx);
+    } else if (tag == "InternalParenthesis") {
+        const int idx = e.intAttribute("idx", -1);
+        InternalParenthesisList* internalParens = item->internalParentheses();
+        while (e.readNextStartElement()) {
+            const AsciiStringView childTag(e.name());
+            if (childTag == "Parenthesis" && idx >= 0 && internalParens) {
+                Parenthesis* loaded = Factory::createParenthesis(item->score()->dummy());
+                TRead::read(loaded, e, ctx);
+                internalParens->setSerializedOverride(static_cast<size_t>(idx), loaded);
+            } else {
+                e.unknown();
+            }
+        }
     } else {
         return false;
     }

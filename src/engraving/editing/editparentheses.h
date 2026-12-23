@@ -137,6 +137,8 @@ private:
                                                                        const Parenthesis* prototype, ParenthesesMode mode);
     static std::vector<EngravingItem*> applyParenthesisToAccidentals(const std::vector<EngravingItem*>& accidentals,
                                                                      const Parenthesis* prototype, ParenthesesMode mode);
+    static std::vector<EngravingItem*> applyParenthesisToSignatureBarLines(const std::vector<EngravingItem*>& items,
+                                                                           const Parenthesis* prototype, ParenthesesMode mode);
     static std::vector<EngravingItem*> applyParenthesisToArticulations(const std::vector<Articulation*>& articulations,
                                                                        const Parenthesis* prototype, ParenthesesMode mode);
 

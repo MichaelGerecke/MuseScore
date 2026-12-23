@@ -31,7 +31,10 @@
 
 #include "../dom/accidental.h"
 #include "../dom/articulation.h"
+#include "../dom/barline.h"
 #include "../dom/chord.h"
+#include "../dom/clef.h"
+#include "../dom/keysig.h"
 #include "../dom/engravingitem.h"
 #include "../dom/factory.h"
 #include "../dom/measure.h"
@@ -83,6 +86,104 @@ const Chord* graceChordKeyForElement(const EngravingItem* el)
 bool isNoteOwnedAccidental(const EngravingItem* el)
 {
     return el && el->isAccidental() && el->ownershipParent() && el->ownershipParent()->isNote();
+}
+
+bool isSignatureOrBarLine(const EngravingItem* el)
+{
+    return el && (el->isClef() || el->isKeySig() || el->isTimeSig() || el->isBarLine());
+}
+
+bool segmentHasVisibleElementOnStaff(const Segment* seg, staff_idx_t staffIdx)
+{
+    if (!seg || !seg->enabled()) {
+        return false;
+    }
+    const track_idx_t startTrack = staffIdx * VOICES;
+    const track_idx_t endTrack = startTrack + VOICES;
+    for (track_idx_t t = startTrack; t < endTrack; ++t) {
+        const EngravingItem* el = seg->element(t);
+        if (!el || !el->visible() || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        if (el->isTimeSig()) {
+            const TimeSig* ts = toTimeSig(el);
+            if (!ts->showOnThisStaff() || ts->timeSigPlacement() != TimeSigPlacement::NORMAL) {
+                continue;
+            }
+        }
+        if (el->isClef() && el->ldata()->isSetShape() && toClef(el)->ldata()->symId == SymId::noSym) {
+            continue;
+        }
+        if (el->isKeySig()) {
+            const KeySig* ks = toKeySig(el);
+            // C-major / A-minor key signatures produce an empty shape whose bbox is invalid
+            if (ks->ldata()->isSetShape()
+                ? ks->ldata()->keySymbols.empty()
+                : (ks->key() == Key::C && !ks->isCustom() && !ks->isAtonal())) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+struct SignatureBarLineGroup {
+    Measure* measure = nullptr;
+    std::vector<EngravingItem*> elements;
+};
+
+// Partition selected Clef/KeySig/TimeSig/BarLine items into maximal contiguous same-measure, same-staff neighbor runs
+std::vector<SignatureBarLineGroup> getSignatureBarLineGroups(const std::vector<EngravingItem*>& items)
+{
+    std::map<std::pair<Measure*, staff_idx_t>, std::set<EngravingItem*> > byMeasureStaff;
+    for (EngravingItem* el : items) {
+        if (!isSignatureOrBarLine(el)) {
+            continue;
+        }
+        Measure* m = el->findMeasure();
+        if (!m || el->staffIdx() == muse::nidx) {
+            continue;
+        }
+        byMeasureStaff[{ m, el->staffIdx() }].insert(el);
+    }
+
+    std::vector<SignatureBarLineGroup> result;
+    for (const auto& [key, selected] : byMeasureStaff) {
+        Measure* m = key.first;
+        const staff_idx_t staffIdx = key.second;
+        const track_idx_t track = staffIdx * VOICES;
+        std::vector<EngravingItem*> currentRun;
+
+        auto flushRun = [&result, m, &currentRun]() {
+            if (!currentRun.empty()) {
+                result.push_back({ m, std::move(currentRun) });
+                currentRun.clear();
+            }
+        };
+
+        for (Segment* s = m->first(); s; s = s->next()) {
+            if (!s->enabled()) {
+                continue;
+            }
+            EngravingItem* el = s->element(track);
+            if (el && selected.count(el) > 0) {
+                if (el->isTimeSig() && toTimeSig(el)->timeSigPlacement() != TimeSigPlacement::NORMAL) {
+                    flushRun();
+                    result.push_back({ m, { el } });
+                } else {
+                    currentRun.push_back(el);
+                }
+            } else if (!currentRun.empty()) {
+                if (s->isChordRestType() || segmentHasVisibleElementOnStaff(s, staffIdx)) {
+                    flushRun();
+                }
+            }
+        }
+        flushRun();
+    }
+
+    return result;
 }
 
 std::map<MeasureGroupKey, std::vector<EngravingItem*> > getNoteRestGroups(const std::vector<EngravingItem*>& items,
@@ -300,12 +401,6 @@ bool itemHasParenthesisPair(const EngravingItem* el, std::optional<ParenthesisSt
     }
     if (const ParenthesisGroup* group = el->elementParenthesisGroup()) {
         return parenPairMatchesStyle(group->leftParen(), group->rightParen(), targetStyle);
-    }
-    if (el->isTimeSig()) {
-        if (targetStyle.has_value() && *targetStyle != ParenthesisStyle::PARENTHESIS) {
-            return false;
-        }
-        return toTimeSig(el)->largeParentheses();
     }
     return parenPairMatchesStyle(el->leftParen(), el->rightParen(), targetStyle);
 }
@@ -1011,7 +1106,13 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
     case ElementType::STEM:
     case ElementType::NOTEDOT:
     case ElementType::HARMONY:
+    case ElementType::FRET_DIAGRAM:
+    case ElementType::CLEF:
+    case ElementType::KEYSIG:
     case ElementType::TIMESIG:
+    case ElementType::BAR_LINE:
+    case ElementType::FERMATA:
+    case ElementType::BREATH:
         return true;
     case ElementType::REST:
         return !toRest(item)->isMMRest() && !toRest(item)->isGap();
@@ -1038,10 +1139,6 @@ bool EditParentheses::canAcceptParenthesisPrototype(const EngravingItem* item, c
 
     if (!matchesPaletteTargetType(item, prototype->paletteTargetType())) {
         return false;
-    }
-
-    if (item->isTimeSig()) {
-        return resolvedMode == ParenthesesMode::BOTH && prototype->parenthesisStyle() == ParenthesisStyle::PARENTHESIS;
     }
 
     return true;
@@ -1259,6 +1356,7 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
     const bool applyAsPair = resolvedMode == ParenthesesMode::BOTH;
     std::vector<EngravingItem*> noteRestItems;
     std::vector<EngravingItem*> accidentals;
+    std::vector<EngravingItem*> sigBarLineItems;
     std::vector<Articulation*> articulations;
     std::set<const Parenthesis*> handledParens;
 
@@ -1293,18 +1391,10 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
             accidentals.push_back(el);
+        } else if (isSignatureOrBarLine(el)) {
+            sigBarLineItems.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (el->isTimeSig()) {
-            if (!applyAsPair || prototype->parenthesisStyle() != ParenthesisStyle::PARENTHESIS) {
-                continue;
-            }
-            TimeSig* ts = toTimeSig(el);
-            if (!ts->largeParentheses()) {
-                ts->setLargeParentheses(true);
-                ts->triggerLayout();
-            }
-            result.push_back(el);
         } else if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(el), prototype, resolvedMode)) {
             result.push_back(applied);
         }
@@ -1316,6 +1406,10 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
     }
     if (!accidentals.empty()) {
         std::vector<EngravingItem*> applied = applyParenthesisToAccidentals(accidentals, prototype, resolvedMode);
+        result.insert(result.end(), applied.begin(), applied.end());
+    }
+    if (!sigBarLineItems.empty()) {
+        std::vector<EngravingItem*> applied = applyParenthesisToSignatureBarLines(sigBarLineItems, prototype, resolvedMode);
         result.insert(result.end(), applied.begin(), applied.end());
     }
     if (!articulations.empty()) {
@@ -1372,6 +1466,7 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
 {
     std::vector<EngravingItem*> noteRestItems;
     std::vector<EngravingItem*> accidentals;
+    std::vector<EngravingItem*> sigBarLineItems;
     std::vector<Articulation*> articulations;
 
     for (EngravingItem* el : items) {
@@ -1388,16 +1483,10 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
             accidentals.push_back(el);
+        } else if (isSignatureOrBarLine(el)) {
+            sigBarLineItems.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (el->isTimeSig()) {
-            if (!style.has_value() || *style == ParenthesisStyle::PARENTHESIS) {
-                TimeSig* ts = toTimeSig(el);
-                if (!ts->largeParentheses()) {
-                    ts->setLargeParentheses(true);
-                    ts->triggerLayout();
-                }
-            }
         } else {
             addParenthesesToTarget(makeItemTargetOps(el), style);
         }
@@ -1426,6 +1515,14 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
         }
     }
 
+    if (!sigBarLineItems.empty()) {
+        for (SignatureBarLineGroup& group : getSignatureBarLineGroups(sigBarLineItems)) {
+            if (group.measure && !group.elements.empty()) {
+                addParenthesesToTarget(makeGroupTargetOps(group.measure, group.elements), style);
+            }
+        }
+    }
+
     if (!articulations.empty()) {
         addParenthesesToArticulations(tx, articulations, style);
     }
@@ -1435,6 +1532,7 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
 {
     std::vector<EngravingItem*> noteRestItems;
     std::vector<EngravingItem*> accidentals;
+    std::map<Measure*, std::vector<EngravingItem*> > sigBarLineByMeasure;
     std::vector<Articulation*> articulations;
 
     for (EngravingItem* el : items) {
@@ -1445,14 +1543,15 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
             accidentals.push_back(el);
+        } else if (isSignatureOrBarLine(el)) {
+            if (Measure* m = el->findMeasure()) {
+                auto& vec = sigBarLineByMeasure[m];
+                if (!muse::contains(vec, el)) {
+                    vec.push_back(el);
+                }
+            }
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (el->isTimeSig()) {
-            TimeSig* ts = toTimeSig(el);
-            if (ts->largeParentheses()) {
-                ts->setLargeParentheses(false);
-                ts->triggerLayout();
-            }
         } else {
             clearGeneratedDirectParens(el);
             if ((el->leftParen() && !el->leftParen()->generated()) || (el->rightParen() && !el->rightParen()->generated())) {
@@ -1492,6 +1591,21 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
         }
     }
 
+    for (auto& [measure, groupItems] : sigBarLineByMeasure) {
+        bool anyGenerated = false;
+        for (EngravingItem* el : groupItems) {
+            clearGeneratedDirectParens(el);
+            if ((el->leftParen() && !el->leftParen()->generated()) || (el->rightParen() && !el->rightParen()->generated())) {
+                el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+            }
+            if (const ParenthesisGroup* g = measure->findParenthesisGroupForItem(el);
+                g && g->anyParen() && g->anyParen()->generated()) {
+                anyGenerated = true;
+            }
+        }
+        removeElementsFromParenthesisGroup(measure, std::move(groupItems), /*removeFromLinked*/ true, anyGenerated);
+    }
+
     if (!articulations.empty()) {
         removeParenthesesFromArticulations(tx, articulations);
     }
@@ -1508,6 +1622,11 @@ bool EditParentheses::removeManagedParenthesis(Parenthesis* paren, bool removeLi
     EngravingItem* owner = paren->ownershipParentItem();
     if (!owner) {
         return false;
+    }
+
+    if (paren->isInternalParenthesis()) {
+        const bool removePair = paren->syncPair() && paren->matchingParenthesis() != nullptr;
+        return owner->removeInternalParenthesis(paren, removePair, removeLinked);
     }
 
     if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
@@ -1760,7 +1879,8 @@ void EditParentheses::removeElementsFromParenthesisGroup(EngravingItem* owner, s
                     }
                 }
 
-                undoAddParenthesisGroup(owner, splitElements, removeFromLinked, generated);
+                const bool splitGenerated = parenKey ? parenKey->generated() : generated;
+                undoAddParenthesisGroup(owner, splitElements, removeFromLinked, splitGenerated);
                 applyPairStateToParenthesisGroup(owner, owner->findParenthesisGroupForItem(splitElements.front()), splitState,
                                                  removeFromLinked);
             }
@@ -1900,11 +2020,52 @@ void EditParentheses::validateAndSplitParenthesisGroups(Measure* measure)
                     continue;
                 }
             }
+            if (isSignatureOrBarLine(el)) {
+                if (!el->ownershipParent() || !el->ownershipParent()->isSegment()) {
+                    continue;
+                }
+                const Segment* seg = toSegment(el->ownershipParent());
+                if (!seg->enabled() || !seg->measure() || seg->element(el->track()) != el) {
+                    continue;
+                }
+            }
             liveElements.push_back(el);
         }
 
         if (liveElements.empty()) {
             undoRemoveParenthesisGroup(measure, group->leftParen(), group->rightParen(), /*removeFromLinked*/ true);
+            continue;
+        }
+
+        const bool isSigBarLineGroup = std::all_of(liveElements.begin(), liveElements.end(), [](const EngravingItem* el) {
+            return isSignatureOrBarLine(el);
+        });
+        if (isSigBarLineGroup) {
+            std::vector<SignatureBarLineGroup> runs = getSignatureBarLineGroups(liveElements);
+            if (runs.size() == 1 && runs.front().measure == measure
+                && runs.front().elements == liveElements && liveElements.size() == group->size()) {
+                continue;
+            }
+
+            const ParenthesisPairState state = ParenthesisPairState::capture(group);
+            undoRemoveParenthesisGroup(measure, group->leftParen(), group->rightParen(), /*removeFromLinked*/ true);
+
+            for (SignatureBarLineGroup& run : runs) {
+                Measure* dstMeasure = run.measure;
+                if (!dstMeasure) {
+                    continue;
+                }
+                run.elements.erase(std::remove_if(run.elements.begin(), run.elements.end(), [dstMeasure](const EngravingItem* el) {
+                    return !el || dstMeasure->findParenthesisGroupForItem(el) != nullptr;
+                }), run.elements.end());
+                if (run.elements.empty()) {
+                    continue;
+                }
+
+                addParenthesisGroup(dstMeasure, run.elements, /*addToLinked*/ true, state.generated);
+                applyPairStateToParenthesisGroup(dstMeasure, dstMeasure->findParenthesisGroupForItem(run.elements.front()), state,
+                                                 /*syncLinked*/ true);
+            }
             continue;
         }
 
@@ -1985,6 +2146,22 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToAccidentals(const
             continue;
         }
         if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(acc), prototype, mode)) {
+            result.push_back(applied);
+        }
+    }
+
+    return result;
+}
+
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToSignatureBarLines(const std::vector<EngravingItem*>& items,
+                                                                                 const Parenthesis* prototype, ParenthesesMode mode)
+{
+    std::vector<EngravingItem*> result;
+    for (SignatureBarLineGroup& group : getSignatureBarLineGroups(items)) {
+        if (!group.measure || group.elements.empty()) {
+            continue;
+        }
+        if (EngravingItem* applied = applyPrototypeToTarget(makeGroupTargetOps(group.measure, group.elements), prototype, mode)) {
             result.push_back(applied);
         }
     }
