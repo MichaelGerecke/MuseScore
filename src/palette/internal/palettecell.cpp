@@ -98,6 +98,9 @@ static const char* parenthesisPaletteCellName(ElementType targetType, Parenthesi
         case ElementType::BAR_LINE:
             return isBracket ? QT_TRANSLATE_NOOP("palette", "Barline brackets")
                    : QT_TRANSLATE_NOOP("palette", "Barline parentheses");
+        case ElementType::DYNAMIC:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Dynamic brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Dynamic parentheses");
         default:
             return isBracket ? QT_TRANSLATE_NOOP("palette", "Brackets")
                    : QT_TRANSLATE_NOOP("palette", "Parentheses");
@@ -133,6 +136,9 @@ static const char* parenthesisPaletteCellName(ElementType targetType, Parenthesi
         case ElementType::BAR_LINE:
             return isBracket ? QT_TRANSLATE_NOOP("palette", "Barline right bracket")
                    : QT_TRANSLATE_NOOP("palette", "Barline right parenthesis");
+        case ElementType::DYNAMIC:
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Dynamic right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Dynamic right parenthesis");
         default:
             return isBracket ? QT_TRANSLATE_NOOP("palette", "Right bracket")
                    : QT_TRANSLATE_NOOP("palette", "Right parenthesis");
@@ -167,6 +173,9 @@ static const char* parenthesisPaletteCellName(ElementType targetType, Parenthesi
     case ElementType::BAR_LINE:
         return isBracket ? QT_TRANSLATE_NOOP("palette", "Barline left bracket")
                : QT_TRANSLATE_NOOP("palette", "Barline left parenthesis");
+    case ElementType::DYNAMIC:
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Dynamic left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Dynamic left parenthesis");
     default:
         return isBracket ? QT_TRANSLATE_NOOP("palette", "Left bracket")
                : QT_TRANSLATE_NOOP("palette", "Left parenthesis");

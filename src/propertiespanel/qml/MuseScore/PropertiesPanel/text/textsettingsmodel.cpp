@@ -375,6 +375,10 @@ QList<EngravingItem*> TextSettingsModel::parenthesesTargetElements() const
 {
     QList<EngravingItem*> targets;
     for (EngravingItem* item : m_elementList) {
+        // Dynamic and Tuplet expose their own dedicated ParenthesesSection in DynamicsSettings / TupletSettings
+        if (!item || item->isDynamic() || item->isTuplet()) {
+            continue;
+        }
         if (EditParentheses::canHaveParentheses(item)) {
             targets.push_back(item);
         }

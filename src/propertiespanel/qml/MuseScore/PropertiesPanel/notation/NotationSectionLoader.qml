@@ -37,6 +37,7 @@ import "markers"
 import "jumps"
 import "keysignatures"
 import "accidentals"
+import "arpeggios"
 import "fretdiagrams"
 import "spacers"
 import "clefs"
@@ -154,6 +155,7 @@ Loader {
             case PropertiesPanelAbstractModel.TYPE_STRING_TUNINGS: return stringTuningsComp
             case PropertiesPanelAbstractModel.TYPE_SYMBOL: return symbolComp
             case PropertiesPanelAbstractModel.TYPE_PLAY_COUNT_TEXT: return playCountTextComp
+            case PropertiesPanelAbstractModel.TYPE_ARPEGGIO_NOTATION: return arpeggioNotationComp
             case PropertiesPanelAbstractModel.TYPE_CHORD_BRACKET: return arpeggioComp
             case PropertiesPanelAbstractModel.TYPE_PARENTHESIS: return parenthesisComp
             }
@@ -591,6 +593,15 @@ Loader {
         id: playCountTextComp
         PlayCountSettings { 
             model: root.model as PlayCountTextSettingsModel
+            navigationPanel: root.navigationPanel
+            navigationRowStart: root.navigationRowStart
+        }
+    }
+
+    Component {
+        id: arpeggioNotationComp
+        ArpeggioSettings {
+            model: root.model as ArpeggioSettingsModel
             navigationPanel: root.navigationPanel
             navigationRowStart: root.navigationRowStart
         }

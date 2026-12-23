@@ -38,6 +38,7 @@
 #include "notation/jumps/jumpsettingsmodel.h"
 #include "notation/keysignatures/keysignaturesettingsmodel.h"
 #include "notation/accidentals/accidentalsettingsmodel.h"
+#include "notation/arpeggios/arpeggiosettingsmodel.h"
 #include "notation/fretdiagrams/fretdiagramsettingsmodel.h"
 #include "notation/lines/pedalsettingsmodel.h"
 #include "notation/spacers/spacersettingsmodel.h"
@@ -240,6 +241,8 @@ PropertiesPanelAbstractModel* PropertiesPanelModelFactory::newPropertiesPanelLis
         return new BreathSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_ARPEGGIO:
         return new ArpeggioPlaybackModel(parent, iocCtx, repository);
+    case PropertiesPanelModelType::TYPE_ARPEGGIO_NOTATION:
+        return new ArpeggioSettingsModel(parent, iocCtx, repository);
     case PropertiesPanelModelType::TYPE_UNDEFINED:
         break;
     }

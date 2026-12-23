@@ -66,6 +66,8 @@ qt_add_qml_module(propertiespanel_qml
         notation/accidentals/accidentalsettingsmodel.h
         notation/ambituses/ambitussettingsmodel.cpp
         notation/ambituses/ambitussettingsmodel.h
+        notation/arpeggios/arpeggiosettingsmodel.cpp
+        notation/arpeggios/arpeggiosettingsmodel.h
         notation/articulations/articulationsettingsmodel.cpp
         notation/articulations/articulationsettingsmodel.h
         notation/barlines/barlinesettingsmodel.cpp
@@ -289,6 +291,7 @@ qt_add_qml_module(propertiespanel_qml
         systemlayout/SystemPageLayoutSection.qml
         notation/accidentals/AccidentalSettings.qml
         notation/ambituses/AmbitusSettings.qml
+        notation/arpeggios/ArpeggioSettings.qml
         notation/articulations/ArticulationSettings.qml
         notation/barlines/BarlineSettings.qml
         notation/beams/BeamTypeSelector.qml
@@ -410,6 +413,7 @@ target_include_directories(propertiespanel_qml PRIVATE
     notation
     notation/accidentals
     notation/ambituses
+    notation/arpeggios
     notation/articulations
     notation/barlines
     notation/beams

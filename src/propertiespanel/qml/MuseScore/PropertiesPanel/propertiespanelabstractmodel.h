@@ -105,6 +105,7 @@ public:
         TYPE_KEYSIGNATURE,
         TYPE_ACCIDENTAL,
         TYPE_ARPEGGIO,
+        TYPE_ARPEGGIO_NOTATION,
         TYPE_CHORD_BRACKET,
         TYPE_FRET_DIAGRAM,
         TYPE_PEDAL,
@@ -288,7 +289,8 @@ private:
                                              const
                                              QVariant
                                              &
-                                             newValue)> onStyleChangedCallBack = nullptr,
+                                             newValue)>
+                          onStyleChangedCallBack = nullptr,
                           std::function<void(const mu::engraving::Pid propertyId)> onPropertyResetCallBack = nullptr);
 
     mu::engraving::Sid styleIdByPropertyId(const mu::engraving::Pid pid) const;

@@ -83,6 +83,7 @@ static const QMap<mu::engraving::ElementType, PropertiesPanelModelType> NOTATION
     { mu::engraving::ElementType::JUMP, PropertiesPanelModelType::TYPE_JUMP },
     { mu::engraving::ElementType::KEYSIG, PropertiesPanelModelType::TYPE_KEYSIGNATURE },
     { mu::engraving::ElementType::ACCIDENTAL, PropertiesPanelModelType::TYPE_ACCIDENTAL },
+    { mu::engraving::ElementType::ARPEGGIO, PropertiesPanelModelType::TYPE_ARPEGGIO_NOTATION },
     { mu::engraving::ElementType::FRET_DIAGRAM, PropertiesPanelModelType::TYPE_FRET_DIAGRAM },
     { mu::engraving::ElementType::PEDAL, PropertiesPanelModelType::TYPE_PEDAL },
     { mu::engraving::ElementType::PEDAL_SEGMENT, PropertiesPanelModelType::TYPE_PEDAL },

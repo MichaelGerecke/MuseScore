@@ -302,6 +302,13 @@ PalettePtr PaletteCreator::newDynamicsPalette(bool defaultPalette)
         sp->appendElement(hairpin, hairpin->subtypeUserName(), mag, offset);
     }
 
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::DYNAMIC),
+        QT_TRANSLATE_NOOP("palette", "Dynamic parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::DYNAMIC),
+        QT_TRANSLATE_NOOP("palette", "Dynamic brackets"));
+
     return sp;
 }
 

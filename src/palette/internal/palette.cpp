@@ -696,6 +696,8 @@ ElementType Palette::parenthesisTargetTypeForPaletteType(Type type)
         return ElementType::FERMATA;
     case Type::BarLine:
         return ElementType::BAR_LINE;
+    case Type::Dynamic:
+        return ElementType::DYNAMIC;
     default:
         return ElementType::INVALID;
     }
