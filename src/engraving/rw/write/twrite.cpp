@@ -699,10 +699,10 @@ void TWrite::writeItemProperties(const EngravingItem* item, XmlWriter& xml, Writ
             writeProperty(item, xml, Pid::HAS_PARENTHESES);
         }
         if (item->leftParen() && !item->leftParen()->generated()) {
-            writeItem(item->leftParen(), xml, ctx);
+            writeParenthesis(item->leftParen(), xml, ctx, /*withHost*/ true);
         }
         if (item->rightParen() && !item->rightParen()->generated()) {
-            writeItem(item->rightParen(), xml, ctx);
+            writeParenthesis(item->rightParen(), xml, ctx, /*withHost*/ true);
         }
     }
 }
@@ -737,10 +737,10 @@ void TWrite::writeParenGroups(const EngravingItem* item, XmlWriter& xml, WriteCo
         xml.startElement("ParenGroup");
 
         if (group->leftParen()) {
-            write(group->leftParen(), xml, ctx);
+            writeParenthesis(group->leftParen(), xml, ctx, /*withHost*/ true);
         }
         if (group->rightParen()) {
-            write(group->rightParen(), xml, ctx);
+            writeParenthesis(group->rightParen(), xml, ctx, /*withHost*/ true);
         }
 
         xml.startElement("Elements");
@@ -1216,10 +1216,10 @@ void TWrite::write(const Chord* item, XmlWriter& xml, WriteContext& ctx)
         xml.startElement("NoteParenGroup");
 
         if (parenPair->leftParen()) {
-            write(parenPair->leftParen(), xml, ctx);
+            writeParenthesis(parenPair->leftParen(), xml, ctx, /*withHost*/ true);
         }
         if (parenPair->rightParen()) {
-            write(parenPair->rightParen(), xml, ctx);
+            writeParenthesis(parenPair->rightParen(), xml, ctx, /*withHost*/ true);
         }
 
         xml.startElement("Notes");
@@ -2657,6 +2657,11 @@ void TWrite::write(const PalmMute* item, XmlWriter& xml, WriteContext& ctx)
 
 void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
 {
+    writeParenthesis(item, xml, ctx, /*withHost*/ false);
+}
+
+void TWrite::writeParenthesis(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx, bool withHost)
+{
     if (!ctx.canWrite(item)) {
         return;
     }
@@ -2664,7 +2669,8 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
     xml.startElement(item);
     writeProperty(item, xml, Pid::HORIZONTAL_DIRECTION);
 
-    const bool writeExplicitStyle = (ctx.clipboardmode() || item->paletteMode() != ParenthesesMode::NONE)
+    const bool detachedInClipboard = !withHost && ctx.clipboardmode();
+    const bool writeExplicitStyle = (detachedInClipboard || item->paletteMode() != ParenthesesMode::NONE)
                                     && item->isStyled(Pid::PARENTHESIS_STYLE);
     if (writeExplicitStyle) {
         xml.tag(propertyName(Pid::PARENTHESIS_STYLE), TConv::toXml(item->parenthesisStyle()));
@@ -2680,7 +2686,7 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
     writeProperty(item, xml, Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
     writeProperty(item, xml, Pid::PARENTHESIS_BRACKET_HOOK_LEN);
 
-    const bool forceSingleSideInClipboard = ctx.clipboardmode() && item->syncPair()
+    const bool forceSingleSideInClipboard = detachedInClipboard && item->syncPair()
                                             && (!item->matchingParenthesis() || item->isIsolatedInSelection());
     if (forceSingleSideInClipboard) {
         xml.tag(propertyName(Pid::PARENTHESIS_SYNC_PAIR), false);
