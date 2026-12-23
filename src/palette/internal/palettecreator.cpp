@@ -68,6 +68,7 @@
 #include "engraving/dom/ornament.h"
 #include "engraving/dom/ottava.h"
 #include "engraving/dom/palmmute.h"
+#include "engraving/dom/parenthesis.h"
 #include "engraving/dom/part.h"
 #include "engraving/dom/pedal.h"
 #include "engraving/dom/playtechannotation.h"
@@ -111,14 +112,14 @@ struct makeElementImplWrapper {
 
 // Specialised wrappers...
 #define IMPL_WRAPPER(T, P) \
-    template<> \
-    struct makeElementImplWrapper<T> { \
-        template<typename ... Args> \
-        static std::shared_ptr<T> makeElementImpl(mu::engraving::Score * score, Args && ... args) \
-        { \
-            return std::make_shared<T>(P, std::forward<Args>(args)...); \
-        } \
-    }; \
+        template<> \
+        struct makeElementImplWrapper<T> { \
+            template<typename ... Args> \
+            static std::shared_ptr<T> makeElementImpl(mu::engraving::Score * score, Args&& ... args) \
+            { \
+                return std::make_shared<T>(P, std::forward<Args>(args)...); \
+            } \
+        }; \
 
 IMPL_WRAPPER(Dynamic, score->dummy())
 IMPL_WRAPPER(MeasureRepeat, score->dummy())
@@ -143,6 +144,18 @@ template<class C, typename ... Args>
 std::shared_ptr<C> makeElement(mu::engraving::Score* score, Args&&... args)
 {
     return makeElementImplWrapper<C>::makeElementImpl(score, std::forward<Args>(args)...);
+}
+
+static std::shared_ptr<Parenthesis> makeParenthesisPrototype(Score* score, ParenthesisStyle style, ParenthesesMode mode,
+                                                             ElementType targetType = ElementType::INVALID)
+{
+    auto paren = makeElement<Parenthesis>(score);
+    paren->setParenthesisStyle(style);
+    paren->setDirection(mode == ParenthesesMode::RIGHT ? DirectionH::RIGHT : DirectionH::LEFT);
+    paren->setSyncPair(mode == ParenthesesMode::BOTH);
+    paren->setPaletteMode(mode);
+    paren->setPaletteTargetType(targetType);
+    return paren;
 }
 
 engraving::MasterScore* PaletteCreator::paletteScore() const
@@ -183,6 +196,7 @@ PaletteTreePtr PaletteCreator::newMasterPaletteTree()
     tree->append(newHandbellsPalette());
     tree->append(newBeamPalette());
     tree->append(newLinesPalette());
+    tree->append(newParenthesesPalette());
 
     return tree;
 }
@@ -220,6 +234,7 @@ PaletteTreePtr PaletteCreator::newDefaultPaletteTree()
     defaultPalette->append(newHandbellsPalette(true));
     defaultPalette->append(newBeamPalette());
     defaultPalette->append(newLinesPalette(true));
+    defaultPalette->append(newParenthesesPalette());
     return defaultPalette;
 }
 
@@ -772,6 +787,13 @@ PalettePtr PaletteCreator::newArticulationsPalette(bool defaultPalette)
         artic->setSymId(articulationType);
         sp->appendElement(artic, artic->subtypeUserName());
     }
+
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH, ElementType::ARTICULATION),
+        QT_TRANSLATE_NOOP("palette", "Articulation parentheses"));
+    sp->appendElement(
+        makeParenthesisPrototype(paletteScore(), ParenthesisStyle::BRACKET, ParenthesesMode::BOTH, ElementType::ARTICULATION),
+        QT_TRANSLATE_NOOP("palette", "Articulation brackets"));
 
     return sp;
 }
@@ -2082,6 +2104,37 @@ PalettePtr PaletteCreator::newHandbellsPalette(bool defaultPalette)
             element->setTechniqueType(info.playTechType);
             sp->appendElement(element, TConv::userName(info.playTechType));
         }
+    }
+
+    return sp;
+}
+
+PalettePtr PaletteCreator::newParenthesesPalette()
+{
+    PalettePtr sp = std::make_shared<Palette>(iocContext(), Palette::Type::Parenthesis);
+    sp->setName(QT_TRANSLATE_NOOP("palette", "Parentheses"));
+    sp->setGridSize(42, 36);
+    sp->setDrawGrid(true);
+    sp->setVisible(false);
+
+    struct Entry {
+        ParenthesisStyle style;
+        ParenthesesMode mode;
+        const char* name;
+    };
+
+    static const std::array<Entry, 6> entries { {
+        { ParenthesisStyle::PARENTHESIS, ParenthesesMode::BOTH,  QT_TRANSLATE_NOOP("palette", "Parentheses") },
+        { ParenthesisStyle::BRACKET,     ParenthesesMode::BOTH,  QT_TRANSLATE_NOOP("palette", "Brackets") },
+        { ParenthesisStyle::PARENTHESIS, ParenthesesMode::LEFT,  QT_TRANSLATE_NOOP("palette", "Left parenthesis") },
+        { ParenthesisStyle::PARENTHESIS, ParenthesesMode::RIGHT, QT_TRANSLATE_NOOP("palette", "Right parenthesis") },
+        { ParenthesisStyle::BRACKET,     ParenthesesMode::LEFT,  QT_TRANSLATE_NOOP("palette", "Left bracket") },
+        { ParenthesisStyle::BRACKET,     ParenthesesMode::RIGHT, QT_TRANSLATE_NOOP("palette", "Right bracket") }
+    } };
+
+    for (const Entry& entry : entries) {
+        auto paren = makeParenthesisPrototype(paletteScore(), entry.style, entry.mode, ElementType::INVALID);
+        sp->appendElement(paren, entry.name);
     }
 
     return sp;

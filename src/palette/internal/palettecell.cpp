@@ -29,6 +29,7 @@
 #include "engraving/dom/factory.h"
 #include "engraving/dom/fret.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/parenthesis.h"
 #include "engraving/dom/textbase.h"
 #include "engraving/dom/tremolosinglechord.h"
 #include "engraving/dom/tremolotwochord.h"
@@ -311,7 +312,8 @@ PaletteCellPtr PaletteCell::fromMimeData(const QByteArray& data, const muse::mod
     return ::fromMimeData<PaletteCell>(data, "Cell", iocCtx);
 }
 
-PaletteCellPtr PaletteCell::fromElementMimeData(const QByteArray& data, const muse::modularity::ContextPtr& iocCtx)
+PaletteCellPtr PaletteCell::fromElementMimeData(const QByteArray& data, const muse::modularity::ContextPtr& iocCtx,
+                                                ElementType parenthesisTargetType)
 {
     PointF dragOffset;
     Fraction duration(1, 4);
@@ -328,7 +330,52 @@ PaletteCellPtr PaletteCell::fromElementMimeData(const QByteArray& data, const mu
         element->setTrack(0);
     }
 
-    const String name = (element->isFretDiagram()) ? toFretDiagram(element.get())->harmonyPlainText() : element->translatedTypeUserName();
+    String name;
+    if (element->isParenthesis()) {
+        Parenthesis* paren = toParenthesis(element.get());
+        ParenthesesMode mode = paren->paletteMode();
+        if (mode == ParenthesesMode::NONE) {
+            if (paren->syncPair()) {
+                mode = ParenthesesMode::BOTH;
+            } else {
+                mode = paren->direction() == DirectionH::RIGHT ? ParenthesesMode::RIGHT : ParenthesesMode::LEFT;
+            }
+            paren->setPaletteMode(mode);
+        }
+        paren->setPaletteTargetType(parenthesisTargetType);
+
+        const bool isBracket = paren->parenthesisStyle() == ParenthesisStyle::BRACKET;
+        const bool isArticulation = parenthesisTargetType == ElementType::ARTICULATION;
+        if (mode == ParenthesesMode::BOTH) {
+            if (isArticulation) {
+                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation brackets"))
+                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation parentheses"));
+            } else {
+                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Brackets"))
+                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Parentheses"));
+            }
+        } else if (mode == ParenthesesMode::RIGHT) {
+            if (isArticulation) {
+                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation right bracket"))
+                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation right parenthesis"));
+            } else {
+                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Right bracket"))
+                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Right parenthesis"));
+            }
+        } else {
+            if (isArticulation) {
+                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation left bracket"))
+                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation left parenthesis"));
+            } else {
+                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Left bracket"))
+                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Left parenthesis"));
+            }
+        }
+    } else if (element->isFretDiagram()) {
+        name = toFretDiagram(element.get())->harmonyPlainText();
+    } else {
+        name = element->translatedTypeUserName();
+    }
 
     return std::make_shared<PaletteCell>(iocCtx, element, name);
 }

@@ -88,6 +88,7 @@ public:
         StringTunings,
         Playback,
         Handbells,
+        Parenthesis,
         Custom
     };
     Q_ENUM(Type)
@@ -115,8 +116,8 @@ public:
                                  const QPointF& offset = QPointF(), const QString& tag = "");
     PaletteCellPtr insertActionIcon(size_t idx, engraving::ActionIconType type, double mag = 1.0);
     // TODO: Remove QString overload
-    PaletteCellPtr appendElement(engraving::ElementPtr element, const QString& name, qreal mag = 1.0,
-                                 const QPointF& offset = QPointF(), const QString& tag = "");
+    PaletteCellPtr appendElement(engraving::ElementPtr element, const QString& name, qreal mag = 1.0, const QPointF& offset = QPointF(),
+                                 const QString& tag = "");
     PaletteCellPtr appendElement(engraving::ElementPtr element, const muse::TranslatableString& name, qreal mag = 1.0,
                                  const QPointF& offset = QPointF(), const QString& tag = "");
     PaletteCellPtr appendActionIcon(engraving::ActionIconType type, double mag = 1.0);
@@ -174,6 +175,8 @@ public:
 
     bool readFromFile(const QString& path);
     bool writeToFile(const QString& path) const;
+
+    static mu::engraving::ElementType parenthesisTargetTypeForPaletteType(Type type);
 
     static constexpr const char* mimeDataFormat = "application/musescore/palette";
 

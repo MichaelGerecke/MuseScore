@@ -87,7 +87,8 @@ public:
     QByteArray toMimeData() const;
 
     static PaletteCellPtr fromMimeData(const QByteArray& data, const muse::modularity::ContextPtr& iocCtx);
-    static PaletteCellPtr fromElementMimeData(const QByteArray& data, const muse::modularity::ContextPtr& iocCtx);
+    static PaletteCellPtr fromElementMimeData(const QByteArray& data, const muse::modularity::ContextPtr& iocCtx,
+                                              engraving::ElementType parenthesisTargetType = engraving::ElementType::INVALID);
 
     mu::engraving::ElementPtr element;
     mu::engraving::ElementPtr untranslatedElement;

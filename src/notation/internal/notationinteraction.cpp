@@ -254,6 +254,122 @@ inline QString extractSyllable(const QString& text)
     return _text.mid(textPos, splitPos - textPos);
 }
 
+static bool isArticulationParenthesis(const Parenthesis* paren)
+{
+    const EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
+    if (!owner) {
+        return false;
+    }
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
+        return !group->empty() && group->elements().front()->isArticulationFamily();
+    }
+    return owner->isArticulationFamily();
+}
+
+static std::vector<EngravingItem*> collectParenthesisPaletteTargets(const Score* score, const Selection& sel, const Parenthesis* prototype)
+{
+    std::vector<EngravingItem*> targets;
+    if (!score || !prototype) {
+        return targets;
+    }
+
+    const ElementType targetType = prototype->paletteTargetType();
+    auto appendUnique = [&targets](EngravingItem* item) {
+        if (item && !muse::contains(targets, item)) {
+            targets.push_back(item);
+        }
+    };
+
+    if (targetType == ElementType::ARTICULATION) {
+        if (sel.isRange()) {
+            const track_idx_t track1 = staff2track(sel.staffStart());
+            const track_idx_t track2 = staff2track(sel.staffEnd());
+            for (Segment* s = sel.startSegment(); s && s != sel.endSegment(); s = s->next1()) {
+                if (!s->isChordRestType()) {
+                    continue;
+                }
+                for (track_idx_t track = track1; track < track2; ++track) {
+                    if (!score->selectionFilter().canSelectVoice(track)) {
+                        continue;
+                    }
+                    EngravingItem* e = s->element(track);
+                    if (!e || !e->isChord()) {
+                        continue;
+                    }
+                    Chord* chord = toChord(e);
+                    for (Articulation* artic : chord->articulations()) {
+                        if (artic && score->selectionFilter().canSelect(artic)
+                            && EditParentheses::canHaveParentheses(artic)) {
+                            appendUnique(artic);
+                        }
+                    }
+                    for (Chord* grace : chord->graceNotes()) {
+                        for (Articulation* artic : grace->articulations()) {
+                            if (artic && score->selectionFilter().canSelect(artic)
+                                && EditParentheses::canHaveParentheses(artic)) {
+                                appendUnique(artic);
+                            }
+                        }
+                    }
+                }
+            }
+            return targets;
+        }
+
+        if (sel.isList()) {
+            for (EngravingItem* el : sel.elements()) {
+                if (!el || !EditParentheses::canHaveParentheses(el)) {
+                    continue;
+                }
+                if (el->isArticulationFamily() || (el->isParenthesis() && isArticulationParenthesis(toParenthesis(el)))) {
+                    appendUnique(el);
+                }
+            }
+
+            if (!targets.empty()) {
+                return targets;
+            }
+
+            std::vector<Chord*> chords;
+            for (EngravingItem* el : sel.elements()) {
+                if (!el) {
+                    continue;
+                }
+                Chord* chord = nullptr;
+                if (el->isNote()) {
+                    chord = toNote(el)->chord();
+                } else if (el->isChord()) {
+                    chord = toChord(el);
+                }
+                if (chord && !muse::contains(chords, chord)) {
+                    chords.push_back(chord);
+                }
+            }
+
+            for (Chord* chord : chords) {
+                for (Articulation* artic : chord->articulations()) {
+                    if (EditParentheses::canHaveParentheses(artic)) {
+                        appendUnique(artic);
+                    }
+                }
+            }
+        }
+
+        return targets;
+    }
+
+    // Universal prototype: SINGLE / LIST only (RANGE passage bracketing follows in a later commit)
+    if (targetType == ElementType::INVALID && sel.isList()) {
+        for (EngravingItem* el : sel.elements()) {
+            if (el && EditParentheses::canHaveParentheses(el)) {
+                appendUnique(el);
+            }
+        }
+    }
+
+    return targets;
+}
+
 NotationInteraction::NotationInteraction(Notation* notation, INotationUndoStackPtr undoStack)
     : muse::Contextable(notation->iocContext()), m_notation(notation), m_undoStack(undoStack), m_editData(&m_scoreCallbacks)
 {
@@ -1578,7 +1694,8 @@ bool NotationInteraction::updateDropSingle(const PointF& pos, Qt::KeyboardModifi
     case ElementType::FIGURED_BASS:
     case ElementType::LYRICS:
     case ElementType::FRET_DIAGRAM:
-    case ElementType::HARP_DIAGRAM: {
+    case ElementType::HARP_DIAGRAM:
+    case ElementType::PARENTHESIS: {
         return prepareDropStandardElement(pos, modifiers);
     }
     //! NOTE: See Measure::acceptDrop
@@ -1969,6 +2086,7 @@ bool NotationInteraction::doDropSingle(const PointF& pos, Qt::KeyboardModifiers 
     case ElementType::LYRICS:
     case ElementType::HARP_DIAGRAM:
     case ElementType::STAFFTYPE_CHANGE:
+    case ElementType::PARENTHESIS:
         accepted = doDropStandard(tx);
         break;
     case ElementType::SLUR:
@@ -2305,6 +2423,32 @@ bool NotationInteraction::doApplyPaletteElement(EngravingItem* element, Qt::Keyb
     const mu::engraving::Selection sel = score->selection();   // make a copy of selection state before applying the operation.
     if (sel.isNone()) {
         return false;
+    }
+
+    if (element->isParenthesis()) {
+        const Parenthesis* prototype = toParenthesis(element);
+        const std::vector<EngravingItem*> targets = collectParenthesisPaletteTargets(score, sel, prototype);
+        if (targets.empty()) {
+            return false;
+        }
+
+        startEdit(TranslatableString("undoableAction", "Apply palette element: %1").arg(element->typeUserName()));
+        engraving::Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
+        const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisToItems(tx, targets, prototype);
+        if (applied.empty()) {
+            rollback();
+            return false;
+        }
+
+        m_notifyAboutDropChanged = true;
+        score->setSelectionChanged(true);
+        apply();
+
+        setDropTarget(nullptr);
+
+        checkAndShowError();
+
+        return true;
     }
 
     startEdit(TranslatableString("undoableAction", "Apply palette element: %1").arg(element->typeUserName()));
