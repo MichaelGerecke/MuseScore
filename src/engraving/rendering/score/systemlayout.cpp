@@ -1085,6 +1085,9 @@ void SystemLayout::layoutParenthesisAndBigTimeSigs(const ElementsToLayout& eleme
 
     for (Parenthesis* e : elementsToLayout.parenthesis) {
         Segment* s = e->segment();
+        if (!s) {
+            continue;
+        }
         if (s->isType(SegmentType::TimeSigTypes)) {
             EngravingItem* el = s->element(e->track());
             TimeSig* timeSig = el ? toTimeSig(el) : nullptr;
@@ -2581,6 +2584,11 @@ double SystemLayout::minDistance(const System* top, const System* bottom, const 
 
 static bool itemIsPlacedAbove(const EngravingItem* item)
 {
+    if (item->isParenthesis()) {
+        if (const EngravingItem* owner = item->ownershipParentItem()) {
+            return itemIsPlacedAbove(owner);
+        }
+    }
     if (item->isArticulationFamily()) {
         return toArticulation(item)->up();
     }

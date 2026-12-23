@@ -76,6 +76,10 @@ struct ClefParenPaddingTable : public ParenPaddingTable {
     void update(const MStyle& style) override;
 };
 
+struct DefaultParenPaddingTable : public ParenPaddingTable {
+    void update(const MStyle& style) override;
+};
+
 struct ParenPaddingTables {
     void update(const MStyle& style)
     {
@@ -83,6 +87,7 @@ struct ParenPaddingTables {
         keySigParenPaddingTable.update(style);
         timeSigParenPaddingTable.update(style);
         clefParenPaddingTable.update(style);
+        defaultParenPaddingTable.update(style);
     }
 
     const ParenPaddingTable& getTableFor(const EngravingItem* item) const;
@@ -92,6 +97,7 @@ private:
     KeySigParenPaddingTable keySigParenPaddingTable;
     TimeSigParenPaddingTable timeSigParenPaddingTable;
     ClefParenPaddingTable clefParenPaddingTable;
+    DefaultParenPaddingTable defaultParenPaddingTable;
 };
 
 struct PaddingTables {

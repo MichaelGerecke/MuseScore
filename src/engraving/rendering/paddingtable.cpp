@@ -289,8 +289,7 @@ const ParenPaddingTable& ParenPaddingTables::getTableFor(const EngravingItem* pa
     case ElementType::CLEF:
         return clefParenPaddingTable;
     default:
-        ASSERT_X("Not a valid parenthesised type")
-        return noteParenPaddingTable; // Just to return something
+        return defaultParenPaddingTable;
     }
 }
 
@@ -419,4 +418,10 @@ void ClefParenPaddingTable::update(const MStyle& style)
     m_parenAfter[ElementType::STEM] = 0.35 * spatium;
     m_parenAfter[ElementType::TIMESIG] = 0.2 * spatium;
     m_parenAfter[ElementType::PARENTHESIS] = 1.0 * spatium;
+}
+
+void DefaultParenPaddingTable::update(const MStyle& style)
+{
+    const double externalPadding = style.styleAbsolute(Sid::parenthesisExternalPadding);
+    init(externalPadding);
 }
