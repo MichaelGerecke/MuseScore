@@ -6124,3 +6124,606 @@ TEST_F(Engraving_ParenthesesTests, phase3SystemSpannerReplicationAndExcerptSync)
     EXPECT_FALSE(volta0->leftParen() || volta1->leftParen() || voltaEx->leftParen());
     EXPECT_FALSE(gtc0->leftParen() || gtc1->leftParen() || gtcEx->leftParen());
 }
+
+TEST_F(Engraving_ParenthesesTests, phase3RangePassageSinglePositionFallback)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1"><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Staff id="1">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>65</pitch><tpc>13</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_range_single_pos.mscx"));
+    ASSERT_TRUE(score);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Segment* seg0 = m1->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    Segment* seg1 = m1->findSegment(SegmentType::ChordRest, Fraction(1, 4));
+    ASSERT_TRUE(seg0 && seg1);
+
+    Chord* c0 = toChord(seg0->element(0));
+    ASSERT_TRUE(c0 && !c0->notes().empty());
+    Note* n0 = c0->notes().front();
+
+    // Select 1-position RANGE [0, 1/4): startTick == endTick == 0
+    score->selection().setRange(seg0, seg1, 0, 1);
+    ASSERT_TRUE(score->selection().isRange());
+
+    std::unique_ptr<Parenthesis> universalPair(Factory::createParenthesis(score->dummy()));
+    universalPair->setPaletteMode(ParenthesesMode::BOTH);
+    universalPair->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply universal range single pos"), [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalPair.get());
+        EXPECT_FALSE(applied.empty());
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* group = n0->elementParenthesisGroup();
+    ASSERT_TRUE(group);
+    ASSERT_TRUE(group->leftParen() && group->rightParen());
+    EXPECT_TRUE(group->leftParen()->syncPair());
+    EXPECT_TRUE(group->rightParen()->syncPair());
+    EXPECT_FALSE(group->leftParen()->spanStaff());
+    EXPECT_FALSE(group->rightParen()->spanStaff());
+    EXPECT_EQ(group->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(group->leftParen()->spanStavesBelow(), 0);
+    EXPECT_LT(group->leftParen()->ldata()->height(), 3.0 * score->style().spatium());
+
+    // Toggle removes the coupled single-position pair, and toggling again re-adds a non-spanStaff pair
+    score->selection().setRange(seg0, seg1, 0, 1);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Toggle off single pos"), [&](Transaction& tx) {
+        EditParentheses::toggleParentheses(tx, score.get(), ParenthesisStyle::PARENTHESIS);
+    });
+    EXPECT_EQ(n0->elementParenthesisGroup(), nullptr);
+
+    score->selection().setRange(seg0, seg1, 0, 1);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Toggle on single pos"), [&](Transaction& tx) {
+        EditParentheses::toggleParentheses(tx, score.get(), ParenthesisStyle::BRACKET);
+    });
+    const ParenthesisGroup* toggledGroup = n0->elementParenthesisGroup();
+    ASSERT_TRUE(toggledGroup && toggledGroup->leftParen() && toggledGroup->rightParen());
+    EXPECT_EQ(toggledGroup->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_TRUE(toggledGroup->leftParen()->syncPair());
+    EXPECT_FALSE(toggledGroup->leftParen()->spanStaff());
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3RangePassageMultiPositionOptionA)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1"><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Staff id="1">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>65</pitch><tpc>13</tpc></Note></Chord>
+      </voice></Measure>
+      <Measure><voice>
+        <Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>69</pitch><tpc>17</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_range_option_a.mscx"));
+    ASSERT_TRUE(score);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    Segment* startSeg = m1->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    Segment* midSeg = m1->findSegment(SegmentType::ChordRest, Fraction(1, 4));
+    Segment* endAnchorSeg = m2->findSegment(SegmentType::ChordRest, Fraction(6, 4));
+    Segment* endBoundSeg = m2->findSegment(SegmentType::ChordRest, Fraction(7, 4));
+    ASSERT_TRUE(startSeg && midSeg && endAnchorSeg && endBoundSeg);
+
+    Note* startNote = toChord(startSeg->element(0))->notes().front();
+    Note* midNote = toChord(midSeg->element(0))->notes().front();
+    Note* endNote = toChord(endAnchorSeg->element(0))->notes().front();
+    ASSERT_TRUE(startNote && midNote && endNote);
+
+    // 1) Universal BOTH prototype creates 2 independent single-sided spanStaff groups (Option A)
+    score->selection().setRange(startSeg, endBoundSeg, 0, 1);
+    std::unique_ptr<Parenthesis> universalBoth(Factory::createParenthesis(score->dummy()));
+    universalBoth->setPaletteMode(ParenthesesMode::BOTH);
+    universalBoth->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply passage parens"), [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalBoth.get());
+        EXPECT_EQ(applied.size(), 2u);
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* startGroup = startNote->elementParenthesisGroup();
+    const ParenthesisGroup* endGroup = endNote->elementParenthesisGroup();
+    ASSERT_TRUE(startGroup && endGroup);
+    EXPECT_NE(startGroup, endGroup);
+    EXPECT_EQ(midNote->elementParenthesisGroup(), nullptr);
+
+    ASSERT_TRUE(startGroup->leftParen() && !startGroup->rightParen());
+    ASSERT_TRUE(!endGroup->leftParen() && endGroup->rightParen());
+    EXPECT_EQ(startGroup->leftParen()->matchingParenthesis(), nullptr);
+    EXPECT_EQ(endGroup->rightParen()->matchingParenthesis(), nullptr);
+
+    for (const Parenthesis* p : { startGroup->leftParen(), endGroup->rightParen() }) {
+        EXPECT_TRUE(p->spanStaff());
+        EXPECT_EQ(p->spanStavesAbove(), 0);
+        EXPECT_EQ(p->spanStavesBelow(), 0);
+        EXPECT_EQ(p->topExtension(), 0.0_sp);
+        EXPECT_EQ(p->bottomExtension(), 0.0_sp);
+    }
+
+    // No syncPair coupling between start and end passage parentheses
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Edit start only"), [&](Transaction&) {
+        startGroup->leftParen()->undoChangeProperty(Pid::PARENTHESIS_STYLE, ParenthesisStyle::BRACKET, PropertyFlags::UNSTYLED);
+    });
+    EXPECT_EQ(startGroup->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(endGroup->rightParen()->parenthesisStyle(), ParenthesisStyle::PARENTHESIS);
+
+    // Undo both transactions back to clean state
+    score->undoRedo(true, 0);
+    score->undoRedo(true, 0);
+    EXPECT_EQ(startNote->elementParenthesisGroup(), nullptr);
+    EXPECT_EQ(endNote->elementParenthesisGroup(), nullptr);
+
+    // 2) Single-sided universal palette icons '(' and ']' set only their respective boundary
+    std::unique_ptr<Parenthesis> universalLeft(Factory::createParenthesis(score->dummy()));
+    universalLeft->setDirection(DirectionH::LEFT);
+    universalLeft->setPaletteMode(ParenthesesMode::LEFT);
+    universalLeft->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+
+    std::unique_ptr<Parenthesis> universalRight(Factory::createParenthesis(score->dummy()));
+    universalRight->setDirection(DirectionH::RIGHT);
+    universalRight->setPaletteMode(ParenthesesMode::RIGHT);
+    universalRight->setParenthesisStyle(ParenthesisStyle::BRACKET);
+
+    score->selection().setRange(startSeg, endBoundSeg, 0, 1);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply LEFT passage paren"), [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalLeft.get());
+        EXPECT_EQ(applied.size(), 1u);
+    });
+    ASSERT_TRUE(startNote->elementParenthesisGroup() && startNote->elementParenthesisGroup()->leftParen());
+    EXPECT_EQ(endNote->elementParenthesisGroup(), nullptr);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply RIGHT passage bracket"), [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalRight.get());
+        EXPECT_EQ(applied.size(), 1u);
+    });
+    ASSERT_TRUE(startNote->elementParenthesisGroup() && startNote->elementParenthesisGroup()->leftParen());
+    EXPECT_EQ(startNote->elementParenthesisGroup()->leftParen()->parenthesisStyle(), ParenthesisStyle::PARENTHESIS);
+    ASSERT_TRUE(endNote->elementParenthesisGroup() && endNote->elementParenthesisGroup()->rightParen());
+    EXPECT_EQ(endNote->elementParenthesisGroup()->rightParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+
+    // 3) Toggle via '(' / '[' adds/switches and removes cleanly
+    score->selection().setRange(startSeg, endBoundSeg, 0, 1);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Toggle to BRACKET"), [&](Transaction& tx) {
+        EditParentheses::toggleParentheses(tx, score.get(), ParenthesisStyle::BRACKET);
+    });
+    ASSERT_TRUE(startNote->elementParenthesisGroup() && startNote->elementParenthesisGroup()->leftParen());
+    ASSERT_TRUE(endNote->elementParenthesisGroup() && endNote->elementParenthesisGroup()->rightParen());
+    EXPECT_EQ(startNote->elementParenthesisGroup()->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(endNote->elementParenthesisGroup()->rightParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+
+    score->selection().setRange(startSeg, endBoundSeg, 0, 1);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Toggle BRACKET off"), [&](Transaction& tx) {
+        EditParentheses::toggleParentheses(tx, score.get(), ParenthesisStyle::BRACKET);
+    });
+    EXPECT_EQ(startNote->elementParenthesisGroup(), nullptr);
+    EXPECT_EQ(endNote->elementParenthesisGroup(), nullptr);
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3RangePassageSustainedNoteAnchor)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType><defaultClef>F</defaultClef></Staff>
+      <Instrument/>
+    </Part>
+    <Staff id="1">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+      </voice></Measure>
+      <Measure><voice>
+        <Chord><durationType>whole</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Chord><durationType>whole</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord>
+      </voice></Measure>
+      <Measure><voice>
+        <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>52</pitch><tpc>18</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_range_sustained_anchor.mscx"));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 2u);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    // At m1 beat 2 (tick 1/4), LH is sustaining its whole note from beat 1; RH has a new quarter note.
+    // At m2 beat 4 (tick 7/4), RH is sustaining its whole note from beat 1; LH has a new quarter note.
+    Segment* startSeg = m1->findSegment(SegmentType::ChordRest, Fraction(1, 4));
+    Segment* endSeg = m2->findSegment(SegmentType::ChordRest, Fraction(7, 4));
+    ASSERT_TRUE(startSeg && endSeg);
+
+    Note* rhStartNote = toChord(startSeg->element(0))->notes().front();
+    Note* lhEndNote = toChord(endSeg->element(4))->notes().front();
+    ASSERT_TRUE(rhStartNote && lhEndNote);
+
+    score->selection().setRange(startSeg, nullptr, 0, 2);
+    std::unique_ptr<Parenthesis> universalBracket(Factory::createParenthesis(score->dummy()));
+    universalBracket->setPaletteMode(ParenthesesMode::BOTH);
+    universalBracket->setParenthesisStyle(ParenthesisStyle::BRACKET);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply sustained-note passage brackets"),
+                                             [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalBracket.get());
+        EXPECT_EQ(applied.size(), 2u);
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* startGroup = rhStartNote->elementParenthesisGroup();
+    const ParenthesisGroup* endGroup = lhEndNote->elementParenthesisGroup();
+    ASSERT_TRUE(startGroup && startGroup->leftParen() && !startGroup->rightParen());
+    ASSERT_TRUE(endGroup && !endGroup->leftParen() && endGroup->rightParen());
+
+    EXPECT_EQ(startGroup->size(), 1u);
+    EXPECT_TRUE(startGroup->leftParen()->spanStaff());
+    EXPECT_EQ(startGroup->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(startGroup->leftParen()->spanStavesBelow(), 1);
+
+    EXPECT_EQ(endGroup->size(), 1u);
+    EXPECT_TRUE(endGroup->rightParen()->spanStaff());
+    EXPECT_EQ(endGroup->rightParen()->spanStavesAbove(), 1);
+    EXPECT_EQ(endGroup->rightParen()->spanStavesBelow(), 0);
+
+    // Both brackets vertically span both Piano staves (RH top to LH bottom) and sit outside their anchored edge notes
+    const System* sys = m1->system();
+    ASSERT_TRUE(sys && sys->staves().size() >= 2u);
+    const double twoStaffSpan = (sys->staff(1)->y() + score->staff(1)->staffHeight(m1->tick())) - sys->staff(0)->y();
+    EXPECT_GE(startGroup->leftParen()->ldata()->height(), twoStaffSpan);
+    EXPECT_GE(endGroup->rightParen()->ldata()->height(), twoStaffSpan);
+    EXPECT_LT(startGroup->leftParen()->pagePos().x(), rhStartNote->pagePos().x());
+    EXPECT_GT(endGroup->rightParen()->pagePos().x(), lhEndNote->pagePos().x());
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3RangePassagePartBoundariesAndLedgerOverhang)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1"><Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff><Instrument/></Part>
+    <Part id="2">
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="3"><StaffType group="pitched"><name>stdNormal</name></StaffType><defaultClef>F</defaultClef></Staff>
+      <Instrument/>
+    </Part>
+    <Part id="3"><Staff id="4"><StaffType group="pitched"><name>stdNormal</name></StaffType><defaultClef>F</defaultClef></Staff><Instrument/></Part>
+    <Staff id="1">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>half</durationType><Note><pitch>69</pitch><tpc>17</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord></voice></Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>half</durationType><Note><pitch>84</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>half</durationType><Note><pitch>74</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord></voice></Measure>
+    </Staff>
+    <Staff id="3">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>half</durationType><Note><pitch>36</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>half</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>52</pitch><tpc>18</tpc></Note></Chord></voice></Measure>
+    </Staff>
+    <Staff id="4">
+      <Measure><voice><TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig><Chord><durationType>half</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>50</pitch><tpc>16</tpc></Note></Chord></voice></Measure>
+      <Measure><voice><Chord><durationType>half</durationType><Note><pitch>52</pitch><tpc>18</tpc></Note></Chord><Chord><durationType>half</durationType><Note><pitch>55</pitch><tpc>15</tpc></Note></Chord></voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_range_part_boundaries.mscx"));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 4u);
+    ASSERT_EQ(score->parts().size(), 3u);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+    Segment* startSeg = m1->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    Segment* endSeg = m2->findSegment(SegmentType::ChordRest, Fraction(6, 4));
+    ASSERT_TRUE(startSeg && endSeg);
+
+    score->selection().setRange(startSeg, nullptr, 0, 4);
+    std::unique_ptr<Parenthesis> universalPair(Factory::createParenthesis(score->dummy()));
+    universalPair->setPaletteMode(ParenthesesMode::BOTH);
+    universalPair->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply multi-part passage parens"),
+                                             [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalPair.get());
+        EXPECT_EQ(applied.size(), 6u);
+    });
+    score->doLayout();
+
+    Note* vlnStart = toChord(startSeg->element(0))->notes().front();
+    Note* pnoRhStart = toChord(startSeg->element(4))->notes().front();
+    Note* pnoLhStart = toChord(startSeg->element(8))->notes().front();
+    Note* celloStart = toChord(startSeg->element(12))->notes().front();
+
+    Note* vlnEnd = toChord(endSeg->element(0))->notes().front();
+    Note* pnoRhEnd = toChord(endSeg->element(4))->notes().front();
+    Note* pnoLhEnd = toChord(endSeg->element(8))->notes().front();
+    Note* celloEnd = toChord(endSeg->element(12))->notes().front();
+
+    const ParenthesisGroup* vlnStartGrp = vlnStart->elementParenthesisGroup();
+    const ParenthesisGroup* pnoStartGrp = pnoRhStart->elementParenthesisGroup();
+    const ParenthesisGroup* celloStartGrp = celloStart->elementParenthesisGroup();
+    ASSERT_TRUE(vlnStartGrp && pnoStartGrp && celloStartGrp);
+    EXPECT_EQ(pnoStartGrp, pnoLhStart->elementParenthesisGroup());
+    EXPECT_NE(vlnStartGrp, pnoStartGrp);
+    EXPECT_NE(pnoStartGrp, celloStartGrp);
+
+    const ParenthesisGroup* vlnEndGrp = vlnEnd->elementParenthesisGroup();
+    const ParenthesisGroup* pnoEndGrp = pnoRhEnd->elementParenthesisGroup();
+    const ParenthesisGroup* celloEndGrp = celloEnd->elementParenthesisGroup();
+    ASSERT_TRUE(vlnEndGrp && pnoEndGrp && celloEndGrp);
+    EXPECT_EQ(pnoEndGrp, pnoLhEnd->elementParenthesisGroup());
+    EXPECT_NE(vlnEndGrp, pnoEndGrp);
+    EXPECT_NE(pnoEndGrp, celloEndGrp);
+
+    // Violin & Cello span 1 staff each; Piano spans RH + LH plus C6/C2 ledger-line overhang
+    EXPECT_EQ(vlnStartGrp->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(vlnStartGrp->leftParen()->spanStavesBelow(), 0);
+    EXPECT_EQ(pnoStartGrp->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(pnoStartGrp->leftParen()->spanStavesBelow(), 1);
+    EXPECT_EQ(celloStartGrp->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(celloStartGrp->leftParen()->spanStavesBelow(), 0);
+
+    const System* sys = m1->system();
+    ASSERT_TRUE(sys && sys->staves().size() >= 4u);
+    const double sp = score->style().spatium();
+    EXPECT_LT(vlnStartGrp->leftParen()->ldata()->height(), 6.0 * sp);
+    EXPECT_LT(celloStartGrp->leftParen()->ldata()->height(), 6.0 * sp);
+
+    const double pnoTopY = sys->staff(1)->y();
+    const double pnoBottomY = sys->staff(2)->y() + score->staff(2)->staffHeight(m1->tick());
+    const Parenthesis* pnoLeft = pnoStartGrp->leftParen();
+    const double pnoParenTop = pnoLeft->ldata()->startY();
+    const double pnoParenBottom = pnoLeft->ldata()->startY() + pnoLeft->ldata()->height();
+    EXPECT_LT(pnoParenTop, pnoTopY - sp);
+    EXPECT_GT(pnoParenBottom, pnoBottomY + sp);
+}
+
+TEST_F(Engraving_ParenthesesTests, phase3RangePassageHideEmptyStavesSpacingExcerptAndXmlRoundtrip)
+{
+    static const std::string xml
+        =
+            R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType><defaultClef>F</defaultClef></Staff>
+      <Instrument/>
+    </Part>
+    <Staff id="1">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>65</pitch><tpc>13</tpc></Note></Chord>
+      </voice></Measure>
+      <Measure><voice>
+        <Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>69</pitch><tpc>17</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>71</pitch><tpc>19</tpc></Note></Chord>
+        <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+      </voice></Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure><voice>
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
+      </voice></Measure>
+      <Measure><voice>
+        <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
+      </voice></Measure>
+    </Staff>
+  </Score>
+</museScore>)XML";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(xml, u"phase3_range_hide_excerpt_xml.mscx"));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 2u);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    // Select [m1 beat 2 .. m2 beat 4] across both Piano staves:
+    // at m1 beat 2, LH has no element (whole rest starts at beat 1), so leftParen anchors on RH with spanStavesBelow == 1
+    Segment* startSeg = m1->findSegment(SegmentType::ChordRest, Fraction(1, 4));
+    Segment* midSeg = m1->findSegment(SegmentType::ChordRest, Fraction(2, 4));
+    Segment* endSeg = m2->findSegment(SegmentType::ChordRest, Fraction(7, 4));
+    ASSERT_TRUE(startSeg && midSeg && endSeg);
+
+    Note* rhStartNote = toChord(startSeg->element(0))->notes().front();
+    Note* rhMidNote = toChord(midSeg->element(0))->notes().front();
+    Note* rhEndNote = toChord(endSeg->element(0))->notes().front();
+    ASSERT_TRUE(rhStartNote && rhMidNote && rhEndNote);
+
+    score->selection().setRange(startSeg, nullptr, 0, 2);
+    std::unique_ptr<Parenthesis> universalBracket(Factory::createParenthesis(score->dummy()));
+    universalBracket->setPaletteMode(ParenthesesMode::BOTH);
+    universalBracket->setParenthesisStyle(ParenthesisStyle::BRACKET);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Apply Piano passage brackets"), [&](Transaction& tx) {
+        const auto applied = EditParentheses::applyParenthesisToRange(tx, score.get(), score->selection(), universalBracket.get());
+        EXPECT_EQ(applied.size(), 2u);
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* startGroup = rhStartNote->elementParenthesisGroup();
+    const ParenthesisGroup* endGroup = rhEndNote->elementParenthesisGroup();
+    ASSERT_TRUE(startGroup && startGroup->leftParen());
+    ASSERT_TRUE(endGroup && endGroup->rightParen());
+    Parenthesis* startParen = startGroup->leftParen();
+    Parenthesis* endParen = endGroup->rightParen();
+
+    // 1) HorizontalSpacing: Segment::createShape reserves space for startParen on BOTH spanned staves (0 and 1)
+    auto shapeHasParen = [](const Shape& sh, const Parenthesis* p) {
+        return std::any_of(sh.elements().begin(), sh.elements().end(), [p](const ShapeElement& se) {
+            return se.item() == p;
+        });
+    };
+    EXPECT_TRUE(shapeHasParen(startSeg->staffShape(0), startParen));
+    EXPECT_TRUE(shapeHasParen(startSeg->staffShape(1), startParen));
+
+    // 2) Hide empty staves reduces vertical height to the remaining visible RH staff
+    const double sp = score->style().spatium();
+    const double twoStaffHeight = startParen->ldata()->height();
+    score->style().set(Sid::hideEmptyStaves, true);
+    score->style().set(Sid::dontHideStavesInFirstSystem, false);
+    score->parts().front()->setHideStavesWhenIndividuallyEmpty(true);
+    score->doLayout();
+
+    ASSERT_TRUE(m1->system() && m1->system()->staves().size() >= 2u);
+    EXPECT_FALSE(m1->system()->staff(1)->show());
+    const double hiddenHeight = startParen->ldata()->height();
+    EXPECT_LT(hiddenHeight, twoStaffHeight - 3.0 * sp);
+    EXPECT_LT(hiddenHeight, 6.0 * sp);
+
+    score->style().set(Sid::hideEmptyStaves, false);
+    score->doLayout();
+    EXPECT_NEAR(startParen->ldata()->height(), twoStaffHeight, 1e-4);
+
+    // 3) Excerpt cloning: 2-staff Piano excerpt preserves spanStavesBelow == 1; 1-staff linked staff clamps to 0
+    Excerpt* pianoExcerpt = Excerpt::createExcerptsFromParts({ score->parts().front() }, score.get()).front();
+    ASSERT_TRUE(pianoExcerpt);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Create Piano excerpt"), [&](Transaction&) {
+        score->initAndAddExcerpt(pianoExcerpt, false);
+    });
+    Score* exScore = pianoExcerpt->excerptScore();
+    ASSERT_TRUE(exScore);
+    exScore->doLayout();
+    const EngravingItem* exStartNote = rhStartNote->findLinkedInScore(exScore);
+    ASSERT_TRUE(exStartNote && exStartNote->elementParenthesisGroup() && exStartNote->elementParenthesisGroup()->leftParen());
+    const Parenthesis* exStartParen = exStartNote->elementParenthesisGroup()->leftParen();
+    EXPECT_TRUE(exStartParen->spanStaff());
+    EXPECT_EQ(exStartParen->spanStavesAbove(), 0);
+    EXPECT_EQ(exStartParen->spanStavesBelow(), 1);
+
+    // Single-staff clone of RH (staff 0 -> new linked staff) clamps spanStavesBelow to 0 while keeping spanStaff == true
+    Staff* linkedSingleStaff = Factory::createStaff(score->parts().front());
+    linkedSingleStaff->setPart(score->parts().front());
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Clone single linked staff"), [&](Transaction&) {
+        score->undoInsertStaff(linkedSingleStaff, 2, false);
+        Excerpt::cloneStaff(score->staff(0), linkedSingleStaff);
+    });
+    score->doLayout();
+    const EngravingItem* linkedRhStartNote = rhStartNote->findLinkedInStaff(linkedSingleStaff);
+    ASSERT_TRUE(linkedRhStartNote && linkedRhStartNote->elementParenthesisGroup()
+                && linkedRhStartNote->elementParenthesisGroup()->leftParen());
+    const Parenthesis* linkedStartParen = linkedRhStartNote->elementParenthesisGroup()->leftParen();
+    EXPECT_TRUE(linkedStartParen->spanStaff());
+    EXPECT_EQ(linkedStartParen->spanStavesAbove(), 0);
+    EXPECT_EQ(linkedStartParen->spanStavesBelow(), 0);
+
+    // Undo the temporary linked staff insertion before XML roundtrip so score stays a clean 2-staff Piano
+    score->undoRedo(true, 0);
+    score->doLayout();
+
+    // 4) XML roundtrip & 0-byte default churn (add a normal non-spanStaff notehead pair + set spanStavesAbove=1 on endParen)
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add regular note paren and spanAbove"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToNotes(tx, { rhMidNote });
+        endParen->undoChangeProperty(Pid::PARENTHESIS_SPAN_STAVES_ABOVE, 1);
+    });
+
+    const String tmpFile = u"phase3_range_spanstaff_out.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    muse::ByteArray xmlBytes;
+    ASSERT_TRUE(muse::io::File::readFile(tmpFile, xmlBytes));
+    const std::string savedXml(xmlBytes.constChar(), xmlBytes.size());
+
+    EXPECT_NE(savedXml.find("<spanStaff>1</spanStaff>"), std::string::npos);
+    EXPECT_NE(savedXml.find("<spanStavesBelow>1</spanStavesBelow>"), std::string::npos);
+    EXPECT_NE(savedXml.find("<spanStavesAbove>1</spanStavesAbove>"), std::string::npos);
+    EXPECT_EQ(savedXml.find("<spanStaff>0</spanStaff>"), std::string::npos);
+    EXPECT_EQ(savedXml.find("<spanStavesAbove>0</spanStavesAbove>"), std::string::npos);
+    EXPECT_EQ(savedXml.find("<spanStavesBelow>0</spanStavesBelow>"), std::string::npos);
+
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+    reloaded->doLayout();
+
+    Measure* rm1 = reloaded->firstMeasure();
+    Measure* rm2 = rm1 ? rm1->nextMeasure() : nullptr;
+    ASSERT_TRUE(rm1 && rm2);
+    Note* rStartNote = toChord(rm1->findSegment(SegmentType::ChordRest, Fraction(1, 4))->element(0))->notes().front();
+    Note* rMidNote = toChord(rm1->findSegment(SegmentType::ChordRest, Fraction(2, 4))->element(0))->notes().front();
+    Note* rEndNote = toChord(rm2->findSegment(SegmentType::ChordRest, Fraction(7, 4))->element(0))->notes().front();
+
+    ASSERT_TRUE(rStartNote->elementParenthesisGroup() && rStartNote->elementParenthesisGroup()->leftParen());
+    EXPECT_TRUE(rStartNote->elementParenthesisGroup()->leftParen()->spanStaff());
+    EXPECT_EQ(rStartNote->elementParenthesisGroup()->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(rStartNote->elementParenthesisGroup()->leftParen()->spanStavesBelow(), 1);
+
+    ASSERT_TRUE(rEndNote->elementParenthesisGroup() && rEndNote->elementParenthesisGroup()->rightParen());
+    EXPECT_TRUE(rEndNote->elementParenthesisGroup()->rightParen()->spanStaff());
+    EXPECT_EQ(rEndNote->elementParenthesisGroup()->rightParen()->spanStavesAbove(), 1);
+    EXPECT_EQ(rEndNote->elementParenthesisGroup()->rightParen()->spanStavesBelow(), 1);
+
+    ASSERT_TRUE(rMidNote->elementParenthesisGroup() && rMidNote->elementParenthesisGroup()->leftParen());
+    EXPECT_FALSE(rMidNote->elementParenthesisGroup()->leftParen()->spanStaff());
+    EXPECT_EQ(rMidNote->elementParenthesisGroup()->leftParen()->spanStavesAbove(), 0);
+    EXPECT_EQ(rMidNote->elementParenthesisGroup()->leftParen()->spanStavesBelow(), 0);
+}
