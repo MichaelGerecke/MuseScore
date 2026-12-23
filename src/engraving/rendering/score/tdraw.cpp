@@ -2595,12 +2595,22 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
         return;
     }
 
-    painter->setBrush(Brush(pen.color()));
-    pen.setCapStyle(PenCapStyle::RoundCap);
-    pen.setJoinStyle(PenJoinStyle::RoundJoin);
-    pen.setWidthF(item->ldata()->endPointThickness * item->spatium() * item->ldata()->intrinsicMag());
+    painter->setBrush(Brush(penColor));
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        // Fill closed bracket polygon without stroke so 90-degree corners stay sharp
+        painter->setNoPen();
+    } else {
+        const double strokeWidth = item->ldata()->endPointThickness * item->spatium() * item->ldata()->intrinsicMag();
+        if (strokeWidth > 0.0) {
+            pen.setCapStyle(PenCapStyle::RoundCap);
+            pen.setJoinStyle(PenJoinStyle::RoundJoin);
+            pen.setWidthF(strokeWidth);
+            painter->setPen(pen);
+        } else {
+            painter->setNoPen();
+        }
+    }
 
-    painter->setPen(pen);
     painter->drawPath(item->ldata()->path());
 }
 
