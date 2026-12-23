@@ -257,6 +257,11 @@ SignatureGroupBounds computeSignatureGroupBounds(const EngravingItem* owner, con
                 const double trim = std::min(0.25 * sp, 0.25 * elRect.height());
                 elTop += trim;
                 elBottom -= trim;
+            } else if (el->isBarLine()) {
+                // Keep small barline parentheses inset inside the outer staff lines
+                const double trim = std::min(0.35 * sp, 0.25 * elRect.height());
+                elTop += trim;
+                elBottom -= trim;
             }
         }
 
@@ -877,6 +882,14 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
         }
         break;
     case ElementType::STEM:
+        if (owner && owner->isStem()) {
+            // Keep parentheses hugging thin stems closely while leaving flags at normal internal padding
+            const double internalPadding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
+            padding = std::min(0.1 * spatium, internalPadding);
+        } else {
+            padding = 0.3 * spatium;
+        }
+        break;
     case ElementType::HOOK:
         if (owner && owner->isStem()) {
             padding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
@@ -917,7 +930,11 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
         const Parenthesis* otherParen = toParenthesis(other);
         const bool hasBracket = (paren && paren->parenthesisStyle() == ParenthesisStyle::BRACKET)
                                 || (otherParen && otherParen->parenthesisStyle() == ParenthesisStyle::BRACKET);
-        if (samePair && hasBracket) {
+        if (samePair && owner && owner->isStem()) {
+            // Tall, narrow stems should not inherit a height-scaled minimum pair gap
+            const double internalPadding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
+            padding = hasBracket ? std::max(0.2 * spatium, internalPadding) : 0.25 * spatium;
+        } else if (samePair && hasBracket) {
             // Keep opposing square-bracket hooks visibly separated
             const double internalPadding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
             padding = std::max(0.2 * spatium, internalPadding);
@@ -1531,7 +1548,7 @@ void ParenthesisLayout::setStemValues(Parenthesis* item, Parenthesis::LayoutData
     applyVerticalExtensions(item, ldata);
     populateStyleLayoutValues(item, ldata, mag, intrinsicMag);
 
-    const double padding = ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * sp * intrinsicMag;
+    const double padding = std::min(0.1 * sp, ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * sp) * intrinsicMag;
     ldata->setPosX(item->direction() == DirectionH::RIGHT ? stemBbox.right() + padding : stemBbox.left() - padding);
 }
 
@@ -1888,7 +1905,7 @@ void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* r
         return;
     }
 
-    if (!rightAgainstLeft.has_value()) {
+    if (!rightAgainstLeft.has_value() || *rightAgainstLeft <= baseRight) {
         return;
     }
 
@@ -1927,7 +1944,11 @@ Shape ParenthesisLayout::getParentShape(const EngravingItem* parent)
     if (parent->isStem()) {
         const Stem* stem = toStem(parent);
         const Chord* chord = stem->chord();
+        // Strip stem's own attached parentheses so layoutParentheses spaces against the bare stem (+ flag), not itself
         Shape stemShape = stem->shape();
+        stemShape.remove_if([](ShapeElement& s) {
+            return !s.item() || s.item()->isParenthesis();
+        });
         if (chord && !chord->beam()) {
             if (const Hook* hook = chord->hook(); hook && !hook->ldata()->isSkipDraw()) {
                 stemShape.add(hook->shape().translated(hook->pos() - stem->pos()));
@@ -2208,7 +2229,15 @@ bool ParenthesisLayout::isInternalParenPadding(const EngravingItem* item1, const
 double ParenthesisLayout::computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2)
 {
     const Parenthesis* paren = item1->isParenthesis() ? toParenthesis(item1) : toParenthesis(item2);
-    const EngravingItem* paddingTarget = paren ? paren->targetItem() : nullptr;
+    const EngravingItem* paddingTarget = nullptr;
+    if (paren) {
+        if (const ParenthesisGroup* group = paren->enclosingGroup(); group && !group->empty()) {
+            // Use the edge member facing the neighbor so mixed groups (e.g. Clef + BarLine) pad appropriately on each side
+            paddingTarget = paren->direction() == DirectionH::RIGHT ? group->elements().back() : group->elements().front();
+        } else {
+            paddingTarget = paren->targetItem();
+        }
+    }
     if (!paddingTarget || !paddingTarget->score()) {
         return 0.0;
     }

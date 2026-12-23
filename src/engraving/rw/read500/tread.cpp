@@ -584,7 +584,33 @@ bool TRead::readItemProperties(EngravingItem* item, XmlReader& e, ReadContext& c
     } else if (TRead::readProperty(item, tag, e, ctx, Pid::PLACEMENT)) {
     } else if (tag == "z") {
         item->setZ(e.readInt());
-    } else if (TRead::readProperty(item, tag, e, ctx, Pid::HAS_PARENTHESES)) {
+    } else if (tag == propertyName(Pid::HAS_PARENTHESES)) {
+        // Construct parentheses directly without pushing undo commands during XML read / clipboard paste;
+        // subsequent <Parenthesis> child elements cleanly replace these placeholders in EngravingItem::add().
+        const ParenthesesMode mode = readPropertyValue(Pid::HAS_PARENTHESES, e, ctx).value<ParenthesesMode>();
+        if (!ctx.shouldSkipProperty(Pid::HAS_PARENTHESES)) {
+            if (item->isNote() && !ctx.pasteMode()) {
+                item->setProperty(Pid::HAS_PARENTHESES, mode);
+            } else {
+                auto ensureDirectParen = [item, &ctx](DirectionH dir) {
+                    Parenthesis* existing = (dir == DirectionH::LEFT) ? item->leftParen() : item->rightParen();
+                    if (existing) {
+                        return;
+                    }
+                    Parenthesis* p = Factory::createParenthesis(item);
+                    p->setDirection(dir);
+                    p->setTrack(ctx.track());
+                    p->setVisible(item->visible());
+                    item->add(p);
+                };
+                if (mode & ParenthesesMode::LEFT) {
+                    ensureDirectParen(DirectionH::LEFT);
+                }
+                if (mode & ParenthesesMode::RIGHT) {
+                    ensureDirectParen(DirectionH::RIGHT);
+                }
+            }
+        }
     } else if (tag == "Parenthesis") {
         Parenthesis* p = Factory::createParenthesis(item);
         TRead::read(p, e, ctx);
@@ -3410,12 +3436,12 @@ bool TRead::readProperties(Note* n, XmlReader& e, ReadContext& ctx)
             pt->setEndNote(n);
         }
         n->add(pt);
-    } else if (Spanner* spanner = tryCreateSpanner(tag, ctx, /*requireNoteAnchor*/ true)) {
-        TRead::readItem(spanner, e, ctx);
     } else if (tag == "overrideBendVisibilityRules") {
         n->setOverrideBendVisibilityRules(e.readBool());
     } else if (TRead::readProperty(n, tag, e, ctx, Pid::HIDE_GENERATED_PARENTHESES)) {
     } else if (readItemProperties(n, e, ctx)) {
+    } else if (Spanner* spanner = tryCreateSpanner(tag, ctx, /*requireNoteAnchor*/ true)) {
+        TRead::readItem(spanner, e, ctx);
     } else {
         return false;
     }

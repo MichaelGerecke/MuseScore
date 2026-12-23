@@ -99,7 +99,6 @@ PointF HarmonyLayout::calculateBoundingRect(const Harmony* item, Harmony::Layout
             newPosY = ypos - ((item->align() == AlignV::BOTTOM) ? -ldata->bbox().height() : 0.0);
         }
     } else {
-        layoutModifierParentheses(item, ctx);
         RectF bb;
         RectF hAlignBox;
         for (HarmonyRenderItem* renderItem : item->ldata()->renderItemList()) {
@@ -212,10 +211,10 @@ PointF HarmonyLayout::calculateBoundingRect(const Harmony* item, Harmony::Layout
     return newPos;
 }
 
-void HarmonyLayout::layoutModifierParentheses(const Harmony* item, const LayoutContext& ctx)
+void HarmonyLayout::layoutModifierParentheses(const Harmony* item, const std::vector<HarmonyRenderItem*>& itemList,
+                                              const LayoutContext& ctx)
 {
     const double spatium = item->spatium();
-    const std::vector<HarmonyRenderItem*>& itemList = item->ldata()->renderItemList();
     // Layout parentheses via shared ParenthesisLayout::layoutInternalParenthesis
     std::vector<ChordSymbolParen*> openingParenStack;
     double lastTextSegHeight = 0.0;
@@ -417,10 +416,6 @@ void HarmonyLayout::render(Harmony* item, Harmony::LayoutData* ldata, const Layo
         harmonyCtx.usePersistentParens = true;
         renderSingleHarmony(item, ldata, harmonyCtx, ctx);
 
-        chordTextSegments.emplace(std::pair<double, std::vector<HarmonyRenderItem*> > { harmonyCtx.x(), harmonyCtx.renderItemList });
-        ldata->renderItemList.mut_value().insert(ldata->renderItemList.mut_value().end(),
-                                                 harmonyCtx.renderItemList.begin(), harmonyCtx.renderItemList.end());
-
         // Measure divider spacing from lowest baseline and highest cap-height in segments
         double rootBaseline = harmonyCtx.renderItemList.empty() ? -DBL_MAX : harmonyCtx.renderItemList.front()->y();
         double bottomBaseline = -DBL_MAX;
@@ -441,6 +436,23 @@ void HarmonyLayout::render(Harmony* item, Harmony::LayoutData* ldata, const Layo
             ldata->baseline = -diff;
         }
 
+        // Lay out each polychord row's internal parentheses independently so horizontal space
+        // adjustments stay isolated per row and polychord row alignment sees the final paren widths.
+        layoutModifierParentheses(item, harmonyCtx.renderItemList, ctx);
+
+        double rowRight = -DBL_MAX;
+        for (const HarmonyRenderItem* renderItem : harmonyCtx.renderItemList) {
+            const RectF r = renderItem->tightBoundingRect().translated(renderItem->x(), renderItem->y());
+            if (r.isValid()) {
+                rowRight = std::max(rowRight, r.right());
+            }
+        }
+        const double rowWidth = (rowRight > -DBL_MAX) ? std::max(rowRight, harmonyCtx.x()) : harmonyCtx.x();
+
+        chordTextSegments.emplace(std::pair<double, std::vector<HarmonyRenderItem*> > { rowWidth, harmonyCtx.renderItemList });
+        ldata->renderItemList.mut_value().insert(ldata->renderItemList.mut_value().end(),
+                                                 harmonyCtx.renderItemList.begin(), harmonyCtx.renderItemList.end());
+
         double topCapHeight = DBL_MAX;
         for (const HarmonyRenderItem* renderItem : harmonyCtx.renderItemList) {
             if (const TextSegment* ts = dynamic_cast<const TextSegment*>(renderItem)) {
@@ -453,7 +465,9 @@ void HarmonyLayout::render(Harmony* item, Harmony::LayoutData* ldata, const Layo
             break;
         }
 
-        assert(!muse::RealIsEqual(topCapHeight, DBL_MAX));
+        if (muse::RealIsEqual(topCapHeight, DBL_MAX)) {
+            topCapHeight = harmonyCtx.y() - FontMetrics::capHeight(item->font());
+        }
 
         harmonyCtx.setx(0);
         harmonyCtx.sety(topCapHeight);
@@ -551,6 +565,30 @@ void HarmonyLayout::doRenderSingleHarmony(Harmony* item, Harmony::LayoutData* ld
         if (cd) {
             render(item, ldata, stackModifiers ? cd->renderListStacked : cd->renderList, harmonyCtx, ctx, 0);
         }
+    } else if (item->harmonyType() != HarmonyType::ROMAN && (info->textName().contains(u'(') || info->textName().contains(u')'))) {
+        // Tokenize parentheses in unparsed/rootless chord text (e.g. polychord subchord "(#13)")
+        // so they bind to Harmony's persistent internal parentheses just like parsed modifiers.
+        const String& raw = info->textName();
+        String chunk;
+        auto flushChunk = [&]() {
+            if (!chunk.isEmpty()) {
+                render(item, ldata, chunk, harmonyCtx);
+                chunk.clear();
+            }
+        };
+        for (size_t idx = 0; idx < raw.size(); ++idx) {
+            const Char ch = raw.at(idx);
+            if (ch == u'(') {
+                flushChunk();
+                renderActionParen(item, std::make_shared<RenderActionParenLeft>(), harmonyCtx);
+            } else if (ch == u')') {
+                flushChunk();
+                renderActionParen(item, std::make_shared<RenderActionParenRight>(), harmonyCtx);
+            } else {
+                chunk.append(ch);
+            }
+        }
+        flushChunk();
     } else {
         render(item, ldata, info->textName(), harmonyCtx);
     }

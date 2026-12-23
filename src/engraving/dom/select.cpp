@@ -55,6 +55,7 @@
 #include "mscore.h"
 #include "note.h"
 #include "notedot.h"
+#include "ornament.h"
 #include "pagelockindicator.h"
 #include "parenthesis.h"
 #include "part.h"
@@ -1103,6 +1104,36 @@ void Selection::updateSelectedElements()
             appendFiltered(seg);
         }
     }
+
+    // Include attached outer/group parentheses for all range-selected elements so range highlighting is consistent
+    std::unordered_set<EngravingItem*> selectedSet(m_el.begin(), m_el.end());
+    std::vector<EngravingItem*> attachedParens;
+    auto appendParenIfNew = [&selectedSet, &attachedParens](Parenthesis* paren) {
+        if (paren && selectedSet.insert(paren).second) {
+            attachedParens.push_back(paren);
+        }
+    };
+    auto appendItemParens = [&appendParenIfNew](const EngravingItem* item) {
+        if (!item) {
+            return;
+        }
+        appendParenIfNew(item->leftParen());
+        appendParenIfNew(item->rightParen());
+        if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
+            appendParenIfNew(group->leftParen());
+            appendParenIfNew(group->rightParen());
+        }
+    };
+    for (const EngravingItem* item : m_el) {
+        appendItemParens(item);
+        if (item && item->isOrnament()) {
+            const Ornament* ornament = toOrnament(item);
+            appendItemParens(ornament->accidentalAbove());
+            appendItemParens(ornament->accidentalBelow());
+        }
+    }
+    m_el.insert(m_el.end(), attachedParens.begin(), attachedParens.end());
+
     update();
     m_score->setSelectionChanged(true);
 }

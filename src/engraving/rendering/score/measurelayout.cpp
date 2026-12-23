@@ -962,6 +962,11 @@ void MeasureLayout::createEndBarLines(Measure* m, bool isLastMeasureInSystem, La
             }
             barLine->mutldata()->moveX(barlineWidth - barLine->width());
         }
+        // Lay out Measure-owned parenthesis groups after end barlines are positioned so
+        // barlineSeg->createShapes() includes barline parentheses for HorizontalSpacing.
+        if (m->parenthesisGroups() && !m->parenthesisGroups()->empty()) {
+            ParenthesisLayout::layoutMeasureParenthesisGroups(m, ctx);
+        }
         barlineSeg->createShapes();
     }
 

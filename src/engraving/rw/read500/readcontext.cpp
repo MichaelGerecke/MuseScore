@@ -24,12 +24,16 @@
 
 #include <algorithm>
 
+#include "global/containers.h"
+
+#include "dom/chord.h"
 #include "dom/factory.h"
 #include "dom/masterscore.h"
 #include "dom/measure.h"
 #include "dom/note.h"
 #include "dom/parenthesis.h"
 #include "dom/score.h"
+#include "dom/segment.h"
 #include "editing/editparentheses.h"
 
 #include "log.h"
@@ -357,8 +361,36 @@ void ReadContext::resolvePendingParenGroups()
             continue;
         }
 
-        elements.erase(std::remove_if(elements.begin(), elements.end(), [owner](const EngravingItem* el) {
-            return !el || owner->findParenthesisGroupForItem(el) != nullptr;
+        elements.erase(std::remove_if(elements.begin(), elements.end(), [owner, this](const EngravingItem* el) {
+            if (!el || owner->findParenthesisGroupForItem(el) != nullptr) {
+                return true;
+            }
+            if (owner->isMeasure() && el->findMeasure() != owner) {
+                return true;
+            }
+            if (_pasteMode && owner->isMeasure()) {
+                // Guard against elements read and then removed before group resolution (e.g. overwritten by makeGapVoice)
+                const Segment* seg = toSegment(el->findAncestor(ElementType::SEGMENT));
+                if (!seg || seg->measure() != owner) {
+                    return true;
+                }
+                if (el->isNote() || el->isAccidental()) {
+                    const Note* note = el->isNote() ? toNote(el)
+                                       : (el->ownershipParent()
+                                          && el->ownershipParent()->isNote() ? toNote(el->ownershipParent()) : nullptr);
+                    const Chord* chord = note ? note->chord() : nullptr;
+                    const Chord* rootChord = (chord && chord->isGrace() && chord->ownershipParent() && chord->ownershipParent()->isChord())
+                                             ? toChord(chord->ownershipParent()) : chord;
+                    if (!rootChord || seg->element(rootChord->track()) != rootChord) {
+                        return true;
+                    }
+                } else if (el->ownershipParent() == seg) {
+                    if (seg->element(el->track()) != el && !muse::contains(seg->annotations(), const_cast<EngravingItem*>(el))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }), elements.end());
 
         if (elements.empty()) {

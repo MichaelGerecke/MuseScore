@@ -3885,6 +3885,13 @@ void Score::undoChangeElement(EngravingItem* oldElement, EngravingItem* newEleme
         const std::list<EngravingObject*> links = oldElement->linkList();
         for (EngravingObject* obj : links) {
             EngravingItem* item = toEngravingItem(obj);
+            if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
+                const Parenthesis* paren = group->anyParen();
+                if (EngravingItem* owner = paren ? paren->ownershipParentItem() : item->ownershipParentItem()) {
+                    EditParentheses::removeElementsFromParenthesisGroup(owner, { item }, /*removeFromLinked*/ false,
+                                                                        paren && paren->generated());
+                }
+            }
             if (item == oldElement) {
                 undo(new ChangeElement(oldElement, newElement));
             } else {

@@ -4049,3 +4049,431 @@ TEST_F(Engraving_ParenthesesTests, ornamentFermataAndBreathParenthesesLayoutAndT
         }
     }
 }
+
+TEST_F(Engraving_ParenthesesTests, barLineParenthesesSmallInsetAndHorizontalSpacing)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Measure* m2 = m1->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    // Ensure measure 2 starts with an accented high note with an accidental to test NON_KERNING & barAccidentalDistance
+    Chord* nextChord = m2->findChord(m2->tick(), 0);
+    if (!nextChord) {
+        Segment* seg2 = m2->first(SegmentType::ChordRest);
+        ASSERT_TRUE(seg2);
+        score->setNoteRest(seg2, 0, NoteVal(81), Fraction(1, 4)); // A5 above staff
+        score->doLayout();
+        nextChord = m2->findChord(m2->tick(), 0);
+    }
+    ASSERT_TRUE(nextChord && !nextChord->notes().empty());
+    Note* nextNote = nextChord->notes().front();
+    nextNote->setPitch(82); // Bb5 above staff
+    nextNote->setTpcFromPitch();
+    Accidental* nextAcc = Factory::createAccidental(nextNote);
+    nextAcc->setAccidentalType(AccidentalType::FLAT);
+    nextNote->add(nextAcc);
+
+    // Put last note of m1 high on ledger lines too so kerning would collide if barline parens were kernable
+    Chord* lastChordM1 = nullptr;
+    for (Segment* s = m1->first(SegmentType::ChordRest); s; s = s->next(SegmentType::ChordRest)) {
+        if (EngravingItem* el = s->element(0); el && el->isChord()) {
+            lastChordM1 = toChord(el);
+        }
+    }
+    ASSERT_TRUE(lastChordM1 && !lastChordM1->notes().empty());
+    lastChordM1->notes().front()->setPitch(81);
+    lastChordM1->notes().front()->setTpcFromPitch();
+    score->doLayout();
+
+    Segment* endBlSeg = m1->findSegmentR(SegmentType::EndBarLine, m1->ticks());
+    ASSERT_TRUE(endBlSeg);
+    BarLine* endBl = toBarLine(endBlSeg->element(0));
+    ASSERT_TRUE(endBl);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize EndBarLine"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { endBl });
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* blGrp = endBl->elementParenthesisGroup();
+    ASSERT_TRUE(blGrp && blGrp->leftParen() && blGrp->rightParen());
+    Parenthesis* blL = blGrp->leftParen();
+    Parenthesis* blR = blGrp->rightParen();
+    ASSERT_FALSE(blL->ldata()->isSkipDraw());
+    ASSERT_FALSE(blR->ldata()->isSkipDraw());
+
+    const double sp = endBl->spatium();
+    const double staffTop = endBl->pagePos().y();
+    const double staffHeight = score->staff(0)->staffHeight(m1->tick());
+    const double staffBottom = staffTop + staffHeight;
+
+    // 1) Under Sid::smallParens == true, barline parens sit cleanly inset inside outer staff lines
+    ASSERT_TRUE(score->style().styleB(Sid::smallParens));
+    const RectF blLPage = blL->ldata()->bbox().translated(blL->pagePos());
+    const RectF blRPage = blR->ldata()->bbox().translated(blR->pagePos());
+    EXPECT_GT(blLPage.top(), staffTop + 0.1 * sp);
+    EXPECT_LT(blLPage.bottom(), staffBottom - 0.1 * sp);
+    EXPECT_LT(blLPage.height(), staffHeight - 0.4 * sp);
+    EXPECT_NEAR(blLPage.height(), blRPage.height(), 1e-4);
+
+    // 2) Horizontal clearance from preceding note (high above staff) AND following accidental/note in next measure
+    const RectF prevNotePage = lastChordM1->notes().front()->ldata()->bbox().translated(lastChordM1->notes().front()->pagePos());
+    const RectF nextAccPage = nextAcc->ldata()->bbox().translated(nextAcc->pagePos());
+    const RectF nextNotePage = nextNote->ldata()->bbox().translated(nextNote->pagePos());
+    EXPECT_GE(blLPage.left() - prevNotePage.right(), 0.5 * sp);
+    EXPECT_GE(nextAccPage.left() - blRPage.right(), 0.3 * sp);
+    EXPECT_GE(nextNotePage.left() - blRPage.right(), 0.5 * sp);
+
+    // 3) Under Sid::smallParens == false, barline parens still expand beyond the staff lines
+    score->style().set(Sid::smallParens, false);
+    score->doLayout();
+    const RectF tallLPage = blL->ldata()->bbox().translated(blL->pagePos());
+    EXPECT_GT(tallLPage.height(), staffHeight + sp);
+}
+
+TEST_F(Engraving_ParenthesesTests, stemParenthesesTightHorizontalPaddingWithAndWithoutHook)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+
+    // Beat 1: bare quarter note (stem without hook); Beat 2: lone eighth note (stem with hook)
+    Segment* seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+    score->setNoteRest(seg0, 0, NoteVal(67), Fraction(1, 4));
+    Segment* seg1 = m1->findSegment(SegmentType::ChordRest, m1->tick() + Fraction(1, 4));
+    ASSERT_TRUE(seg1);
+    score->setNoteRest(seg1, 0, NoteVal(67), Fraction(1, 8));
+    // Follow with an eighth rest so the eighth note stays un-beamed and gets a Hook (flag)
+    Segment* seg2 = m1->findSegment(SegmentType::ChordRest, m1->tick() + Fraction(3, 8));
+    if (seg2) {
+        score->setRest(seg2->tick(), 0, Fraction(1, 8), false, nullptr);
+    }
+    score->doLayout();
+
+    Chord* bareChord = m1->findChord(m1->tick(), 0);
+    Chord* flagChord = m1->findChord(m1->tick() + Fraction(1, 4), 0);
+    ASSERT_TRUE(bareChord && bareChord->stem() && !bareChord->hook() && !bareChord->beam());
+    ASSERT_TRUE(flagChord && flagChord->stem() && flagChord->hook() && !flagChord->beam());
+
+    Stem* bareStem = bareChord->stem();
+    Stem* flagStem = flagChord->stem();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize bare and flagged stems"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { bareStem, flagStem });
+    });
+    score->doLayout();
+
+    ASSERT_TRUE(bareStem->leftParen() && bareStem->rightParen());
+    ASSERT_TRUE(flagStem->leftParen() && flagStem->rightParen());
+    const double sp = bareStem->spatium();
+
+    // 1) Bare stem: parentheses hug stem tightly and symmetrically (no 1sp height-inflated gap)
+    const RectF bareStemBbox = bareStem->ldata()->bbox().translated(bareStem->pagePos());
+    const RectF bareLPage = bareStem->leftParen()->ldata()->bbox().translated(bareStem->leftParen()->pagePos());
+    const RectF bareRPage = bareStem->rightParen()->ldata()->bbox().translated(bareStem->rightParen()->pagePos());
+    const double bareLeftGap = bareStemBbox.left() - bareLPage.right();
+    const double bareRightGap = bareRPage.left() - bareStemBbox.right();
+    EXPECT_GT(bareLeftGap, 0.02 * sp);
+    EXPECT_LT(bareLeftGap, 0.22 * sp);
+    EXPECT_GT(bareRightGap, 0.02 * sp);
+    EXPECT_LT(bareRightGap, 0.22 * sp);
+    EXPECT_NEAR(bareLeftGap, bareRightGap, 0.08 * sp);
+
+    // 2) Flagged stem: left paren stays tightly hugged to stem (not pulled left by narrow-item centering),
+    //    while right paren stays cleanly outside the Hook
+    const RectF flagStemBbox = flagStem->ldata()->bbox().translated(flagStem->pagePos());
+    const RectF flagHookBbox = flagChord->hook()->ldata()->bbox().translated(flagChord->hook()->pagePos());
+    const RectF flagLPage = flagStem->leftParen()->ldata()->bbox().translated(flagStem->leftParen()->pagePos());
+    const RectF flagRPage = flagStem->rightParen()->ldata()->bbox().translated(flagStem->rightParen()->pagePos());
+    const double flagLeftGap = flagStemBbox.left() - flagLPage.right();
+    EXPECT_GT(flagLeftGap, 0.02 * sp);
+    EXPECT_LT(flagLeftGap, 0.22 * sp);
+    EXPECT_GE(flagRPage.left(), flagHookBbox.right() - 0.1 * sp);
+}
+
+TEST_F(Engraving_ParenthesesTests, polychordLowerAndRootlessInternalParenthesesSelectable)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Segment* seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+
+    // 1) Polychord with rootless lower subchord: A7(b9)|(#13)
+    Harmony* polyRootless = Factory::createHarmony(seg0);
+    polyRootless->setTrack(0);
+    polyRootless->setHarmony(u"A7(b9)|(#13)");
+    seg0->add(polyRootless);
+    score->doLayout();
+
+    ASSERT_TRUE(polyRootless->isPolychord());
+    const InternalParenthesisList* internals = polyRootless->internalParentheses();
+    ASSERT_TRUE(internals);
+    ASSERT_EQ(internals->size(), 4u);
+
+    // Section 0 = upper row "(b9)", section 1 = lower row "(#13)"
+    Parenthesis* upperL = internals->items()[0].paren;
+    Parenthesis* upperR = internals->items()[1].paren;
+    Parenthesis* lowerL = internals->items()[2].paren;
+    Parenthesis* lowerR = internals->items()[3].paren;
+    ASSERT_TRUE(upperL && upperR && lowerL && lowerR);
+
+    for (Parenthesis* p : { upperL, upperR, lowerL, lowerR }) {
+        EXPECT_FALSE(p->ldata()->isSkipDraw());
+        EXPECT_TRUE(p->ldata()->bbox().isValid());
+        EXPECT_GT(p->ldata()->bbox().width(), 0.0);
+        EXPECT_GT(p->ldata()->bbox().height(), 0.0);
+    }
+
+    const RectF upperLPage = upperL->ldata()->bbox().translated(upperL->pagePos());
+    const RectF upperRPage = upperR->ldata()->bbox().translated(upperR->pagePos());
+    const RectF lowerLPage = lowerL->ldata()->bbox().translated(lowerL->pagePos());
+    const RectF lowerRPage = lowerR->ldata()->bbox().translated(lowerR->pagePos());
+
+    // Lower parens sit strictly below upper parens, ordered left-to-right, and hit-test cleanly on their curve
+    EXPECT_LT(upperLPage.bottom(), lowerLPage.top() + 0.05);
+    EXPECT_LT(upperLPage.right(), upperRPage.left());
+    EXPECT_LT(lowerLPage.right(), lowerRPage.left());
+    ASSERT_FALSE(lowerL->shape().empty());
+    ASSERT_FALSE(lowerR->shape().empty());
+    EXPECT_TRUE(lowerL->contains(lowerL->pagePos() + lowerL->shape().elements().front().center()));
+    EXPECT_TRUE(lowerR->contains(lowerR->pagePos() + lowerR->shape().elements().front().center()));
+    EXPECT_EQ(lowerL->matchingParenthesis(), lowerR);
+
+    // Deleting a lower internal paren removes the lower pair from the chord text; Undo restores it
+    const String origPolyName = polyRootless->harmonyName();
+    ASSERT_TRUE(origPolyName.endsWith(u"|(#13)"));
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete lower polychord internal paren"),
+                                             [&](Transaction&) {
+        score->undoRemoveElement(lowerL);
+    });
+    score->doLayout();
+    EXPECT_TRUE(polyRootless->harmonyName().endsWith(u"|#13"));
+    EXPECT_EQ(polyRootless->internalParentheses()->size(), 2u);
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    score->doLayout();
+    EXPECT_EQ(polyRootless->harmonyName(), origPolyName);
+    ASSERT_EQ(polyRootless->internalParentheses()->size(), 4u);
+    EXPECT_FALSE(polyRootless->internalParentheses()->items()[2].paren->ldata()->isSkipDraw());
+
+    // 2) Rooted polychord: A7(b9)|G(b13) — both rows align cleanly without cross-row horizontal bleed
+    polyRootless->setHarmony(u"A7(b9)|G(b13)");
+    score->doLayout();
+    ASSERT_EQ(polyRootless->internalParentheses()->size(), 4u);
+    for (const InternalParenthesisSlot& slot : polyRootless->internalParentheses()->items()) {
+        ASSERT_TRUE(slot.paren);
+        EXPECT_FALSE(slot.paren->ldata()->isSkipDraw());
+        EXPECT_GT(slot.paren->ldata()->bbox().height(), 0.0);
+    }
+    const RectF rootedUpperL = polyRootless->internalParentheses()->items()[0].paren->ldata()->bbox()
+                               .translated(polyRootless->internalParentheses()->items()[0].paren->pagePos());
+    const RectF rootedLowerL = polyRootless->internalParentheses()->items()[2].paren->ldata()->bbox()
+                               .translated(polyRootless->internalParentheses()->items()[2].paren->pagePos());
+    // Upper row should not be shifted far right by lower row's additionalSpace
+    EXPECT_LT(std::abs(rootedUpperL.left() - rootedLowerL.left()), 3.0 * polyRootless->spatium());
+}
+
+TEST_F(Engraving_ParenthesesTests, rangeSelectionParenthesesHighlightingAndCopyPasteAllHosts)
+{
+    std::unique_ptr<MasterScore> score(loadScore(u"single_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+    Measure* m2 = m1->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    // Populate measure 1 with a dotted chord in voice 1 + chord in voice 2 + all supported parenthesizable hosts
+    Segment* seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+    score->setNoteRest(seg0, 0, NoteVal(73), Fraction(3, 8)); // dotted quarter C#5 in voice 1
+    seg0 = m1->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg0);
+    score->setNoteRest(seg0, 1, NoteVal(64), Fraction(1, 4)); // quarter E4 in voice 2
+    score->doLayout();
+
+    Chord* chV1 = m1->findChord(m1->tick(), 0);
+    Chord* chV2 = m1->findChord(m1->tick(), 1);
+    ASSERT_TRUE(chV1 && !chV1->notes().empty() && chV1->stem());
+    ASSERT_TRUE(chV2 && !chV2->notes().empty());
+
+    Segment* liveSeg0 = chV1->segment();
+    ASSERT_TRUE(liveSeg0);
+
+    Note* nV1 = chV1->notes().front();
+    Note* nV2 = chV2->notes().front();
+    ASSERT_FALSE(nV1->dots().empty());
+    NoteDot* dot = nV1->dots().front();
+    Stem* stem = chV1->stem();
+
+    Accidental* acc = nV1->accidental();
+    ASSERT_TRUE(acc);
+
+    Articulation* artic = Factory::createArticulation(chV1);
+    artic->setSymId(SymId::articAccentAbove);
+    chV1->add(artic);
+
+    Ornament* orn = Factory::createOrnament(chV1);
+    orn->setSymId(SymId::ornamentTurn);
+    orn->setShowAccidental(OrnamentShowAccidental::ALWAYS);
+    orn->setTrack(chV1->track());
+    chV1->add(orn);
+
+    Harmony* harm = Factory::createHarmony(liveSeg0);
+    harm->setTrack(0);
+    harm->setHarmony(u"C7");
+    liveSeg0->add(harm);
+
+    FretDiagram* fd = Factory::createFretDiagram(liveSeg0);
+    fd->setTrack(0);
+    liveSeg0->add(fd);
+
+    Fermata* ferm = Factory::createFermata(liveSeg0);
+    ASSERT_TRUE(ferm);
+    ferm->setSymId(SymId::fermataAbove);
+    ferm->setTrack(0);
+    liveSeg0->add(ferm);
+
+    Segment* breathSeg = m1->getSegment(SegmentType::Breath, chV1->tick() + chV1->actualTicks());
+    Breath* breath = Factory::createBreath(breathSeg);
+    breath->setSymId(SymId::breathMarkComma);
+    breath->setTrack(0);
+    breathSeg->add(breath);
+
+    Segment* midClefSeg = m1->getSegment(SegmentType::Clef, chV1->tick() + chV1->actualTicks());
+    Clef* midClef = Factory::createClef(midClefSeg);
+    midClef->setClefType(ClefType::F);
+    midClef->setTrack(0);
+    midClef->setGenerated(false);
+    midClefSeg->add(midClef);
+    score->doLayout();
+
+    Accidental* ornAcc = orn->accidentalAbove();
+    ASSERT_TRUE(ornAcc);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize all hosts in measure 1"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { nV1, nV2 });
+        EditParentheses::addParenthesesToItems(tx, { acc, stem, dot, artic, orn, ornAcc, harm, fd, ferm, breath, midClef });
+    });
+    score->doLayout();
+
+    // 1) Range selection must include and mark as selected the parentheses of ALL selected elements
+    score->deselectAll();
+    score->select(m1, SelectType::RANGE, 0);
+    const std::vector<EngravingItem*>& selElems = score->selection().elements();
+
+    auto expectParensSelected = [&selElems](const EngravingItem* host) {
+        ASSERT_TRUE(host);
+        if (const ParenthesisGroup* grp = host->elementParenthesisGroup()) {
+            ASSERT_TRUE(grp->leftParen() && grp->rightParen());
+            EXPECT_TRUE(muse::contains(selElems, static_cast<EngravingItem*>(grp->leftParen())));
+            EXPECT_TRUE(muse::contains(selElems, static_cast<EngravingItem*>(grp->rightParen())));
+            EXPECT_TRUE(grp->leftParen()->selected());
+            EXPECT_TRUE(grp->rightParen()->selected());
+        } else {
+            ASSERT_TRUE(host->leftParen() && host->rightParen());
+            EXPECT_TRUE(muse::contains(selElems, static_cast<EngravingItem*>(host->leftParen())));
+            EXPECT_TRUE(muse::contains(selElems, static_cast<EngravingItem*>(host->rightParen())));
+            EXPECT_TRUE(host->leftParen()->selected());
+            EXPECT_TRUE(host->rightParen()->selected());
+        }
+    };
+
+    for (const EngravingItem* host : {
+        static_cast<const EngravingItem*>(nV1),
+        static_cast<const EngravingItem*>(nV2),
+        static_cast<const EngravingItem*>(acc),
+        static_cast<const EngravingItem*>(stem),
+        static_cast<const EngravingItem*>(dot),
+        static_cast<const EngravingItem*>(artic),
+        static_cast<const EngravingItem*>(orn),
+        static_cast<const EngravingItem*>(ornAcc),
+        static_cast<const EngravingItem*>(harm),
+        static_cast<const EngravingItem*>(fd),
+        static_cast<const EngravingItem*>(ferm),
+        static_cast<const EngravingItem*>(breath),
+        static_cast<const EngravingItem*>(midClef)
+    }) {
+        expectParensSelected(host);
+    }
+
+    // 2) Copy/paste into measure 2 inside a real transaction (must not crash/UAF on direct <parentheses> + <Parenthesis>)
+    muse::ByteArray clipData = score->selection().mimeData();
+    ASSERT_FALSE(clipData.empty());
+
+    score->deselectAll();
+    score->select(m2, SelectType::RANGE, 0);
+    bool pasted = false;
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Paste range with all parenthesized hosts"),
+                                             [&](Transaction& tx) {
+        pasted = Paste::pasteStaffList(tx, score.get(), clipData);
+    });
+    EXPECT_TRUE(pasted);
+    score->doLayout();
+
+    Chord* pChV1 = m2->findChord(m2->tick(), 0);
+    Chord* pChV2 = m2->findChord(m2->tick(), 1);
+    ASSERT_TRUE(pChV1 && !pChV1->notes().empty() && pChV1->stem());
+    ASSERT_TRUE(pChV2 && !pChV2->notes().empty());
+
+    // Cross-voice note group, accidental, stem, dot, harmony, fret diagram, fermata, breath, and clef all survived paste
+    const ParenthesisGroup* pNoteGrp = pChV1->notes().front()->elementParenthesisGroup();
+    ASSERT_TRUE(pNoteGrp && pNoteGrp->leftParen() && pNoteGrp->rightParen());
+    EXPECT_EQ(pChV2->notes().front()->elementParenthesisGroup(), pNoteGrp);
+    ASSERT_TRUE(pChV1->notes().front()->accidental());
+    EXPECT_TRUE(pChV1->notes().front()->accidental()->elementParenthesisGroup());
+    EXPECT_TRUE(pChV1->stem()->leftParen() && pChV1->stem()->rightParen());
+    ASSERT_FALSE(pChV1->notes().front()->dots().empty());
+    EXPECT_TRUE(pChV1->notes().front()->dots().front()->leftParen() && pChV1->notes().front()->dots().front()->rightParen());
+
+    Segment* pSeg0 = m2->findSegment(SegmentType::ChordRest, m2->tick());
+    ASSERT_TRUE(pSeg0);
+    bool foundHarm = false;
+    bool foundFd = false;
+    bool foundFerm = false;
+    for (EngravingItem* ann : pSeg0->annotations()) {
+        if (ann->isHarmony()) {
+            foundHarm = ann->leftParen() && ann->rightParen();
+        } else if (ann->isFretDiagram()) {
+            foundFd = ann->leftParen() && ann->rightParen();
+        } else if (ann->isFermata()) {
+            foundFerm = ann->leftParen() && ann->rightParen();
+        }
+    }
+    EXPECT_TRUE(foundHarm);
+    EXPECT_TRUE(foundFd);
+    EXPECT_TRUE(foundFerm);
+
+    // 3) Pasting OVER already-parenthesized measure 2 again + Undo/Redo must remain completely clean under ASan
+    score->deselectAll();
+    score->select(m2, SelectType::RANGE, 0);
+    bool pastedAgain = false;
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Paste over existing parenthesized measure"),
+                                             [&](Transaction& tx) {
+        pastedAgain = Paste::pasteStaffList(tx, score.get(), clipData);
+    });
+    EXPECT_TRUE(pastedAgain);
+    score->doLayout();
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    score->doLayout();
+    score->undoRedo(/*undo*/ false, nullptr);
+    score->doLayout();
+    score->undoRedo(/*undo*/ true, nullptr);
+    score->undoRedo(/*undo*/ true, nullptr);
+    score->doLayout();
+    EXPECT_TRUE(m2->parenthesisGroups()->empty());
+}

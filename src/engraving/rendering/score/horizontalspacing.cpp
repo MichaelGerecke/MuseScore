@@ -34,6 +34,7 @@
 #include "dom/lyrics.h"
 #include "dom/measure.h"
 #include "dom/note.h"
+#include "dom/parenthesis.h"
 #include "dom/rest.h"
 #include "dom/score.h"
 #include "dom/stemslash.h"
@@ -45,6 +46,22 @@
 
 using namespace mu::engraving;
 using namespace mu::engraving::rendering::score;
+
+namespace {
+bool isBarLineParenthesis(const EngravingItem* item)
+{
+    if (!item || !item->isParenthesis()) {
+        return false;
+    }
+    const Parenthesis* paren = toParenthesis(item);
+    if (const ParenthesisGroup* group = paren->enclosingGroup(); group && !group->empty()) {
+        const EngravingItem* edge = paren->direction() == DirectionH::RIGHT ? group->elements().back() : group->elements().front();
+        return edge && edge->isBarLine();
+    }
+    const EngravingItem* target = paren->targetItem();
+    return target && target->isBarLine();
+}
+} // namespace
 
 double HorizontalSpacing::computeSpacingForFullSystem(System* system, double stretchReduction, double squeezeFactor,
                                                       bool overrideMinMeasureWidth)
@@ -1693,6 +1710,8 @@ bool HorizontalSpacing::isNeverKernable(const EngravingItem* item)
         return true;
     case ElementType::TIMESIG:
         return !toTimeSig(item)->isAboveStaves();
+    case ElementType::PARENTHESIS:
+        return isBarLineParenthesis(item);
     default:
         return false;
     }
@@ -1700,6 +1719,9 @@ bool HorizontalSpacing::isNeverKernable(const EngravingItem* item)
 
 bool HorizontalSpacing::isAlwaysKernable(const EngravingItem* item)
 {
+    if (isBarLineParenthesis(item)) {
+        return false;
+    }
     return item->isTextBase() || item->isChordLine() || item->isParenthesis() || item->isFretDiagram();
 }
 
@@ -1720,7 +1742,7 @@ KerningType HorizontalSpacing::doComputeKerningType(const EngravingItem* item1, 
     case ElementType::BAR_LINE:
         return item2->isLyrics() || item2->isHarmony() || item2->isFretDiagram() ? KerningType::ALLOW_COLLISION : KerningType::NON_KERNING;
     case ElementType::CHORDLINE:
-        return item2->isBarLine() ? KerningType::ALLOW_COLLISION : KerningType::KERNING;
+        return (item2->isBarLine() || isBarLineParenthesis(item2)) ? KerningType::ALLOW_COLLISION : KerningType::KERNING;
     case ElementType::HARMONY:
     case ElementType::FRET_DIAGRAM:
         return item2->isHarmony() || item2->isFretDiagram() ? KerningType::NON_KERNING : KerningType::KERNING;
@@ -1733,7 +1755,12 @@ KerningType HorizontalSpacing::doComputeKerningType(const EngravingItem* item1, 
     case ElementType::STEM_SLASH:
         return computeStemSlashKerningType(toStemSlash(item1), item2);
     case ElementType::PARENTHESIS:
-        return item2->isBarLine() ? KerningType::NON_KERNING : KerningType::KERNING;
+        if (isBarLineParenthesis(item1)) {
+            return item2->isLyrics() || item2->isHarmony() || item2->isFretDiagram()
+                   ? KerningType::ALLOW_COLLISION
+                   : KerningType::NON_KERNING;
+        }
+        return (item2->isBarLine() || isBarLineParenthesis(item2)) ? KerningType::NON_KERNING : KerningType::KERNING;
     case ElementType::GUITAR_BEND_SEGMENT:
         return item2->isNote() || item2->isRest() ? KerningType::NON_KERNING : KerningType::KERNING;
     default:
