@@ -896,7 +896,7 @@ void EditStyle::classBegin()
     PageBend->layout()->addWidget(bendsPage.widget);
 
     // ====================================================
-    //  PARENTHESES (QML)
+    //  PARENTHESES AND BRACKETS (QML)
     // ====================================================
 
     auto parenthesesPage = createQmlWidget(

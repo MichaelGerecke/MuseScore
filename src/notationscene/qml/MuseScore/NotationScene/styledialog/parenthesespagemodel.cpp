@@ -25,12 +25,23 @@ using namespace mu::notation;
 
 ParenthesesPageModel::ParenthesesPageModel(QObject* parent)
     : AbstractStyleDialogModel(parent, {
+    StyleId::parenthesisStyleArticulations,
     StyleId::parenthesisInternalPadding,
     StyleId::parenthesisExternalPadding,
     StyleId::parenthesisVerticalExtension,
-    StyleId::parenthesisMinHeight
+    StyleId::parenthesisMinHeight,
+    StyleId::parenthesisMidWidth,
+    StyleId::parenthesisEndWidth,
+    StyleId::parenthesisCurvature,
+    StyleId::parenthesisBracketLineWidth,
+    StyleId::parenthesisBracketHookLen
 })
 {
+}
+
+StyleItem* ParenthesesPageModel::styleArticulations() const
+{
+    return styleItem(StyleId::parenthesisStyleArticulations);
 }
 
 StyleItem* ParenthesesPageModel::internalPadding() const
@@ -51,4 +62,29 @@ StyleItem* ParenthesesPageModel::verticalExtension() const
 StyleItem* ParenthesesPageModel::minHeight() const
 {
     return styleItem(StyleId::parenthesisMinHeight);
+}
+
+StyleItem* ParenthesesPageModel::midWidth() const
+{
+    return styleItem(StyleId::parenthesisMidWidth);
+}
+
+StyleItem* ParenthesesPageModel::endWidth() const
+{
+    return styleItem(StyleId::parenthesisEndWidth);
+}
+
+StyleItem* ParenthesesPageModel::curvature() const
+{
+    return styleItem(StyleId::parenthesisCurvature);
+}
+
+StyleItem* ParenthesesPageModel::bracketLineWidth() const
+{
+    return styleItem(StyleId::parenthesisBracketLineWidth);
+}
+
+StyleItem* ParenthesesPageModel::bracketHookLen() const
+{
+    return styleItem(StyleId::parenthesisBracketHookLen);
 }
