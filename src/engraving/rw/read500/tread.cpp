@@ -273,6 +273,8 @@ void TRead::readItem(EngravingItem* item, XmlReader& xml, ReadContext& ctx)
         break;
     case ElementType::PALM_MUTE: read(item_cast<PalmMute*>(item), xml, ctx);
         break;
+    case ElementType::PARENTHESIS: read(item_cast<Parenthesis*>(item), xml, ctx);
+        break;
     case ElementType::PARTIAL_LYRICSLINE: read(item_cast<PartialLyricsLine*>(item), xml, ctx);
         break;
     case ElementType::PARTIAL_TIE: read(item_cast<PartialTie*>(item), xml, ctx);

@@ -23,8 +23,10 @@
 #include "editparentheses.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
+#include <utility>
 
 #include "editchord.h"
 
@@ -260,6 +262,425 @@ void applyStyleToParenthesis(Parenthesis* paren, ParenthesisStyle targetStyle)
         paren->undoChangeProperty(Pid::PARENTHESIS_STYLE, targetStyle, PropertyFlags::UNSTYLED);
     }
 }
+
+ParenthesesMode resolveApplyMode(const Parenthesis* prototype, std::optional<ParenthesesMode> mode)
+{
+    if (mode.has_value()) {
+        return *mode;
+    }
+    if (prototype->syncPair()) {
+        return ParenthesesMode::BOTH;
+    }
+    return prototype->direction() == DirectionH::RIGHT ? ParenthesesMode::RIGHT : ParenthesesMode::LEFT;
+}
+
+bool haveSameSyncedProperties(const Parenthesis* a, const Parenthesis* b)
+{
+    if (!a || !b) {
+        return false;
+    }
+
+    if (a->parenthesisStyle() != b->parenthesisStyle()
+        || a->topExtension() != b->topExtension()
+        || a->bottomExtension() != b->bottomExtension()
+        || a->visible() != b->visible()
+        || a->autoplace() != b->autoplace()
+        || a->offset() != b->offset()
+        || a->color() != b->color()
+        || a->z() != b->z()) {
+        return false;
+    }
+
+    if (a->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        return a->bracketLineWidth() == b->bracketLineWidth()
+               && a->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH) == b->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH)
+               && a->bracketHookLen() == b->bracketHookLen()
+               && a->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN) == b->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+    }
+
+    return a->midWidth() == b->midWidth()
+           && a->propertyFlags(Pid::PARENTHESIS_MID_WIDTH) == b->propertyFlags(Pid::PARENTHESIS_MID_WIDTH)
+           && a->endWidth() == b->endWidth()
+           && a->propertyFlags(Pid::PARENTHESIS_END_WIDTH) == b->propertyFlags(Pid::PARENTHESIS_END_WIDTH)
+           && muse::RealIsEqual(a->curvature(), b->curvature())
+           && a->propertyFlags(Pid::PARENTHESIS_CURVATURE) == b->propertyFlags(Pid::PARENTHESIS_CURVATURE);
+}
+
+void applyPrototypeToParenthesis(Parenthesis* target, const Parenthesis* prototype)
+{
+    if (!target || !prototype) {
+        return;
+    }
+
+    applyStyleToParenthesis(target, prototype->parenthesisStyle());
+
+    if (prototype->topExtension() != 0.0_sp) {
+        target->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, prototype->topExtension());
+    }
+    if (prototype->bottomExtension() != 0.0_sp) {
+        target->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, prototype->bottomExtension());
+    }
+
+    if (target->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        if (!prototype->isStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH)) {
+            target->undoChangeProperty(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, prototype->bracketLineWidth(), PropertyFlags::UNSTYLED);
+        }
+        if (!prototype->isStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN)) {
+            target->undoChangeProperty(Pid::PARENTHESIS_BRACKET_HOOK_LEN, prototype->bracketHookLen(), PropertyFlags::UNSTYLED);
+        }
+    } else {
+        if (!prototype->isStyled(Pid::PARENTHESIS_MID_WIDTH)) {
+            target->undoChangeProperty(Pid::PARENTHESIS_MID_WIDTH, prototype->midWidth(), PropertyFlags::UNSTYLED);
+        }
+        if (!prototype->isStyled(Pid::PARENTHESIS_END_WIDTH)) {
+            target->undoChangeProperty(Pid::PARENTHESIS_END_WIDTH, prototype->endWidth(), PropertyFlags::UNSTYLED);
+        }
+        if (!prototype->isStyled(Pid::PARENTHESIS_CURVATURE)) {
+            target->undoChangeProperty(Pid::PARENTHESIS_CURVATURE, prototype->curvature(), PropertyFlags::UNSTYLED);
+        }
+    }
+
+    if (!prototype->visible()) {
+        target->undoSetVisible(false);
+    }
+    if (prototype->autoplace() != prototype->propertyDefault(Pid::AUTOPLACE).toBool()) {
+        target->undoChangeProperty(Pid::AUTOPLACE, prototype->autoplace());
+    }
+    if (prototype->color().isValid() && prototype->color() != prototype->propertyDefault(Pid::COLOR).value<Color>()) {
+        target->undoChangeProperty(Pid::COLOR, prototype->color());
+    }
+    if (prototype->z() != prototype->propertyDefault(Pid::Z).toInt()) {
+        target->undoChangeProperty(Pid::Z, prototype->z());
+    }
+    if (!prototype->offset().isNull()) {
+        target->undoChangeProperty(Pid::OFFSET, prototype->offset());
+    }
+}
+
+void updatePairSyncAfterSingleSideEdit(Parenthesis* editedParen, Parenthesis* partner, bool wasCompleted)
+{
+    if (!editedParen || !partner) {
+        return;
+    }
+
+    const bool identical = haveSameSyncedProperties(editedParen, partner);
+    if (wasCompleted) {
+        if (editedParen->syncPair() != identical || partner->syncPair() != identical) {
+            editedParen->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, identical);
+        }
+    } else if (editedParen->syncPair() && !identical) {
+        editedParen->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, false);
+    }
+}
+
+Parenthesis* primaryParenForSelection(Parenthesis* leftParen, Parenthesis* rightParen, DirectionH preferredSide)
+{
+    if (preferredSide == DirectionH::RIGHT) {
+        return rightParen ? rightParen : leftParen;
+    }
+    return leftParen ? leftParen : rightParen;
+}
+
+using ParenPair = std::pair<Parenthesis*, Parenthesis*>;
+
+struct ParenthesisTargetOps {
+    std::function<ParenPair()> existingUserPair;
+    std::function<ParenPair()> createPair;
+    std::function<Parenthesis* (DirectionH side)> createSingleSide;
+    std::function<ParenPair(DirectionH missingSide, const EditParentheses::ParenthesisState& keptState)> completePair;
+};
+
+ParenthesisTargetOps makeNoteGroupTargetOps(Chord* chord, const std::vector<Note*>& noteVec)
+{
+    ParenthesisTargetOps ops;
+
+    ops.existingUserPair = [&noteVec]() -> ParenPair {
+        const NoteParenthesisInfo* existing = noteVec.front()->parenthesisInfo();
+        const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
+        if (existing && existing->notes() == noteVec && anyExisting && !anyExisting->generated()) {
+            return { existing->leftParen(), existing->rightParen() };
+        }
+        return { nullptr, nullptr };
+    };
+
+    ops.createPair = [chord, &noteVec]() -> ParenPair {
+        for (Note* note : noteVec) {
+            // User has overridden generated parentheses
+            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
+            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
+        }
+        EditChord::removeChordParentheses(chord, noteVec);
+        EditChord::addChordParentheses(chord, noteVec);
+        const NoteParenthesisInfo* created = noteVec.front()->parenthesisInfo();
+        return created ? ParenPair { created->leftParen(), created->rightParen() } : ParenPair { nullptr, nullptr };
+    };
+
+    ops.createSingleSide = [chord, createPair = ops.createPair](DirectionH side) -> Parenthesis* {
+        auto [left, right] = createPair();
+        Parenthesis* keepParen = (side == DirectionH::LEFT) ? left : right;
+        Parenthesis* dropParen = (side == DirectionH::LEFT) ? right : left;
+        if (dropParen) {
+            EditChord::removeSingleChordParenthesis(chord, dropParen);
+        }
+        return keepParen;
+    };
+
+    ops.completePair = [createPair = ops.createPair](DirectionH missingSide,
+                                                     const EditParentheses::ParenthesisState& keptState) -> ParenPair {
+        auto [left, right] = createPair();
+        Parenthesis* keptParen = (missingSide == DirectionH::LEFT) ? right : left;
+        if (keptParen) {
+            keptState.applyPropertiesTo(keptParen, /*applySyncPair*/ false);
+        }
+        return { left, right };
+    };
+
+    return ops;
+}
+
+ParenthesisTargetOps makeGroupTargetOps(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems)
+{
+    ParenthesisTargetOps ops;
+
+    ops.existingUserPair = [owner, &groupItems]() -> ParenPair {
+        const ParenthesisGroup* existing = owner->findParenthesisGroupForItem(groupItems.front());
+        const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
+        if (existing && existing->elements() == groupItems && anyExisting && !anyExisting->generated()) {
+            return { existing->leftParen(), existing->rightParen() };
+        }
+        return { nullptr, nullptr };
+    };
+
+    ops.createPair = [owner, &groupItems]() -> ParenPair {
+        for (EngravingItem* item : groupItems) {
+            if (item->leftParen() || item->rightParen()) {
+                item->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+            }
+        }
+        EditParentheses::removeElementsFromParenthesisGroup(owner, groupItems);
+        EditParentheses::addParenthesisGroup(owner, groupItems);
+        const ParenthesisGroup* created = owner->findParenthesisGroupForItem(groupItems.front());
+        return created ? ParenPair { created->leftParen(), created->rightParen() } : ParenPair { nullptr, nullptr };
+    };
+
+    ops.createSingleSide = [owner, createPair = ops.createPair](DirectionH side) -> Parenthesis* {
+        auto [left, right] = createPair();
+        Parenthesis* keepParen = (side == DirectionH::LEFT) ? left : right;
+        Parenthesis* dropParen = (side == DirectionH::LEFT) ? right : left;
+        if (dropParen) {
+            EditParentheses::removeSingleGroupParenthesis(owner, dropParen);
+        }
+        return keepParen;
+    };
+
+    ops.completePair = [createPair = ops.createPair](DirectionH missingSide,
+                                                     const EditParentheses::ParenthesisState& keptState) -> ParenPair {
+        auto [left, right] = createPair();
+        Parenthesis* keptParen = (missingSide == DirectionH::LEFT) ? right : left;
+        if (keptParen) {
+            keptState.applyPropertiesTo(keptParen, /*applySyncPair*/ false);
+        }
+        return { left, right };
+    };
+
+    return ops;
+}
+
+ParenthesisTargetOps makeItemTargetOps(EngravingItem* el)
+{
+    ParenthesisTargetOps ops;
+
+    ops.existingUserPair = [el]() -> ParenPair {
+        Parenthesis* left = el->leftParen();
+        Parenthesis* right = el->rightParen();
+        return {
+            (left && !left->generated()) ? left : nullptr,
+            (right && !right->generated()) ? right : nullptr
+        };
+    };
+
+    ops.createPair = [el]() -> ParenPair {
+        el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
+        return { el->leftParen(), el->rightParen() };
+    };
+
+    ops.createSingleSide = [el](DirectionH side) -> Parenthesis* {
+        const ParenthesesMode mode = (side == DirectionH::LEFT) ? ParenthesesMode::LEFT : ParenthesesMode::RIGHT;
+        el->undoChangeProperty(Pid::HAS_PARENTHESES, mode);
+        return (side == DirectionH::LEFT) ? el->leftParen() : el->rightParen();
+    };
+
+    ops.completePair = [el](DirectionH, const EditParentheses::ParenthesisState&) -> ParenPair {
+        el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
+        return { el->leftParen(), el->rightParen() };
+    };
+
+    return ops;
+}
+
+void ensureCompletedPairSynced(Parenthesis* keptParen, Parenthesis* createdParen,
+                               const EditParentheses::ParenthesisState& existingState)
+{
+    if (createdParen) {
+        existingState.applyPropertiesTo(createdParen, /*applySyncPair*/ false);
+    }
+    if (keptParen && !keptParen->syncPair()) {
+        keptParen->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, true);
+    }
+    if (createdParen && !createdParen->syncPair()) {
+        createdParen->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, true);
+    }
+}
+
+void addParenthesesToTarget(const ParenthesisTargetOps& ops, std::optional<ParenthesisStyle> style)
+{
+    auto [existingLeft, existingRight] = ops.existingUserPair();
+
+    if (existingLeft && existingRight) {
+        if (style.has_value()) {
+            Parenthesis::ScopedPairSyncGuard guard;
+            applyStyleToParenthesis(existingLeft, *style);
+            applyStyleToParenthesis(existingRight, *style);
+        }
+        return;
+    }
+
+    if (existingLeft || existingRight) {
+        const DirectionH missingSide = existingLeft ? DirectionH::RIGHT : DirectionH::LEFT;
+        const EditParentheses::ParenthesisState existingState
+            = EditParentheses::ParenthesisState::capture(existingLeft ? existingLeft : existingRight);
+
+        auto [left, right] = ops.completePair(missingSide, existingState);
+        Parenthesis* keptParen = (missingSide == DirectionH::LEFT) ? right : left;
+        Parenthesis* createdParen = (missingSide == DirectionH::LEFT) ? left : right;
+
+        ensureCompletedPairSynced(keptParen, createdParen, existingState);
+
+        if (style.has_value()) {
+            Parenthesis::ScopedPairSyncGuard guard;
+            applyStyleToParenthesis(left, *style);
+            applyStyleToParenthesis(right, *style);
+        }
+        return;
+    }
+
+    auto [left, right] = ops.createPair();
+    if (style.has_value()) {
+        Parenthesis::ScopedPairSyncGuard guard;
+        applyStyleToParenthesis(left, *style);
+        applyStyleToParenthesis(right, *style);
+    }
+}
+
+EngravingItem* applyPrototypeToTarget(const ParenthesisTargetOps& ops, const Parenthesis* prototype, ParenthesesMode mode)
+{
+    const bool applyAsPair = mode == ParenthesesMode::BOTH;
+    const DirectionH side = (mode == ParenthesesMode::RIGHT)
+                            ? DirectionH::RIGHT
+                            : (mode == ParenthesesMode::LEFT ? DirectionH::LEFT : prototype->direction());
+
+    auto [existingLeft, existingRight] = ops.existingUserPair();
+
+    if (applyAsPair) {
+        if (existingLeft && existingRight) {
+            Parenthesis::ScopedPairSyncGuard guard;
+            applyPrototypeToParenthesis(existingLeft, prototype);
+            applyPrototypeToParenthesis(existingRight, prototype);
+            return primaryParenForSelection(existingLeft, existingRight, side);
+        }
+
+        if (existingLeft || existingRight) {
+            const DirectionH missingSide = existingLeft ? DirectionH::RIGHT : DirectionH::LEFT;
+            const EditParentheses::ParenthesisState existingState
+                = EditParentheses::ParenthesisState::capture(existingLeft ? existingLeft : existingRight);
+
+            auto [left, right] = ops.completePair(missingSide, existingState);
+            Parenthesis* keptParen = (missingSide == DirectionH::LEFT) ? right : left;
+            Parenthesis* createdParen = (missingSide == DirectionH::LEFT) ? left : right;
+
+            ensureCompletedPairSynced(keptParen, createdParen, existingState);
+
+            {
+                Parenthesis::ScopedPairSyncGuard guard;
+                applyPrototypeToParenthesis(left, prototype);
+                applyPrototypeToParenthesis(right, prototype);
+            }
+            return primaryParenForSelection(left, right, side);
+        }
+
+        auto [left, right] = ops.createPair();
+        {
+            Parenthesis::ScopedPairSyncGuard guard;
+            applyPrototypeToParenthesis(left, prototype);
+            applyPrototypeToParenthesis(right, prototype);
+        }
+        return primaryParenForSelection(left, right, side);
+    }
+
+    // Single-sided apply
+    Parenthesis* existingSide = (side == DirectionH::LEFT) ? existingLeft : existingRight;
+    Parenthesis* existingOpposite = (side == DirectionH::LEFT) ? existingRight : existingLeft;
+
+    if (existingSide) {
+        {
+            Parenthesis::ScopedPairSyncGuard guard;
+            applyPrototypeToParenthesis(existingSide, prototype);
+        }
+        updatePairSyncAfterSingleSideEdit(existingSide, existingOpposite, /*wasCompleted*/ false);
+        return existingSide;
+    }
+
+    if (existingOpposite) {
+        const EditParentheses::ParenthesisState oppositeState = EditParentheses::ParenthesisState::capture(existingOpposite);
+        auto [left, right] = ops.completePair(side, oppositeState);
+        Parenthesis* newSide = (side == DirectionH::LEFT) ? left : right;
+        Parenthesis* keptOpposite = (side == DirectionH::LEFT) ? right : left;
+
+        if (newSide) {
+            oppositeState.applyCommonPropertiesTo(newSide);
+            {
+                Parenthesis::ScopedPairSyncGuard guard;
+                applyStyleToParenthesis(newSide, prototype->parenthesisStyle());
+                if (newSide->parenthesisStyle() == oppositeState.style) {
+                    oppositeState.applyStyleSpecificPropertiesTo(newSide);
+                }
+                applyPrototypeToParenthesis(newSide, prototype);
+            }
+            updatePairSyncAfterSingleSideEdit(newSide, keptOpposite, /*wasCompleted*/ true);
+        }
+        return newSide;
+    }
+
+    Parenthesis* created = ops.createSingleSide(side);
+    if (created) {
+        Parenthesis::ScopedPairSyncGuard guard;
+        applyPrototypeToParenthesis(created, prototype);
+    }
+    return created;
+}
+}
+
+bool EditParentheses::canHaveParentheses(const EngravingItem* item)
+{
+    if (!item) {
+        return false;
+    }
+
+    switch (item->type()) {
+    case ElementType::PARENTHESIS:
+    case ElementType::NOTE:
+    case ElementType::ACCIDENTAL:
+    case ElementType::HARMONY:
+    case ElementType::TIMESIG:
+        return true;
+    case ElementType::ARTICULATION:
+    case ElementType::ORNAMENT:
+    case ElementType::TAPPING:
+        // Only chord-attached articulations have layout/rendering support so far
+        return item->ownershipParent() && item->ownershipParent()->isChord();
+    default:
+        return false;
+    }
 }
 
 EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(const Parenthesis* paren)
@@ -356,17 +777,7 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
     if (applySyncPair) {
         paren->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, syncPair);
     }
-    paren->undoSetVisible(visible);
-    paren->undoChangeProperty(Pid::AUTOPLACE, autoplace);
-    paren->undoChangeProperty(Pid::OFFSET, offset);
-    if (color.isValid()) {
-        paren->undoChangeProperty(Pid::COLOR, color);
-    }
-    if (z.has_value() && paren->z() != *z) {
-        paren->undoChangeProperty(Pid::Z, *z);
-    }
-    paren->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, topExtension);
-    paren->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, bottomExtension);
+    applyCommonPropertiesTo(paren);
 
     auto applyStyled = [paren](Pid pid, const PropertyValue& val, PropertyFlags flags) {
         if (flags == PropertyFlags::STYLED) {
@@ -382,6 +793,51 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
     applyStyled(Pid::PARENTHESIS_CURVATURE, curvature, curvatureFlags);
     applyStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, bracketLineWidth, bracketLineWidthFlags);
     applyStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN, bracketHookLen, bracketHookLenFlags);
+}
+
+void EditParentheses::ParenthesisState::applyCommonPropertiesTo(Parenthesis* paren) const
+{
+    if (!exists || !paren || paren->generated()) {
+        return;
+    }
+
+    Parenthesis::ScopedPairSyncGuard guard;
+    paren->undoSetVisible(visible);
+    paren->undoChangeProperty(Pid::AUTOPLACE, autoplace);
+    paren->undoChangeProperty(Pid::OFFSET, offset);
+    if (color.isValid()) {
+        paren->undoChangeProperty(Pid::COLOR, color);
+    }
+    if (z.has_value() && paren->z() != *z) {
+        paren->undoChangeProperty(Pid::Z, *z);
+    }
+    paren->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, topExtension);
+    paren->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, bottomExtension);
+}
+
+void EditParentheses::ParenthesisState::applyStyleSpecificPropertiesTo(Parenthesis* paren) const
+{
+    if (!exists || !paren || paren->generated()) {
+        return;
+    }
+
+    Parenthesis::ScopedPairSyncGuard guard;
+    auto applyStyled = [paren](Pid pid, const PropertyValue& val, PropertyFlags flags) {
+        if (flags == PropertyFlags::STYLED) {
+            paren->undoResetProperty(pid);
+        } else {
+            paren->undoChangeProperty(pid, val, PropertyFlags::UNSTYLED);
+        }
+    };
+
+    if (paren->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        applyStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, bracketLineWidth, bracketLineWidthFlags);
+        applyStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN, bracketHookLen, bracketHookLenFlags);
+    } else {
+        applyStyled(Pid::PARENTHESIS_MID_WIDTH, midWidth, midWidthFlags);
+        applyStyled(Pid::PARENTHESIS_END_WIDTH, endWidth, endWidthFlags);
+        applyStyled(Pid::PARENTHESIS_CURVATURE, curvature, curvatureFlags);
+    }
 }
 
 EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::capture(const ParenthesisGroup* group)
@@ -512,6 +968,88 @@ void EditParentheses::setParenthesisSyncPair(const std::vector<Parenthesis*>& pa
     }
 }
 
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction&, const std::vector<EngravingItem*>& items,
+                                                                     const Parenthesis* prototype,
+                                                                     std::optional<ParenthesesMode> mode)
+{
+    std::vector<EngravingItem*> result;
+    if (!prototype) {
+        return result;
+    }
+
+    const ParenthesesMode resolvedMode = resolveApplyMode(prototype, mode);
+    if (resolvedMode == ParenthesesMode::NONE) {
+        return result;
+    }
+
+    const bool applyAsPair = resolvedMode == ParenthesesMode::BOTH;
+    std::vector<Note*> notes;
+    std::vector<Articulation*> articulations;
+    std::set<const Parenthesis*> handledParens;
+
+    for (EngravingItem* el : items) {
+        if (!canHaveParentheses(el)) {
+            continue;
+        }
+        if (el->isParenthesis()) {
+            Parenthesis* targetParen = toParenthesis(el);
+            if (handledParens.count(targetParen) > 0) {
+                continue;
+            }
+            handledParens.insert(targetParen);
+
+            Parenthesis* partner = targetParen->matchingParenthesis();
+            if (applyAsPair) {
+                if (partner && targetParen->syncPair() && !targetParen->isIsolatedInSelection()) {
+                    handledParens.insert(partner);
+                }
+                applyPrototypeToParenthesis(targetParen, prototype);
+            } else {
+                {
+                    Parenthesis::ScopedPairSyncGuard guard;
+                    applyPrototypeToParenthesis(targetParen, prototype);
+                }
+                updatePairSyncAfterSingleSideEdit(targetParen, partner, /*wasCompleted*/ false);
+            }
+            result.push_back(targetParen);
+            continue;
+        }
+        if (el->isNote()) {
+            notes.push_back(toNote(el));
+        } else if (el->isArticulationFamily()) {
+            articulations.push_back(toArticulation(el));
+        } else if (el->isAccidental()) {
+            if (!applyAsPair) {
+                continue;
+            }
+            const AccidentalBracket target = prototype->parenthesisStyle() == ParenthesisStyle::BRACKET
+                                             ? AccidentalBracket::BRACKET
+                                             : AccidentalBracket::PARENTHESIS;
+            toAccidental(el)->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, static_cast<int>(target));
+            result.push_back(el);
+        } else if (el->isTimeSig()) {
+            if (!applyAsPair || prototype->parenthesisStyle() != ParenthesisStyle::PARENTHESIS) {
+                continue;
+            }
+            toTimeSig(el)->setLargeParentheses(true);
+            result.push_back(el);
+        } else if (EngravingItem* applied = applyParenthesisToItem(el, prototype, resolvedMode)) {
+            result.push_back(applied);
+        }
+    }
+
+    if (!notes.empty()) {
+        std::vector<EngravingItem*> applied = applyParenthesisToNotes(notes, prototype, resolvedMode);
+        result.insert(result.end(), applied.begin(), applied.end());
+    }
+    if (!articulations.empty()) {
+        std::vector<EngravingItem*> applied = applyParenthesisToArticulations(articulations, prototype, resolvedMode);
+        result.insert(result.end(), applied.begin(), applied.end());
+    }
+
+    return result;
+}
+
 void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style)
 {
     const std::vector<Note*> notes = score->selection().uniqueNotes(muse::nidx, false);
@@ -529,7 +1067,9 @@ void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::opti
             }
             continue;
         }
-        items.push_back(el);
+        if (canHaveParentheses(el)) {
+            items.push_back(el);
+        }
     }
 
     if (items.empty()) {
@@ -558,7 +1098,7 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
     std::vector<Articulation*> articulations;
 
     for (EngravingItem* el : items) {
-        if (!el) {
+        if (!canHaveParentheses(el)) {
             continue;
         }
         if (el->isParenthesis()) {
@@ -634,51 +1174,7 @@ void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note
 
     for (auto& [chord, noteSet] : notesByChord) {
         std::vector<Note*> noteVec(noteSet.begin(), noteSet.end());
-
-        const NoteParenthesisInfo* existing = noteVec.front()->parenthesisInfo();
-        const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
-        if (existing && existing->notes() == noteVec && anyExisting && !anyExisting->generated()) {
-            if (existing->leftParen() && existing->rightParen()) {
-                if (style.has_value()) {
-                    applyStyleToParenthesis(existing->leftParen(), *style);
-                    applyStyleToParenthesis(existing->rightParen(), *style);
-                }
-                continue;
-            }
-            ParenthesisState existingState = ParenthesisState::capture(anyExisting);
-            existingState.syncPair = true;
-            for (Note* note : noteVec) {
-                note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-                note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
-            }
-            EditChord::removeChordParentheses(chord, noteVec);
-            EditChord::addChordParentheses(chord, noteVec);
-            if (const NoteParenthesisInfo* created = noteVec.front()->parenthesisInfo()) {
-                existingState.applyPropertiesTo(created->leftParen());
-                existingState.applyPropertiesTo(created->rightParen());
-                if (style.has_value()) {
-                    applyStyleToParenthesis(created->leftParen(), *style);
-                    applyStyleToParenthesis(created->rightParen(), *style);
-                }
-            }
-            continue;
-        }
-
-        for (Note* note : noteVec) {
-            // User has overriden generated parentheses
-            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
-        }
-
-        EditChord::removeChordParentheses(chord, noteVec);
-        EditChord::addChordParentheses(chord, noteVec);
-
-        if (style.has_value()) {
-            if (const NoteParenthesisInfo* created = noteVec.front()->parenthesisInfo()) {
-                applyStyleToParenthesis(created->leftParen(), *style);
-                applyStyleToParenthesis(created->rightParen(), *style);
-            }
-        }
+        addParenthesesToTarget(makeNoteGroupTargetOps(chord, noteVec), style);
     }
 }
 
@@ -737,44 +1233,7 @@ void EditParentheses::addParenthesesToArticulations(Transaction&, const std::vec
 {
     auto chordGroups = getChordArticulationGroups(articulations, /*expandBetweenSelected*/ true);
     for (auto& [key, groupItems] : chordGroups) {
-        Chord* chord = key.first;
-        const ParenthesisGroup* existing = chord->findParenthesisGroupForItem(groupItems.front());
-        const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
-        if (existing && existing->elements() == groupItems && anyExisting && !anyExisting->generated()) {
-            if (existing->parenthesesMode() == ParenthesesMode::BOTH) {
-                if (style.has_value()) {
-                    applyStyleToParenthesis(existing->leftParen(), *style);
-                    applyStyleToParenthesis(existing->rightParen(), *style);
-                }
-                continue;
-            }
-            ParenthesisState existingState = ParenthesisState::capture(anyExisting);
-            existingState.syncPair = true;
-            removeElementsFromParenthesisGroup(chord, groupItems);
-            addParenthesisGroup(chord, groupItems);
-            if (const ParenthesisGroup* created = chord->findParenthesisGroupForItem(groupItems.front())) {
-                existingState.applyPropertiesTo(created->leftParen());
-                existingState.applyPropertiesTo(created->rightParen());
-                if (style.has_value()) {
-                    applyStyleToParenthesis(created->leftParen(), *style);
-                    applyStyleToParenthesis(created->rightParen(), *style);
-                }
-            }
-            continue;
-        }
-        for (EngravingItem* item : groupItems) {
-            if (item->leftParen() || item->rightParen()) {
-                item->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
-            }
-        }
-        removeElementsFromParenthesisGroup(chord, groupItems);
-        addParenthesisGroup(chord, groupItems);
-        if (style.has_value()) {
-            if (const ParenthesisGroup* created = chord->findParenthesisGroupForItem(groupItems.front())) {
-                applyStyleToParenthesis(created->leftParen(), *style);
-                applyStyleToParenthesis(created->rightParen(), *style);
-            }
-        }
+        addParenthesesToGroup(key.first, groupItems, style);
     }
 
     for (Articulation* artic : articulations) {
@@ -973,51 +1432,81 @@ void EditParentheses::removeSingleGroupParenthesis(EngravingItem* owner, Parenth
     }
 }
 
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToNotes(const std::vector<Note*>& notes, const Parenthesis* prototype,
+                                                                     ParenthesesMode mode)
+{
+    std::vector<EngravingItem*> result;
+    std::map<Chord*, std::set<Note*, NoteComparator> > notesByChord = getNotesByChord(notes);
+
+    for (auto& [chord, noteSet] : notesByChord) {
+        std::vector<Note*> noteVec(noteSet.begin(), noteSet.end());
+        if (EngravingItem* applied = applyPrototypeToTarget(makeNoteGroupTargetOps(chord, noteVec), prototype, mode)) {
+            result.push_back(applied);
+        }
+    }
+
+    return result;
+}
+
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToArticulations(const std::vector<Articulation*>& articulations,
+                                                                             const Parenthesis* prototype, ParenthesesMode mode)
+{
+    std::vector<EngravingItem*> result;
+    auto chordGroups = getChordArticulationGroups(articulations, /*expandBetweenSelected*/ true);
+    for (auto& [key, groupItems] : chordGroups) {
+        if (EngravingItem* applied = applyParenthesisToGroup(key.first, groupItems, prototype, mode)) {
+            result.push_back(applied);
+        }
+    }
+
+    for (Articulation* artic : articulations) {
+        if (!artic || (artic->ownershipParent() && artic->ownershipParent()->isChord())) {
+            continue;
+        }
+        if (EngravingItem* applied = applyParenthesisToItem(artic, prototype, mode)) {
+            result.push_back(applied);
+        }
+    }
+
+    return result;
+}
+
+EngravingItem* EditParentheses::applyParenthesisToGroup(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems,
+                                                        const Parenthesis* prototype, ParenthesesMode mode)
+{
+    if (!owner || groupItems.empty() || !owner->parenthesisGroups() || !prototype) {
+        return nullptr;
+    }
+
+    return applyPrototypeToTarget(makeGroupTargetOps(owner, groupItems), prototype, mode);
+}
+
+EngravingItem* EditParentheses::applyParenthesisToItem(EngravingItem* el, const Parenthesis* prototype, ParenthesesMode mode)
+{
+    if (!el || !prototype) {
+        return nullptr;
+    }
+
+    return applyPrototypeToTarget(makeItemTargetOps(el), prototype, mode);
+}
+
+void EditParentheses::addParenthesesToGroup(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems,
+                                            std::optional<ParenthesisStyle> style)
+{
+    if (!owner || groupItems.empty() || !owner->parenthesisGroups()) {
+        return;
+    }
+
+    addParenthesesToTarget(makeGroupTargetOps(owner, groupItems), style);
+}
+
 void EditParentheses::addParenthesesToItem(EngravingItem* el, std::optional<ParenthesisStyle> style)
 {
     if (!el) {
         return;
     }
 
-    Parenthesis* leftParen = el->leftParen();
-    Parenthesis* rightParen = el->rightParen();
-    const bool hasUserLeft = leftParen && !leftParen->generated();
-    const bool hasUserRight = rightParen && !rightParen->generated();
-    if (hasUserLeft && hasUserRight) {
-        if (style.has_value()) {
-            applyStyleToParenthesis(leftParen, *style);
-            applyStyleToParenthesis(rightParen, *style);
-        }
-        return;
-    }
-
-    const Parenthesis* existingParen = hasUserLeft ? leftParen : (hasUserRight ? rightParen : nullptr);
-    ParenthesisState existingState = ParenthesisState::capture(existingParen);
-    const DirectionH missingSide = hasUserLeft ? DirectionH::RIGHT : DirectionH::LEFT;
-
-    el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
-
-    if (existingState.exists) {
-        Parenthesis* keptParen = (missingSide == DirectionH::LEFT) ? el->rightParen() : el->leftParen();
-        Parenthesis* createdParen = (missingSide == DirectionH::LEFT) ? el->leftParen() : el->rightParen();
-        if (keptParen) {
-            keptParen->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, true);
-        }
-        if (createdParen) {
-            if (keptParen) {
-                syncParenthesisToPartner(createdParen, keptParen);
-            } else {
-                existingState.syncPair = true;
-                existingState.applyPropertiesTo(createdParen);
-            }
-            createdParen->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, true);
-        }
-    }
-
-    if (style.has_value()) {
-        applyStyleToParenthesis(el->leftParen(), *style);
-        applyStyleToParenthesis(el->rightParen(), *style);
-    }
+    addParenthesesToTarget(makeItemTargetOps(el), style);
 }
 
 void EditParentheses::undoAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked, bool generated)

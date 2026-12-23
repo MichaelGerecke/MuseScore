@@ -68,6 +68,8 @@ public:
 
         static ParenthesisState capture(const Parenthesis* paren);
         void applyPropertiesTo(Parenthesis* paren, bool applySyncPair = true) const;
+        void applyCommonPropertiesTo(Parenthesis* paren) const;
+        void applyStyleSpecificPropertiesTo(Parenthesis* paren) const;
     };
 
     struct ParenthesisPairState {
@@ -79,11 +81,17 @@ public:
         static ParenthesisPairState capture(const NoteParenthesisInfo* info);
     };
 
+    static bool canHaveParentheses(const EngravingItem* item);
+
     static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state,
                                                  bool syncLinked = true);
     static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
     static void syncParenthesisToPartner(Parenthesis* target, const Parenthesis* source);
     static void setParenthesisSyncPair(const std::vector<Parenthesis*>& parens, bool sync);
+
+    static std::vector<EngravingItem*> applyParenthesisToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
+                                                               const Parenthesis* prototype,
+                                                               std::optional<ParenthesesMode> mode = std::nullopt);
 
     static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
@@ -111,6 +119,16 @@ public:
     static void removeSingleGroupParenthesis(EngravingItem* owner, Parenthesis* paren, bool removeFromLinked = true);
 
 private:
+    static std::vector<EngravingItem*> applyParenthesisToNotes(const std::vector<Note*>& notes, const Parenthesis* prototype,
+                                                               ParenthesesMode mode);
+    static std::vector<EngravingItem*> applyParenthesisToArticulations(const std::vector<Articulation*>& articulations,
+                                                                       const Parenthesis* prototype, ParenthesesMode mode);
+    static EngravingItem* applyParenthesisToGroup(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems,
+                                                  const Parenthesis* prototype, ParenthesesMode mode);
+    static EngravingItem* applyParenthesisToItem(EngravingItem* el, const Parenthesis* prototype, ParenthesesMode mode);
+
+    static void addParenthesesToGroup(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems,
+                                      std::optional<ParenthesisStyle> style = std::nullopt);
     static void addParenthesesToItem(EngravingItem* el, std::optional<ParenthesisStyle> style = std::nullopt);
 
     static void undoAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked, bool generated);

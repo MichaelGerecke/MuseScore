@@ -655,6 +655,30 @@ bool Paste::pasteSymbol(Transaction& tx, Score* score, muse::ByteArray& data, Mu
         return false;
     }
 
+    if (el->isParenthesis()) {
+        std::vector<EngravingItem*> targets;
+        const Selection& sel = score->selection();
+        const std::vector<Note*> notes = sel.uniqueNotes(muse::nidx, false);
+        targets.insert(targets.end(), notes.begin(), notes.end());
+
+        if (!sel.isRange()) {
+            for (EngravingItem* item : sel.elements()) {
+                if (item && !item->isNote()) {
+                    targets.push_back(item);
+                }
+            }
+        }
+
+        droppedElements = EditParentheses::applyParenthesisToItems(tx, targets, toParenthesis(el.get()));
+        if (droppedElements.empty()) {
+            MScore::setError(MsError::NO_DEST);
+            return false;
+        }
+
+        score->select(droppedElements);
+        return true;
+    }
+
     // TODO: make this as smart as `NotationInteraction::applyPaletteElement`,
     // without duplicating logic. (Currently, for range selections, we only
     // paste onto the "top-left corner" for non-measure based elements.)

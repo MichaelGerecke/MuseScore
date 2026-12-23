@@ -2663,7 +2663,11 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
 
     xml.startElement(item);
     writeProperty(item, xml, Pid::HORIZONTAL_DIRECTION);
-    writeProperty(item, xml, Pid::PARENTHESIS_STYLE, true);
+    if (ctx.clipboardmode() && item->isStyled(Pid::PARENTHESIS_STYLE)) {
+        xml.tag(propertyName(Pid::PARENTHESIS_STYLE), TConv::toXml(item->parenthesisStyle()));
+    } else {
+        writeProperty(item, xml, Pid::PARENTHESIS_STYLE, true);
+    }
     writeProperty(item, xml, Pid::PARENTHESIS_TOP_EXTENSION);
     writeProperty(item, xml, Pid::PARENTHESIS_BOTTOM_EXTENSION);
     writeProperty(item, xml, Pid::PARENTHESIS_MID_WIDTH);
@@ -2671,7 +2675,14 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
     writeProperty(item, xml, Pid::PARENTHESIS_CURVATURE);
     writeProperty(item, xml, Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
     writeProperty(item, xml, Pid::PARENTHESIS_BRACKET_HOOK_LEN);
-    writeProperty(item, xml, Pid::PARENTHESIS_SYNC_PAIR);
+
+    const bool forceSingleSideInClipboard = ctx.clipboardmode() && item->syncPair()
+                                            && (!item->matchingParenthesis() || item->isIsolatedInSelection());
+    if (forceSingleSideInClipboard) {
+        xml.tag(propertyName(Pid::PARENTHESIS_SYNC_PAIR), false);
+    } else {
+        writeProperty(item, xml, Pid::PARENTHESIS_SYNC_PAIR);
+    }
     writeItemProperties(item, xml, ctx);
     xml.endElement();
 }
