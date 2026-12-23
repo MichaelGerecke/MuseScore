@@ -656,20 +656,11 @@ bool Paste::pasteSymbol(Transaction& tx, Score* score, muse::ByteArray& data, Mu
     }
 
     if (el->isParenthesis()) {
-        std::vector<EngravingItem*> targets;
-        const Selection& sel = score->selection();
-        const std::vector<Note*> notes = sel.uniqueNotes(muse::nidx, false);
-        targets.insert(targets.end(), notes.begin(), notes.end());
+        const Parenthesis* prototype = toParenthesis(el.get());
+        const std::vector<EngravingItem*> targets = EditParentheses::collectTargetsForPrototype(
+            score, score->selection(), prototype, /*allowRangeNotes*/ true);
 
-        if (!sel.isRange()) {
-            for (EngravingItem* item : sel.elements()) {
-                if (item && !item->isNote()) {
-                    targets.push_back(item);
-                }
-            }
-        }
-
-        droppedElements = EditParentheses::applyParenthesisToItems(tx, targets, toParenthesis(el.get()));
+        droppedElements = EditParentheses::applyParenthesisToItems(tx, targets, prototype);
         if (droppedElements.empty()) {
             MScore::setError(MsError::NO_DEST);
             return false;

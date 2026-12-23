@@ -1211,14 +1211,14 @@ bool EngravingItem::acceptDrop(EditData& data) const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* EngravingItem::drop(Transaction&, EditData& data)
+EngravingItem* EngravingItem::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     if (!e || !e->isParenthesis()) {
         return nullptr;
     }
 
-    const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisPrototype({ this }, toParenthesis(e));
+    const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisToItems(tx, { this }, toParenthesis(e));
     delete e;
     data.dropElement = nullptr;
 

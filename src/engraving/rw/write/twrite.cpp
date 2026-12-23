@@ -693,16 +693,24 @@ void TWrite::writeItemProperties(const EngravingItem* item, XmlWriter& xml, Writ
 
     // Grouped items write their parentheses via <ParenGroup> on the group owner instead
     if (!item->elementParenthesisGroup()) {
-        bool leftGenerated = item->leftParen() && item->leftParen()->generated();
-        bool rightGenerated = item->rightParen() && item->rightParen()->generated();
-        if (!leftGenerated || !rightGenerated) {
+        // Filter out layout-generated sides so they are not persisted as permanent user parentheses
+        if (item->leftParen() || item->rightParen()) {
+            const bool writeLeft = item->leftParen() && !item->leftParen()->generated();
+            const bool writeRight = item->rightParen() && !item->rightParen()->generated();
+            if (writeLeft || writeRight) {
+                const ParenthesesMode persistedMode = (writeLeft && writeRight)
+                                                      ? ParenthesesMode::BOTH
+                                                      : (writeLeft ? ParenthesesMode::LEFT : ParenthesesMode::RIGHT);
+                xml.tagProperty(Pid::HAS_PARENTHESES, persistedMode, item->propertyDefault(Pid::HAS_PARENTHESES));
+            }
+            if (writeLeft) {
+                writeParenthesis(item->leftParen(), xml, ctx, /*withHost*/ true);
+            }
+            if (writeRight) {
+                writeParenthesis(item->rightParen(), xml, ctx, /*withHost*/ true);
+            }
+        } else {
             writeProperty(item, xml, Pid::HAS_PARENTHESES);
-        }
-        if (item->leftParen() && !item->leftParen()->generated()) {
-            writeParenthesis(item->leftParen(), xml, ctx, /*withHost*/ true);
-        }
-        if (item->rightParen() && !item->rightParen()->generated()) {
-            writeParenthesis(item->rightParen(), xml, ctx, /*withHost*/ true);
         }
     }
 }
@@ -718,8 +726,13 @@ void TWrite::writeParenGroups(const EngravingItem* item, XmlWriter& xml, WriteCo
         if (!group || group->empty()) {
             continue;
         }
-        if ((group->leftParen() && !ctx.canWrite(group->leftParen()))
-            || (group->rightParen() && !ctx.canWrite(group->rightParen()))) {
+        // Filter out layout-generated sides so generated groups are not reloaded as permanent user parentheses
+        const Parenthesis* leftParen = (group->leftParen() && !group->leftParen()->generated()) ? group->leftParen() : nullptr;
+        const Parenthesis* rightParen = (group->rightParen() && !group->rightParen()->generated()) ? group->rightParen() : nullptr;
+        if (!leftParen && !rightParen) {
+            continue;
+        }
+        if ((leftParen && !ctx.canWrite(leftParen)) || (rightParen && !ctx.canWrite(rightParen))) {
             continue;
         }
 
@@ -736,11 +749,11 @@ void TWrite::writeParenGroups(const EngravingItem* item, XmlWriter& xml, WriteCo
 
         xml.startElement("ParenGroup");
 
-        if (group->leftParen()) {
-            writeParenthesis(group->leftParen(), xml, ctx, /*withHost*/ true);
+        if (leftParen) {
+            writeParenthesis(leftParen, xml, ctx, /*withHost*/ true);
         }
-        if (group->rightParen()) {
-            writeParenthesis(group->rightParen(), xml, ctx, /*withHost*/ true);
+        if (rightParen) {
+            writeParenthesis(rightParen, xml, ctx, /*withHost*/ true);
         }
 
         xml.startElement("Elements");

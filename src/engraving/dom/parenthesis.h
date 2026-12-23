@@ -21,13 +21,17 @@
  */
 
 #pragma once
+
+#include <optional>
+
 #include "engravingitem.h"
 
 namespace mu::engraving {
+class ParenthesisGroup;
+
 class Parenthesis : public EngravingItem
 {
     OBJECT_ALLOCATOR(engraving, Parenthesis)
-    M_PROPERTY2(DirectionH, direction, setDirection, DirectionH::LEFT)
 
 public:
     static constexpr double PARENTHESIS_END_WIDTH = 0.1;
@@ -39,6 +43,9 @@ public:
 
     Parenthesis* clone() const override { return new Parenthesis(*this); }
     Segment* segment() const { return ownershipParent() && ownershipParent()->isSegment() ? toSegment(ownershipParent()) : nullptr; }
+
+    DirectionH direction() const { return m_direction; }
+    void setDirection(DirectionH val) { m_direction = val; }
 
     ParenthesisStyle parenthesisStyle() const { return m_parenthesisStyle; }
     void setParenthesisStyle(ParenthesisStyle style) { m_parenthesisStyle = style; }
@@ -65,11 +72,21 @@ public:
     bool syncPair() const { return m_syncPair; }
     void setSyncPair(bool val) { m_syncPair = val; }
 
-    //! Palette prototype metadata. Regular score parentheses keep the defaults (never serialized)
+    //! Palette prototype metadata. Regular score parentheses keep the defaults (so no XML tags are written);
+    //! standalone palette/clipboard prototypes serialize non-default values.
     ParenthesesMode paletteMode() const { return m_paletteMode; }
     void setPaletteMode(ParenthesesMode mode) { m_paletteMode = mode; }
     ElementType paletteTargetType() const { return m_paletteTargetType; }
     void setPaletteTargetType(ElementType type) { m_paletteTargetType = type; }
+
+    const ParenthesisGroup* enclosingGroup() const;
+    ParenthesisGroup* enclosingGroup();
+
+    //! Resolves the semantic target enclosed by this parenthesis:
+    //! first element of enclosing group -> first note of chord NoteParenthesisInfo -> direct ownership parent.
+    const EngravingItem* targetItem() const;
+
+    ParenthesesMode effectiveApplyMode(std::optional<ParenthesesMode> overrideMode = std::nullopt) const;
 
     Parenthesis* matchingParenthesis();
     const Parenthesis* matchingParenthesis() const;
@@ -134,12 +151,29 @@ public:
         ld_field<SymId> paletteGhostSymId = { "[Parenthesis] paletteGhostSymId", SymId::noSym };
         ld_field<PointF> paletteGhostPos = { "[Parenthesis] paletteGhostPos", PointF() };
         ld_field<double> paletteGhostScale = { "[Parenthesis] paletteGhostScale", 1.0 };
+
+        // Reset derived rendering outputs only: startY, height, baseHeight, midPointThickness, and intrinsicMag
+        // may be pre-populated by MeasureLayout before ParenthesisLayout::layoutParentheses() runs.
+        void reset() override
+        {
+            EngravingItem::LayoutData::reset();
+            path.reset();
+            endPointThickness.reset();
+            shoulderWidth.reset();
+            hasShoulderWidth = false;
+            symId.reset();
+            symScale.reset();
+            paletteGhostSymId.reset();
+            paletteGhostPos.reset();
+            paletteGhostScale.reset();
+        }
     };
     DECLARE_LAYOUTDATA_METHODS(Parenthesis);
 
 private:
     double unextendedHeightSp() const;
 
+    DirectionH m_direction = DirectionH::LEFT;
     ParenthesisStyle m_parenthesisStyle = ParenthesisStyle::PARENTHESIS;
     Spatium m_topExtension = 0.0_sp;
     Spatium m_bottomExtension = 0.0_sp;

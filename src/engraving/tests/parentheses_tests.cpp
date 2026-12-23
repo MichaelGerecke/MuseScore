@@ -24,6 +24,9 @@
 
 #include <cmath>
 
+#include "global/io/file.h"
+
+#include "engraving/dom/articulation.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/clef.h"
 #include "engraving/dom/factory.h"
@@ -608,5 +611,252 @@ TEST_F(Engraving_ParenthesesTests, courtesySignatureParenthesesExtensionsAndBrac
     EXPECT_GT(clefLeft->ldata()->baseHeight(), 0.0);
     EXPECT_GT(tsRight->ldata()->baseHeight(), 0.0);
 
+    delete score;
+}
+
+TEST_F(Engraving_ParenthesesTests, generatedParenthesesNotSerializedRoundtrip)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    Segment* seg1 = m1->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    Segment* seg2 = m2->findSegment(SegmentType::ChordRest, m2->tick());
+    ASSERT_TRUE(seg1 && seg2);
+
+    // Harmony 1: single-sided layout-generated left parenthesis (must NOT serialize <parentheses>left</parentheses>)
+    Harmony* harmonyGenOnly = Factory::createHarmony(seg1);
+    harmonyGenOnly->setTrack(0);
+    harmonyGenOnly->setHarmony(u"Cmaj7");
+    seg1->add(harmonyGenOnly);
+    harmonyGenOnly->setParenthesesMode(ParenthesesMode::LEFT, /*addToLinked*/ false, /*generated*/ true);
+    ASSERT_TRUE(harmonyGenOnly->leftParen() && harmonyGenOnly->leftParen()->generated());
+    ASSERT_FALSE(harmonyGenOnly->rightParen());
+
+    // Harmony 2: mixed user left + layout-generated right (must persist only left)
+    Harmony* harmonyMixed = Factory::createHarmony(seg2);
+    harmonyMixed->setTrack(0);
+    harmonyMixed->setHarmony(u"G7");
+    seg2->add(harmonyMixed);
+    harmonyMixed->setParenthesesMode(ParenthesesMode::BOTH, /*addToLinked*/ false, /*generated*/ false);
+    ASSERT_TRUE(harmonyMixed->leftParen() && harmonyMixed->rightParen());
+    harmonyMixed->rightParen()->setGenerated(true);
+    ASSERT_TRUE(harmonyMixed->leftParen() && !harmonyMixed->leftParen()->generated());
+    ASSERT_TRUE(harmonyMixed->rightParen() && harmonyMixed->rightParen()->generated());
+
+    // Chord with one generated ParenGroup and one user ParenGroup (with BRACKET style + top extension)
+    Chord* chord = findChordInMeasure(m1, Fraction(0, 1), 0);
+    ASSERT_TRUE(chord);
+
+    Articulation* articGen = Factory::createArticulation(chord);
+    articGen->setSymId(SymId::articStaccatoAbove);
+    articGen->setTrack(chord->track());
+    chord->add(articGen);
+
+    Articulation* articUser = Factory::createArticulation(chord);
+    articUser->setSymId(SymId::articAccentAbove);
+    articUser->setTrack(chord->track());
+    chord->add(articUser);
+
+    EditParentheses::addParenthesisGroup(chord, { articGen }, /*addToLinked*/ false, /*generated*/ true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add user articulation paren"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { articUser }, ParenthesisStyle::BRACKET);
+    });
+    const ParenthesisGroup* userGroup = chord->findParenthesisGroupForItem(articUser);
+    ASSERT_TRUE(userGroup && userGroup->leftParen() && userGroup->rightParen());
+    userGroup->leftParen()->setTopExtension(0.4_sp);
+    userGroup->rightParen()->setTopExtension(0.4_sp);
+
+    ASSERT_EQ(chord->parenthesisGroups()->size(), 2u);
+    score->doLayout();
+
+    const String tmpFile = u"parentheses_generated_roundtrip-test.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score, tmpFile));
+    delete score;
+
+    MasterScore* reloaded = ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true);
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+
+    Measure* rm1 = reloaded->firstMeasure();
+    Measure* rm2 = rm1 ? rm1->nextMeasure() : nullptr;
+    ASSERT_TRUE(rm1 && rm2);
+
+    Harmony* rHarmonyGenOnly = nullptr;
+    for (EngravingItem* el : rm1->findSegment(SegmentType::ChordRest, Fraction(0, 1))->annotations()) {
+        if (el->isHarmony()) {
+            rHarmonyGenOnly = toHarmony(el);
+            break;
+        }
+    }
+    ASSERT_TRUE(rHarmonyGenOnly);
+    EXPECT_FALSE(rHarmonyGenOnly->leftParen());
+    EXPECT_FALSE(rHarmonyGenOnly->rightParen());
+    EXPECT_EQ(rHarmonyGenOnly->parenthesesMode(), ParenthesesMode::NONE);
+
+    Harmony* rHarmonyMixed = nullptr;
+    for (EngravingItem* el : rm2->findSegment(SegmentType::ChordRest, rm2->tick())->annotations()) {
+        if (el->isHarmony()) {
+            rHarmonyMixed = toHarmony(el);
+            break;
+        }
+    }
+    ASSERT_TRUE(rHarmonyMixed);
+    ASSERT_TRUE(rHarmonyMixed->leftParen());
+    EXPECT_FALSE(rHarmonyMixed->leftParen()->generated());
+    EXPECT_FALSE(rHarmonyMixed->rightParen());
+    EXPECT_EQ(rHarmonyMixed->parenthesesMode(), ParenthesesMode::LEFT);
+
+    Chord* rChord = findChordInMeasure(rm1, Fraction(0, 1), 0);
+    ASSERT_TRUE(rChord && rChord->parenthesisGroups());
+    ASSERT_EQ(rChord->parenthesisGroups()->size(), 1u);
+
+    const ParenthesisGroup* rGroup = rChord->parenthesisGroups()->front();
+    ASSERT_TRUE(rGroup && rGroup->leftParen() && rGroup->rightParen());
+    EXPECT_FALSE(rGroup->leftParen()->generated());
+    EXPECT_EQ(rGroup->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(rGroup->leftParen()->topExtension(), 0.4_sp);
+    ASSERT_EQ(rGroup->size(), 1u);
+    EXPECT_EQ(toArticulation(rGroup->elements().front())->symId(), SymId::articAccentAbove);
+
+    delete reloaded;
+}
+
+TEST_F(Engraving_ParenthesesTests, undoRemoveElementManagedParenthesesSyncedAndIsolated)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* chord = findChordInMeasure(m1, Fraction(0, 1), 0);
+    ASSERT_TRUE(chord && !chord->notes().empty());
+    Note* note = chord->notes().front();
+
+    // 1) NoteParenthesisInfo: direct Score::undoRemoveElement (synced pair vs isolated single side)
+    toggleSingleNoteParen(score, note);
+    ASSERT_EQ(chord->noteParentheses().size(), 1u);
+    const NoteParenthesisInfo* noteInfo = note->parenthesisInfo();
+    ASSERT_TRUE(noteInfo && noteInfo->leftParen() && noteInfo->rightParen());
+    EXPECT_EQ(noteInfo->leftParen()->targetItem(), note);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove synced note paren"), [&](Transaction&) {
+        score->undoRemoveElement(noteInfo->leftParen());
+    });
+    EXPECT_TRUE(chord->noteParentheses().empty());
+    EXPECT_FALSE(note->parenthesisInfo());
+
+    // Undo restores full pair
+    score->undoRedo(true, nullptr);
+    ASSERT_EQ(chord->noteParentheses().size(), 1u);
+    noteInfo = note->parenthesisInfo();
+    ASSERT_TRUE(noteInfo && noteInfo->leftParen() && noteInfo->rightParen());
+    EXPECT_TRUE(noteInfo->leftParen()->syncPair());
+
+    // Isolate left parenthesis and remove only that side via undoRemoveElement
+    Parenthesis* isolatedNoteLeft = noteInfo->leftParen();
+    score->select(isolatedNoteLeft);
+    score->selection().setParenthesisIsolated(isolatedNoteLeft, true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove isolated note paren"), [&](Transaction&) {
+        score->undoRemoveElement(isolatedNoteLeft);
+    });
+    ASSERT_EQ(chord->noteParentheses().size(), 1u);
+    noteInfo = note->parenthesisInfo();
+    ASSERT_TRUE(noteInfo);
+    EXPECT_FALSE(noteInfo->leftParen());
+    ASSERT_TRUE(noteInfo->rightParen());
+    EXPECT_FALSE(noteInfo->rightParen()->syncPair());
+
+    // Undo restores both sides and syncPair == true
+    score->undoRedo(true, nullptr);
+    noteInfo = note->parenthesisInfo();
+    ASSERT_TRUE(noteInfo && noteInfo->leftParen() && noteInfo->rightParen());
+    EXPECT_TRUE(noteInfo->leftParen()->syncPair());
+    EXPECT_TRUE(noteInfo->rightParen()->syncPair());
+
+    // 2) ParenthesisGroup on articulation: direct Score::undoRemoveElement (synced vs isolated)
+    Articulation* artic = Factory::createArticulation(chord);
+    artic->setSymId(SymId::articAccentAbove);
+    artic->setTrack(chord->track());
+    chord->add(artic);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add articulation paren"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { artic });
+    });
+    const ParenthesisGroup* group = chord->findParenthesisGroupForItem(artic);
+    ASSERT_TRUE(group && group->leftParen() && group->rightParen());
+    EXPECT_EQ(group->leftParen()->enclosingGroup(), group);
+    EXPECT_EQ(group->leftParen()->targetItem(), artic);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove synced group paren"), [&](Transaction&) {
+        score->undoRemoveElement(group->leftParen());
+    });
+    EXPECT_TRUE(chord->parenthesisGroups()->empty());
+
+    score->undoRedo(true, nullptr);
+    group = chord->findParenthesisGroupForItem(artic);
+    ASSERT_TRUE(group && group->leftParen() && group->rightParen());
+
+    Parenthesis* isolatedGroupLeft = group->leftParen();
+    score->select(isolatedGroupLeft);
+    score->selection().setParenthesisIsolated(isolatedGroupLeft, true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove isolated group paren"), [&](Transaction&) {
+        score->undoRemoveElement(isolatedGroupLeft);
+    });
+    group = chord->findParenthesisGroupForItem(artic);
+    ASSERT_TRUE(group);
+    EXPECT_FALSE(group->leftParen());
+    ASSERT_TRUE(group->rightParen());
+    EXPECT_FALSE(group->rightParen()->syncPair());
+
+    score->undoRedo(true, nullptr);
+    group = chord->findParenthesisGroupForItem(artic);
+    ASSERT_TRUE(group && group->leftParen() && group->rightParen());
+    EXPECT_TRUE(group->leftParen()->syncPair());
+    EXPECT_TRUE(group->rightParen()->syncPair());
+
+    delete score;
+}
+
+TEST_F(Engraving_ParenthesesTests, chordCloneSetsNoteParenthesisTrack)
+{
+    MasterScore* score = loadScore(u"linked_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* chordTab = findChordInMeasure(m1, Fraction(0, 1), 4);
+    ASSERT_TRUE(chordTab && !chordTab->notes().empty());
+    ASSERT_EQ(chordTab->track(), 4u);
+
+    toggleSingleNoteParen(score, chordTab->notes().front());
+
+    Articulation* artic = Factory::createArticulation(chordTab);
+    artic->setSymId(SymId::articAccentAbove);
+    artic->setTrack(chordTab->track());
+    chordTab->add(artic);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add tab articulation paren"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { artic });
+    });
+
+    ASSERT_EQ(chordTab->noteParentheses().size(), 1u);
+    ASSERT_EQ(chordTab->parenthesisGroups()->size(), 1u);
+
+    Chord* cloned = toChord(chordTab->clone());
+    ASSERT_TRUE(cloned);
+    ASSERT_EQ(cloned->noteParentheses().size(), 1u);
+    const NoteParenthesisInfo* clonedNoteInfo = cloned->noteParentheses().front();
+    ASSERT_TRUE(clonedNoteInfo && clonedNoteInfo->leftParen() && clonedNoteInfo->rightParen());
+    EXPECT_EQ(clonedNoteInfo->leftParen()->track(), chordTab->track());
+    EXPECT_EQ(clonedNoteInfo->rightParen()->track(), chordTab->track());
+
+    ASSERT_EQ(cloned->parenthesisGroups()->size(), 1u);
+    const ParenthesisGroup* clonedGroup = cloned->parenthesisGroups()->front();
+    ASSERT_TRUE(clonedGroup && clonedGroup->leftParen() && clonedGroup->rightParen());
+    EXPECT_EQ(clonedGroup->leftParen()->track(), chordTab->track());
+    EXPECT_EQ(clonedGroup->rightParen()->track(), chordTab->track());
+
+    delete cloned;
     delete score;
 }

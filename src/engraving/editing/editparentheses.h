@@ -38,6 +38,7 @@ struct NoteParenthesisInfo;
 class Parenthesis;
 class ParenthesisGroup;
 class Score;
+class Selection;
 class Transaction;
 
 class EditParentheses
@@ -83,6 +84,8 @@ public:
 
     static bool canHaveParentheses(const EngravingItem* item);
     static bool canAcceptParenthesisPrototype(const EngravingItem* item, const Parenthesis* prototype);
+    static std::vector<EngravingItem*> collectTargetsForPrototype(const Score* score, const Selection& sel, const Parenthesis* prototype,
+                                                                  bool allowRangeNotes = false);
 
     static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state,
                                                  bool syncLinked = true);
@@ -93,15 +96,15 @@ public:
     static std::vector<EngravingItem*> applyParenthesisToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
                                                                const Parenthesis* prototype,
                                                                std::optional<ParenthesesMode> mode = std::nullopt);
-    //! Same as above, for callers without a Transaction reference
-    static std::vector<EngravingItem*> applyParenthesisPrototype(const std::vector<EngravingItem*>& items, const Parenthesis* prototype,
-                                                                 std::optional<ParenthesesMode> mode = std::nullopt);
 
     static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
     static void addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
                                       std::optional<ParenthesisStyle> style = std::nullopt);
     static void removeParenthesesFromItems(Transaction& tx, const std::vector<EngravingItem*>& items);
+    //! Removes group- or chord-managed parentheses (committing isolation unlink first).
+    //! Returns false for direct host parentheses so Score::undoRemoveElement handles them.
+    static bool removeManagedParenthesis(Parenthesis* paren, bool removeLinked = true);
 
     static void addParenthesesToNotes(Transaction& tx, const std::vector<Note*>& notes,
                                       std::optional<ParenthesisStyle> style = std::nullopt);
@@ -127,13 +130,6 @@ private:
                                                                ParenthesesMode mode);
     static std::vector<EngravingItem*> applyParenthesisToArticulations(const std::vector<Articulation*>& articulations,
                                                                        const Parenthesis* prototype, ParenthesesMode mode);
-    static EngravingItem* applyParenthesisToGroup(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems,
-                                                  const Parenthesis* prototype, ParenthesesMode mode);
-    static EngravingItem* applyParenthesisToItem(EngravingItem* el, const Parenthesis* prototype, ParenthesesMode mode);
-
-    static void addParenthesesToGroup(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems,
-                                      std::optional<ParenthesisStyle> style = std::nullopt);
-    static void addParenthesesToItem(EngravingItem* el, std::optional<ParenthesisStyle> style = std::nullopt);
 
     static void undoAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked, bool generated);
     static void undoRemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* parenKey,

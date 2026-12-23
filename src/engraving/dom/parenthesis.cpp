@@ -87,13 +87,14 @@ std::shared_ptr<ParenthesisEditData> ensureParenthesisEditData(Parenthesis* pare
     return ped;
 }
 
-Parenthesis* findMatchingParenthesis(const Parenthesis* self, const EngravingItem* owner)
+Parenthesis* findMatchingParenthesis(const Parenthesis* self)
 {
-    if (!self || !owner) {
+    const EngravingItem* owner = self ? self->ownershipParentItem() : nullptr;
+    if (!owner) {
         return nullptr;
     }
 
-    if (const ParenthesisGroup* group = owner->findParenthesisGroup(self)) {
+    if (const ParenthesisGroup* group = self->enclosingGroup()) {
         if (self == group->leftParen()) {
             return group->rightParen();
         }
@@ -129,23 +130,8 @@ Parenthesis* findMatchingParenthesis(const Parenthesis* self, const EngravingIte
 
 Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
 {
-    const EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
-    if (!owner || owner->type() == ElementType::DUMMY) {
-        return Sid::NOSTYLE;
-    }
-
-    const EngravingItem* target = owner;
-    if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren); group && !group->empty()) {
-        target = group->elements().front();
-    } else if (owner->isChord()) {
-        for (const NoteParenthesisInfo* info : toChord(owner)->noteParentheses()) {
-            if (info && (paren == info->leftParen() || paren == info->rightParen())) {
-                return Sid::parenthesisStyleNotesAndRests;
-            }
-        }
-    }
-
-    if (!target || target->type() == ElementType::DUMMY) {
+    const EngravingItem* target = paren ? paren->targetItem() : nullptr;
+    if (!target) {
         return Sid::NOSTYLE;
     }
 
@@ -203,9 +189,8 @@ Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
 
     return Sid::parenthesisStyleOther;
 }
-} // namespace
 
-static const ElementStyle parenthesisElementStyle {
+const ElementStyle parenthesisElementStyle {
     { Sid::NOSTYLE, Pid::PARENTHESIS_STYLE },
     { Sid::parenthesisMidWidth, Pid::PARENTHESIS_MID_WIDTH },
     { Sid::parenthesisEndWidth, Pid::PARENTHESIS_END_WIDTH },
@@ -213,6 +198,7 @@ static const ElementStyle parenthesisElementStyle {
     { Sid::parenthesisBracketLineWidth, Pid::PARENTHESIS_BRACKET_LINE_WIDTH },
     { Sid::parenthesisBracketHookLen, Pid::PARENTHESIS_BRACKET_HOOK_LEN },
 };
+} // namespace
 
 Parenthesis::Parenthesis(DummyParentOr<EngravingItem> parent)
     : EngravingItem(ElementType::PARENTHESIS, parent, ElementFlag::MOVABLE)
@@ -223,7 +209,7 @@ Parenthesis::Parenthesis(DummyParentOr<EngravingItem> parent)
 Parenthesis::Parenthesis(const Parenthesis& p)
     : EngravingItem(p)
 {
-    _direction = p._direction;
+    m_direction = p.m_direction;
     m_parenthesisStyle = p.m_parenthesisStyle;
     m_topExtension = p.m_topExtension;
     m_bottomExtension = p.m_bottomExtension;
@@ -236,6 +222,120 @@ Parenthesis::Parenthesis(const Parenthesis& p)
     m_followParentColor = p.m_followParentColor;
     m_paletteMode = p.m_paletteMode;
     m_paletteTargetType = p.m_paletteTargetType;
+}
+
+Spatium Parenthesis::minTopExtension() const
+{
+    const double baseHeightSp = unextendedHeightSp();
+    if (baseHeightSp <= 0.0) {
+        return Spatium(-99.99);
+    }
+
+    return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_bottomExtension.val());
+}
+
+Spatium Parenthesis::minBottomExtension() const
+{
+    const double baseHeightSp = unextendedHeightSp();
+    if (baseHeightSp <= 0.0) {
+        return Spatium(-99.99);
+    }
+
+    return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_topExtension.val());
+}
+
+const ParenthesisGroup* Parenthesis::enclosingGroup() const
+{
+    const EngravingItem* owner = ownershipParentItem();
+    if (!owner || owner->type() == ElementType::DUMMY) {
+        return nullptr;
+    }
+
+    return owner->findParenthesisGroup(this);
+}
+
+ParenthesisGroup* Parenthesis::enclosingGroup()
+{
+    EngravingItem* owner = ownershipParentItem();
+    if (!owner || owner->type() == ElementType::DUMMY) {
+        return nullptr;
+    }
+
+    return owner->findParenthesisGroup(this);
+}
+
+const EngravingItem* Parenthesis::targetItem() const
+{
+    const EngravingItem* owner = ownershipParentItem();
+    if (!owner || owner->type() == ElementType::DUMMY) {
+        return nullptr;
+    }
+
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(this); group && !group->empty()) {
+        return group->elements().front();
+    }
+
+    if (owner->isChord()) {
+        for (const NoteParenthesisInfo* info : toChord(owner)->noteParentheses()) {
+            if (info && (this == info->leftParen() || this == info->rightParen())) {
+                return info->notes().empty() ? owner : info->notes().front();
+            }
+        }
+    }
+
+    return owner;
+}
+
+ParenthesesMode Parenthesis::effectiveApplyMode(std::optional<ParenthesesMode> overrideMode) const
+{
+    if (overrideMode.has_value() && *overrideMode != ParenthesesMode::NONE) {
+        return *overrideMode;
+    }
+    if (m_paletteMode != ParenthesesMode::NONE) {
+        return m_paletteMode;
+    }
+    if (m_syncPair) {
+        return ParenthesesMode::BOTH;
+    }
+    return m_direction == DirectionH::RIGHT ? ParenthesesMode::RIGHT : ParenthesesMode::LEFT;
+}
+
+Parenthesis* Parenthesis::matchingParenthesis()
+{
+    return findMatchingParenthesis(this);
+}
+
+const Parenthesis* Parenthesis::matchingParenthesis() const
+{
+    return findMatchingParenthesis(this);
+}
+
+bool Parenthesis::isIsolatedInSelection() const
+{
+    return score() && score()->selection().isParenthesisIsolated(this);
+}
+
+void Parenthesis::commitIsolationUnlinkIfNeeded()
+{
+    if (!isIsolatedInSelection()) {
+        return;
+    }
+
+    score()->selection().setParenthesisIsolated(this, false);
+    if (m_syncPair) {
+        undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, false);
+    }
+}
+
+Parenthesis::ScopedPairSyncGuard::ScopedPairSyncGuard()
+    : m_prev(s_pairSyncGuardActive)
+{
+    s_pairSyncGuardActive = true;
+}
+
+Parenthesis::ScopedPairSyncGuard::~ScopedPairSyncGuard()
+{
+    s_pairSyncGuardActive = m_prev;
 }
 
 PropertyValue Parenthesis::getProperty(Pid pid) const
@@ -350,17 +450,6 @@ Sid Parenthesis::getPropertyStyle(Pid pid) const
     return EngravingItem::getPropertyStyle(pid);
 }
 
-Parenthesis::ScopedPairSyncGuard::ScopedPairSyncGuard()
-    : m_prev(s_pairSyncGuardActive)
-{
-    s_pairSyncGuardActive = true;
-}
-
-Parenthesis::ScopedPairSyncGuard::~ScopedPairSyncGuard()
-{
-    s_pairSyncGuardActive = m_prev;
-}
-
 void Parenthesis::undoChangeProperty(Pid pid, const PropertyValue& val, PropertyFlags ps)
 {
     const bool willChange = (getProperty(pid) != val) || (propertyFlags(pid) != ps);
@@ -399,73 +488,6 @@ void Parenthesis::triggerLayout() const
     }
 
     EngravingItem::triggerLayout();
-}
-
-Parenthesis* Parenthesis::matchingParenthesis()
-{
-    return findMatchingParenthesis(this, ownershipParentItem());
-}
-
-const Parenthesis* Parenthesis::matchingParenthesis() const
-{
-    return findMatchingParenthesis(this, ownershipParentItem());
-}
-
-bool Parenthesis::isIsolatedInSelection() const
-{
-    return score() && score()->selection().isParenthesisIsolated(this);
-}
-
-void Parenthesis::commitIsolationUnlinkIfNeeded()
-{
-    if (!isIsolatedInSelection()) {
-        return;
-    }
-
-    score()->selection().setParenthesisIsolated(this, false);
-    if (m_syncPair) {
-        undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, false);
-    }
-}
-
-double Parenthesis::unextendedHeightSp() const
-{
-    const LayoutData* ld = ldata();
-    const double scale = spatium() * ld->intrinsicMag();
-    if (muse::RealIsNull(scale) || scale <= 0.0) {
-        return 0.0;
-    }
-
-    if (ld->baseHeight() > 0.0) {
-        return ld->baseHeight() / scale;
-    }
-
-    const double currentHeight = ld->height() > 0.0 ? ld->height() : ld->bbox().height();
-    if (currentHeight > 0.0) {
-        return currentHeight / scale - m_topExtension.val() - m_bottomExtension.val();
-    }
-
-    return 0.0;
-}
-
-Spatium Parenthesis::minTopExtension() const
-{
-    const double baseHeightSp = unextendedHeightSp();
-    if (baseHeightSp <= 0.0) {
-        return Spatium(-99.99);
-    }
-
-    return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_bottomExtension.val());
-}
-
-Spatium Parenthesis::minBottomExtension() const
-{
-    const double baseHeightSp = unextendedHeightSp();
-    if (baseHeightSp <= 0.0) {
-        return Spatium(-99.99);
-    }
-
-    return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_topExtension.val());
 }
 
 std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const
@@ -761,6 +783,26 @@ Color Parenthesis::curColor(const rendering::PaintOptions& opt) const
     return EngravingItem::curColor(isVisible,
                                    getProperty(Pid::COLOR).value<Color>(),
                                    opt);
+}
+
+double Parenthesis::unextendedHeightSp() const
+{
+    const LayoutData* ld = ldata();
+    const double scale = spatium() * ld->intrinsicMag();
+    if (muse::RealIsNull(scale) || scale <= 0.0) {
+        return 0.0;
+    }
+
+    if (ld->baseHeight() > 0.0) {
+        return ld->baseHeight() / scale;
+    }
+
+    const double currentHeight = ld->height() > 0.0 ? ld->height() : ld->bbox().height();
+    if (currentHeight > 0.0) {
+        return currentHeight / scale - m_topExtension.val() - m_bottomExtension.val();
+    }
+
+    return 0.0;
 }
 
 ParenthesisGroup::ParenthesisGroup(Parenthesis* leftParen, Parenthesis* rightParen, std::vector<EngravingItem*> elements)

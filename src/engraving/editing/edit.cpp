@@ -1707,37 +1707,6 @@ void Score::deleteItem(EngravingItem* el)
         EditPageLocks::undoRemovePageLock(tx, pageLock);
     }
     break;
-    case ElementType::PARENTHESIS: {
-        Parenthesis* paren = toParenthesis(el);
-        paren->commitIsolationUnlinkIfNeeded();
-        EngravingItem* owner = el->ownershipParentItem();
-        if (owner) {
-            if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
-                if (paren->syncPair() && paren->matchingParenthesis()) {
-                    EditParentheses::removeElementsFromParenthesisGroup(owner, group->elements(), true, paren->generated());
-                } else {
-                    EditParentheses::removeSingleGroupParenthesis(owner, paren);
-                }
-                break;
-            }
-            if (owner->isChord()) {
-                if (const NoteParenthesisInfo* info = toChord(owner)->findNoteParenthesisInfo(paren)) {
-                    if (paren->syncPair() && paren->matchingParenthesis()) {
-                        for (Note* note : info->notes()) {
-                            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-                            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
-                        }
-                        EditChord::removeChordParentheses(toChord(owner), info->notes(), true, paren->generated());
-                    } else {
-                        EditChord::removeSingleChordParenthesis(toChord(owner), paren);
-                    }
-                    break;
-                }
-            }
-        }
-        undoRemoveElement(el);
-    }
-    break;
     case ElementType::STAVE_SHARING_CHANGE:
         EditStaveSharing::removeStaveSharingChange(tx, toStaveSharingChange(el));
         break;
@@ -4947,21 +4916,13 @@ void Score::undoRemoveElement(EngravingItem* element, bool removeLinked)
     Parenthesis* pairedPartnerToRemove = nullptr;
     if (element->isParenthesis()) {
         Parenthesis* paren = toParenthesis(element);
-        paren->commitIsolationUnlinkIfNeeded();
-        if (EngravingItem* owner = paren->ownershipParentItem()) {
-            if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
-                if (paren->syncPair() && paren->matchingParenthesis()) {
-                    EditParentheses::removeElementsFromParenthesisGroup(owner, group->elements(), removeLinked, paren->generated());
-                } else {
-                    EditParentheses::removeSingleGroupParenthesis(owner, paren, removeLinked);
-                }
-                return;
-            }
-            if (paren->syncPair()) {
-                Parenthesis* partner = paren->matchingParenthesis();
-                if (partner && (partner == owner->leftParen() || partner == owner->rightParen())) {
-                    pairedPartnerToRemove = partner;
-                }
+        if (EditParentheses::removeManagedParenthesis(paren, removeLinked)) {
+            return;
+        }
+        if (EngravingItem* owner = paren->ownershipParentItem(); owner && paren->syncPair()) {
+            Parenthesis* partner = paren->matchingParenthesis();
+            if (partner && (partner == owner->leftParen() || partner == owner->rightParen())) {
+                pairedPartnerToRemove = partner;
             }
         }
     } else if (const ParenthesisGroup* group = element->elementParenthesisGroup()) {
