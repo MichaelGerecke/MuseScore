@@ -41,6 +41,22 @@ public:
     ParenthesisStyle parenthesisStyle() const { return m_parenthesisStyle; }
     void setParenthesisStyle(ParenthesisStyle style) { m_parenthesisStyle = style; }
 
+    Spatium topExtension() const { return m_topExtension; }
+    void setTopExtension(Spatium val) { m_topExtension = val; }
+    Spatium bottomExtension() const { return m_bottomExtension; }
+    void setBottomExtension(Spatium val) { m_bottomExtension = val; }
+
+    Spatium midWidth() const { return m_midWidth; }
+    void setMidWidth(Spatium val) { m_midWidth = val; }
+    Spatium endWidth() const { return m_endWidth; }
+    void setEndWidth(Spatium val) { m_endWidth = val; }
+    double curvature() const { return m_curvature; }
+    void setCurvature(double val) { m_curvature = val; }
+    Spatium bracketLineWidth() const { return m_bracketLineWidth; }
+    void setBracketLineWidth(Spatium val) { m_bracketLineWidth = val; }
+    Spatium bracketHookLen() const { return m_bracketHookLen; }
+    void setBracketHookLen(Spatium val) { m_bracketHookLen = val; }
+
     PropertyValue getProperty(Pid) const override;
     bool setProperty(Pid, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid) const override;
@@ -70,6 +86,13 @@ public:
 
 private:
     ParenthesisStyle m_parenthesisStyle = ParenthesisStyle::PARENTHESIS;
+    Spatium m_topExtension = 0.0_sp;
+    Spatium m_bottomExtension = 0.0_sp;
+    Spatium m_midWidth = 0.12_sp;
+    Spatium m_endWidth = 0.05_sp;
+    double m_curvature = 0.20;
+    Spatium m_bracketLineWidth = 0.10_sp;
+    Spatium m_bracketHookLen = 0.35_sp;
     bool m_followParentColor = false;
 };
 

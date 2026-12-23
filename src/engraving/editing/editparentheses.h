@@ -51,6 +51,18 @@ public:
         Color color;
         ParenthesisStyle style = ParenthesisStyle::PARENTHESIS;
         PropertyFlags styleFlags = PropertyFlags::STYLED;
+        Spatium topExtension = 0.0_sp;
+        Spatium bottomExtension = 0.0_sp;
+        Spatium midWidth = 0.12_sp;
+        PropertyFlags midWidthFlags = PropertyFlags::STYLED;
+        Spatium endWidth = 0.05_sp;
+        PropertyFlags endWidthFlags = PropertyFlags::STYLED;
+        double curvature = 0.20;
+        PropertyFlags curvatureFlags = PropertyFlags::STYLED;
+        Spatium bracketLineWidth = 0.10_sp;
+        PropertyFlags bracketLineWidthFlags = PropertyFlags::STYLED;
+        Spatium bracketHookLen = 0.35_sp;
+        PropertyFlags bracketHookLenFlags = PropertyFlags::STYLED;
 
         static ParenthesisState capture(const Parenthesis* paren);
         void applyPropertiesTo(Parenthesis* paren) const;

@@ -37,6 +37,11 @@ using namespace mu::engraving;
 
 static const ElementStyle parenthesisElementStyle {
     { Sid::NOSTYLE, Pid::PARENTHESIS_STYLE },
+    { Sid::parenthesisMidWidth, Pid::PARENTHESIS_MID_WIDTH },
+    { Sid::parenthesisEndWidth, Pid::PARENTHESIS_END_WIDTH },
+    { Sid::parenthesisCurvature, Pid::PARENTHESIS_CURVATURE },
+    { Sid::parenthesisBracketLineWidth, Pid::PARENTHESIS_BRACKET_LINE_WIDTH },
+    { Sid::parenthesisBracketHookLen, Pid::PARENTHESIS_BRACKET_HOOK_LEN },
 };
 
 Parenthesis::Parenthesis(DummyParentOr<EngravingItem> parent)
@@ -50,6 +55,13 @@ Parenthesis::Parenthesis(const Parenthesis& p)
 {
     _direction = p._direction;
     m_parenthesisStyle = p.m_parenthesisStyle;
+    m_topExtension = p.m_topExtension;
+    m_bottomExtension = p.m_bottomExtension;
+    m_midWidth = p.m_midWidth;
+    m_endWidth = p.m_endWidth;
+    m_curvature = p.m_curvature;
+    m_bracketLineWidth = p.m_bracketLineWidth;
+    m_bracketHookLen = p.m_bracketHookLen;
     m_followParentColor = p.m_followParentColor;
 }
 
@@ -60,6 +72,20 @@ PropertyValue Parenthesis::getProperty(Pid pid) const
         return direction();
     case Pid::PARENTHESIS_STYLE:
         return parenthesisStyle();
+    case Pid::PARENTHESIS_TOP_EXTENSION:
+        return topExtension();
+    case Pid::PARENTHESIS_BOTTOM_EXTENSION:
+        return bottomExtension();
+    case Pid::PARENTHESIS_MID_WIDTH:
+        return midWidth();
+    case Pid::PARENTHESIS_END_WIDTH:
+        return endWidth();
+    case Pid::PARENTHESIS_CURVATURE:
+        return curvature();
+    case Pid::PARENTHESIS_BRACKET_LINE_WIDTH:
+        return bracketLineWidth();
+    case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
+        return bracketHookLen();
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();
@@ -76,6 +102,27 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
         break;
     case Pid::PARENTHESIS_STYLE:
         setParenthesisStyle(v.isValid() ? v.value<ParenthesisStyle>() : ParenthesisStyle::PARENTHESIS);
+        break;
+    case Pid::PARENTHESIS_TOP_EXTENSION:
+        setTopExtension(v.value<Spatium>());
+        break;
+    case Pid::PARENTHESIS_BOTTOM_EXTENSION:
+        setBottomExtension(v.value<Spatium>());
+        break;
+    case Pid::PARENTHESIS_MID_WIDTH:
+        setMidWidth(v.value<Spatium>());
+        break;
+    case Pid::PARENTHESIS_END_WIDTH:
+        setEndWidth(v.value<Spatium>());
+        break;
+    case Pid::PARENTHESIS_CURVATURE:
+        setCurvature(v.toReal());
+        break;
+    case Pid::PARENTHESIS_BRACKET_LINE_WIDTH:
+        setBracketLineWidth(v.value<Spatium>());
+        break;
+    case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
+        setBracketHookLen(v.value<Spatium>());
         break;
     case Pid::PLAY:
     case Pid::SMALL:
@@ -97,6 +144,15 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
         Sid sid = getPropertyStyle(pid);
         return sid != Sid::NOSTYLE ? styleValue(pid, sid) : PropertyValue(ParenthesisStyle::PARENTHESIS);
     }
+    case Pid::PARENTHESIS_TOP_EXTENSION:
+    case Pid::PARENTHESIS_BOTTOM_EXTENSION:
+        return 0.0_sp;
+    case Pid::PARENTHESIS_MID_WIDTH:
+    case Pid::PARENTHESIS_END_WIDTH:
+    case Pid::PARENTHESIS_CURVATURE:
+    case Pid::PARENTHESIS_BRACKET_LINE_WIDTH:
+    case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
+        return styleValue(pid, getPropertyStyle(pid));
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();

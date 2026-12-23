@@ -275,6 +275,18 @@ EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(con
     state.color = paren->color();
     state.style = paren->parenthesisStyle();
     state.styleFlags = paren->propertyFlags(Pid::PARENTHESIS_STYLE);
+    state.topExtension = paren->topExtension();
+    state.bottomExtension = paren->bottomExtension();
+    state.midWidth = paren->midWidth();
+    state.midWidthFlags = paren->propertyFlags(Pid::PARENTHESIS_MID_WIDTH);
+    state.endWidth = paren->endWidth();
+    state.endWidthFlags = paren->propertyFlags(Pid::PARENTHESIS_END_WIDTH);
+    state.curvature = paren->curvature();
+    state.curvatureFlags = paren->propertyFlags(Pid::PARENTHESIS_CURVATURE);
+    state.bracketLineWidth = paren->bracketLineWidth();
+    state.bracketLineWidthFlags = paren->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
+    state.bracketHookLen = paren->bracketHookLen();
+    state.bracketHookLenFlags = paren->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
     return state;
 }
 
@@ -292,12 +304,35 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren) co
             if (color.isValid()) {
                 linkedParen->setColor(color);
             }
+            linkedParen->setTopExtension(topExtension);
+            linkedParen->setBottomExtension(bottomExtension);
+
             linkedParen->setPropertyFlags(Pid::PARENTHESIS_STYLE, styleFlags);
-            if (styleFlags == PropertyFlags::STYLED) {
-                linkedParen->styleChanged();
-            } else {
+            linkedParen->setPropertyFlags(Pid::PARENTHESIS_MID_WIDTH, midWidthFlags);
+            linkedParen->setPropertyFlags(Pid::PARENTHESIS_END_WIDTH, endWidthFlags);
+            linkedParen->setPropertyFlags(Pid::PARENTHESIS_CURVATURE, curvatureFlags);
+            linkedParen->setPropertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, bracketLineWidthFlags);
+            linkedParen->setPropertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN, bracketHookLenFlags);
+
+            if (styleFlags != PropertyFlags::STYLED) {
                 linkedParen->setParenthesisStyle(style);
             }
+            if (midWidthFlags != PropertyFlags::STYLED) {
+                linkedParen->setMidWidth(midWidth);
+            }
+            if (endWidthFlags != PropertyFlags::STYLED) {
+                linkedParen->setEndWidth(endWidth);
+            }
+            if (curvatureFlags != PropertyFlags::STYLED) {
+                linkedParen->setCurvature(curvature);
+            }
+            if (bracketLineWidthFlags != PropertyFlags::STYLED) {
+                linkedParen->setBracketLineWidth(bracketLineWidth);
+            }
+            if (bracketHookLenFlags != PropertyFlags::STYLED) {
+                linkedParen->setBracketHookLen(bracketHookLen);
+            }
+            linkedParen->styleChanged();
         }
         return;
     }
@@ -308,11 +343,23 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren) co
     if (color.isValid()) {
         paren->undoChangeProperty(Pid::COLOR, color);
     }
-    if (styleFlags == PropertyFlags::STYLED) {
-        paren->undoResetProperty(Pid::PARENTHESIS_STYLE);
-    } else {
-        paren->undoChangeProperty(Pid::PARENTHESIS_STYLE, style, styleFlags);
-    }
+    paren->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, topExtension);
+    paren->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, bottomExtension);
+
+    auto applyStyled = [paren](Pid pid, const PropertyValue& val, PropertyFlags flags) {
+        if (flags == PropertyFlags::STYLED) {
+            paren->undoResetProperty(pid);
+        } else {
+            paren->undoChangeProperty(pid, val, flags);
+        }
+    };
+
+    applyStyled(Pid::PARENTHESIS_STYLE, style, styleFlags);
+    applyStyled(Pid::PARENTHESIS_MID_WIDTH, midWidth, midWidthFlags);
+    applyStyled(Pid::PARENTHESIS_END_WIDTH, endWidth, endWidthFlags);
+    applyStyled(Pid::PARENTHESIS_CURVATURE, curvature, curvatureFlags);
+    applyStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, bracketLineWidth, bracketLineWidthFlags);
+    applyStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN, bracketHookLen, bracketHookLenFlags);
 }
 
 EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::capture(const ParenthesisGroup* group)

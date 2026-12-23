@@ -43,18 +43,18 @@ namespace mu::engraving {
 //---------------------------------------------------------
 
 #define M_PROPERTY(a, b, c)                                      \
-    a _##b { };                                                \
-public:                                                     \
-    const a& b() const { return _##b; }                  \
-    void c(const a& val) { _##b = val; }                  \
-private:
+        a _##b { };                                                \
+    public:                                                     \
+        const a& b() const { return _##b; }                  \
+        void c(const a& val) { _##b = val; }                  \
+    private:
 
 #define M_PROPERTY2(a, b, c, d)                                   \
-    a _##b { d };                                          \
-public:                                                     \
-    const a& b() const { return _##b; }                  \
-    void c(const a& val) { _##b = val; }                  \
-private:
+        a _##b { d };                                          \
+    public:                                                     \
+        const a& b() const { return _##b; }                  \
+        void c(const a& val) { _##b = val; }                  \
+    private:
 
 //---------------------------------------------------------
 //   PropertyFlags
@@ -110,6 +110,13 @@ enum class Pid : short {
     HAS_PARENTHESES,
     HIDE_GENERATED_PARENTHESES,
     PARENTHESIS_STYLE,
+    PARENTHESIS_TOP_EXTENSION,
+    PARENTHESIS_BOTTOM_EXTENSION,
+    PARENTHESIS_MID_WIDTH,
+    PARENTHESIS_END_WIDTH,
+    PARENTHESIS_CURVATURE,
+    PARENTHESIS_BRACKET_LINE_WIDTH,
+    PARENTHESIS_BRACKET_HOOK_LEN,
     DOT_POSITION,
     COMBINE_VOICE,
     TUNING,
