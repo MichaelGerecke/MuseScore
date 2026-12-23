@@ -43,6 +43,7 @@
 #include "dom/laissezvib.h"
 #include "dom/jianpuoctavedot.h"
 #include "dom/parenthesis.h"
+#include "parenthesislayout.h"
 #include "dom/partialtie.h"
 
 #include "editing/editchord.h"
@@ -58,6 +59,75 @@
 using namespace muse::draw;
 using namespace mu::engraving;
 using namespace mu::engraving::rendering::score;
+
+namespace {
+void insetSlurTieEndpointsForParentheses(const SlurTie* item, const SlurTieSegment* seg, PointF& p1, PointF& p2,
+                                         const LayoutContext& ctx)
+{
+    if (!item || !seg || !seg->autoplace() || (!item->leftParen() && !item->rightParen())) {
+        return;
+    }
+
+    const bool repeatAtBreak = ctx.conf().styleB(Sid::parenthesisRepeatAtSystemBreak)
+                               && item->leftParen() && item->rightParen();
+    const Parenthesis* leftParen = (item->leftParen() && seg->isSingleBeginType())
+                                   ? item->leftParen()
+                                   : ((repeatAtBreak && (seg->isMiddleType() || seg->isEndType())) ? item->leftParen() : nullptr);
+    const Parenthesis* rightParen = (item->rightParen() && seg->isSingleEndType())
+                                    ? item->rightParen()
+                                    : ((repeatAtBreak && (seg->isBeginType() || seg->isMiddleType())) ? item->rightParen() : nullptr);
+
+    if (!leftParen && !rightParen) {
+        return;
+    }
+
+    const double sp = seg->spatium();
+    const bool isTieFamily = seg->isTieSegment() || seg->isPartialTieSegment() || seg->isLaissezVibSegment();
+    const double intPad = isTieFamily
+                          ? std::min(0.1 * sp, ctx.conf().styleAbsolute(Sid::parenthesisInternalPadding))
+                          : ctx.conf().styleAbsolute(Sid::parenthesisInternalPadding);
+    const double extPad = ctx.conf().styleAbsolute(Sid::parenthesisExternalPadding);
+    const double baseDist = isTieFamily ? 0.2 * sp : 0.0;
+
+    auto parenInset = [&](const Parenthesis* p) -> double {
+        if (!p || p->ldata()->isSkipDraw()) {
+            return 0.0;
+        }
+        double w = p->ldata()->bbox().isValid() ? p->ldata()->bbox().width() : 0.0;
+        if (w <= 0.0) {
+            w = (p->parenthesisStyle() == ParenthesisStyle::BRACKET)
+                ? std::max(p->bracketHookLen().val(), p->bracketLineWidth().val()) * sp
+                : 0.4 * sp;
+        }
+        return std::max(0.0, extPad + w + intPad - baseDist);
+    };
+
+    double insetLeft = parenInset(leftParen);
+    double insetRight = parenInset(rightParen);
+
+    const double dx = p2.x() - p1.x();
+    const double minSpan = 0.75 * sp;
+    if (dx <= minSpan || insetLeft + insetRight <= 0.0) {
+        return;
+    }
+    const double maxTotal = dx - minSpan;
+    if (insetLeft + insetRight > maxTotal) {
+        const double scale = maxTotal / (insetLeft + insetRight);
+        insetLeft *= scale;
+        insetRight *= scale;
+    }
+
+    const double dy = p2.y() - p1.y();
+    if (insetLeft > 0.0) {
+        p1.rx() += insetLeft;
+        p1.ry() += dy * (insetLeft / dx);
+    }
+    if (insetRight > 0.0) {
+        p2.rx() -= insetRight;
+        p2.ry() -= dy * (insetRight / dx);
+    }
+}
+} // namespace
 
 SpannerSegment* SlurTieLayout::layoutSystem(Slur* item, System* system, LayoutContext& ctx)
 {
@@ -329,6 +399,8 @@ SpannerSegment* SlurTieLayout::layoutSystem(Slur* item, System* system, LayoutCo
     if (isHangingSlur && ctx.conf().styleB(Sid::angleHangingSlursAwayFromStaff)) {
         adjustSlurFloatingEndPointAngles(slurSegment, p1, p2, incomingPartialSlur, outgoingPartialSlur);
     }
+
+    insetSlurTieEndpointsForParentheses(item, slurSegment, p1, p2, ctx);
 
     layoutSegment(slurSegment,  p1, p2);
 
@@ -1683,6 +1755,9 @@ TieSegment* SlurTieLayout::layoutTieFor(Tie* item, System* system)
 
     adjustYforLedgerLines(segment, sPos);
 
+    LayoutContext ctx(item->score());
+    insetSlurTieEndpointsForParentheses(item, segment, sPos.p1, sPos.p2, ctx);
+
     segment->ups(Grip::START).p = sPos.p1;
     segment->ups(Grip::END).p = sPos.p2;
 
@@ -1693,6 +1768,7 @@ TieSegment* SlurTieLayout::layoutTieFor(Tie* item, System* system)
     }
 
     addLineAttachPoints(segment); // add attach points to start and end note
+    ParenthesisLayout::layoutSpannerParentheses(item, ctx);
     return segment;
 }
 
@@ -1767,6 +1843,8 @@ TieSegment* SlurTieLayout::layoutTieBack(Tie* item, System* system, LayoutContex
 
     adjustYforLedgerLines(segment, sPos);
 
+    insetSlurTieEndpointsForParentheses(item, segment, sPos.p1, sPos.p2, ctx);
+
     segment->ups(Grip::START).p = sPos.p1;
     segment->ups(Grip::END).p = sPos.p2;
 
@@ -1777,6 +1855,7 @@ TieSegment* SlurTieLayout::layoutTieBack(Tie* item, System* system, LayoutContex
     }
 
     addLineAttachPoints(segment);
+    ParenthesisLayout::layoutSpannerParentheses(item, ctx);
     return segment;
 }
 
@@ -2112,6 +2191,9 @@ PartialTieSegment* SlurTieLayout::layoutPartialTie(PartialTie* item)
 
     addLineAttachPoints(segment);
 
+    LayoutContext ctx(item->score());
+    ParenthesisLayout::layoutSpannerParentheses(item, ctx);
+
     return segment;
 }
 
@@ -2217,6 +2299,8 @@ void SlurTieLayout::layoutLaissezVibChord(Chord* chord, LayoutContext& ctx)
         const PointF chordPos = chord->pos() + chord->segment()->pos() + chord->measure()->pos() + PointF(0.0, yDiff);
         const PointF notePos = chordPos + note->pos();
         ldata->posRelativeToNote = sPos.p1 - notePos;
+
+        ParenthesisLayout::layoutSpannerParentheses(lvSeg->laissezVib(), ctx);
 
         TLayout::fillNoteShape(note, note->mutldata());
     }

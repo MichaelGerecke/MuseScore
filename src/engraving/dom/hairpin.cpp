@@ -102,6 +102,9 @@ HairpinSegment::HairpinSegment(Hairpin* sp)
 bool HairpinSegment::acceptDrop(EditData& data) const
 {
     EngravingItem* e = data.dropElement;
+    if (e && e->isParenthesis()) {
+        return SpannerSegment::acceptDrop(data);
+    }
     if (e->isDynamic()) {
         return true;
     }
@@ -111,6 +114,9 @@ bool HairpinSegment::acceptDrop(EditData& data) const
 EngravingItem* HairpinSegment::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
+    if (e && e->isParenthesis()) {
+        return SpannerSegment::drop(tx, data);
+    }
     if (!e->isDynamic()) {
         return nullptr;
     }

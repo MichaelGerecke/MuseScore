@@ -84,6 +84,8 @@ public:
         static ParenthesisPairState capture(const ParenthesisGroup* group);
     };
 
+    static EngravingItem* canonicalTarget(EngravingItem* item);
+    static const EngravingItem* canonicalTarget(const EngravingItem* item);
     static bool canHaveParentheses(const EngravingItem* item);
     static bool canAcceptParenthesisPrototype(const EngravingItem* item, const Parenthesis* prototype);
     static std::vector<EngravingItem*> collectTargetsForPrototype(const Score* score, const Selection& sel, const Parenthesis* prototype,

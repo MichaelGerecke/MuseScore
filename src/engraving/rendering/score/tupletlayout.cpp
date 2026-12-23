@@ -576,16 +576,6 @@ void TupletLayout::layoutBracket(Tuplet* item, const ChordRest* cr1, const Chord
 
     double numLeft = xNumber - numberWidth * .5;
     double numRight = xNumber + numberWidth * .5;
-    if (item->number() && (item->leftParen() || item->rightParen())) {
-        // Widen the bracket cutout around parenthesized tuplet numbers so horizontal lines do not touch the parens
-        ParenthesisLayout::layoutParentheses(item, ctx);
-        if (const Parenthesis* lp = item->leftParen(); lp && !lp->ldata()->isSkipDraw() && lp->ldata()->bbox().isValid()) {
-            numLeft = std::min(numLeft, lp->ldata()->bbox().translated(lp->pos()).left());
-        }
-        if (const Parenthesis* rp = item->rightParen(); rp && !rp->ldata()->isSkipDraw() && rp->ldata()->bbox().isValid()) {
-            numRight = std::max(numRight, rp->ldata()->bbox().translated(rp->pos()).right());
-        }
-    }
 
     if (item->hasBracket()) {
         double slope = (item->p2().y() - item->p1().y()) / (item->p2().x() - item->p1().x());

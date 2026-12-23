@@ -2309,6 +2309,7 @@ const std::array<StyleDef::StyleValue, size_t(Sid::STYLES)> StyleDef::styleValue
     styleDef(parenthesisTimeSigUseSmuflSym,              true),
     styleDef(parenthesisTimeSigSmuflPadding,             0.2_sp),
     styleDef(harmonyParenSmuflPadding,                   0.2_sp),
+    styleDef(parenthesisRepeatAtSystemBreak,             false),
 } };
 
 #undef styleDef

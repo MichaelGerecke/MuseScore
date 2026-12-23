@@ -2327,6 +2327,7 @@ enum class Sid : short {
     parenthesisTimeSigUseSmuflSym,
     parenthesisTimeSigSmuflPadding,
     harmonyParenSmuflPadding,
+    parenthesisRepeatAtSystemBreak,
     STYLES
 };
 

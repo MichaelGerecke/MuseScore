@@ -1002,6 +1002,7 @@ void SystemLayout::layoutLyrics(const ElementsToLayout& elements, LayoutContext&
     // TODO: figure out why lyrics lines are in this "unmanagedSpanners" container
     bool dashOnFirstNoteSyllable = ctx.conf().style().styleB(Sid::lyricsShowDashIfSyllableOnFirstNote);
     std::set<Spanner*> unmanagedSpanners = ctx.dom().unmanagedSpanners();
+    std::vector<Spanner*> laidOutLyricsSpanners;
     for (Spanner* sp : unmanagedSpanners) {
         if (!sp->systemFlag() && sp->staff() && !sp->staff()->show()) {
             continue;
@@ -1011,8 +1012,13 @@ void SystemLayout::layoutLyrics(const ElementsToLayout& elements, LayoutContext&
             continue;
         }
         TLayout::layoutSystem(sp, system, ctx);
+        laidOutLyricsSpanners.push_back(sp);
     }
     LyricsLayout::computeVerticalPositions(system, ctx);
+
+    for (Spanner* sp : laidOutLyricsSpanners) {
+        ParenthesisLayout::layoutSpannerParentheses(sp, ctx);
+    }
 }
 
 void SystemLayout::layoutVoltas(const ElementsToLayout& elementsToLayout, LayoutContext& ctx)
@@ -2030,6 +2036,10 @@ void SystemLayout::processLines(System* system, LayoutContext& ctx, const std::v
         prevSegment = ss;
     }
 
+    for (Spanner* sp : lines) {
+        ParenthesisLayout::layoutSpannerParentheses(sp, ctx);
+    }
+
     //
     // add shapes to skyline
     //
@@ -2081,6 +2091,12 @@ void SystemLayout::layoutTies(Chord* ch, System* system, const Fraction& stick, 
     if (!ch->staffType()->isTabStaff()) {
         SlurTieLayout::resolveVerticalTieCollisions(stackedForwardTies);
         SlurTieLayout::resolveVerticalTieCollisions(stackedBackwardTies);
+        for (TieSegment* ts : stackedForwardTies) {
+            ParenthesisLayout::layoutSpannerParentheses(ts->spanner(), ctx);
+        }
+        for (TieSegment* ts : stackedBackwardTies) {
+            ParenthesisLayout::layoutSpannerParentheses(ts->spanner(), ctx);
+        }
     }
 }
 

@@ -5107,6 +5107,8 @@ void TLayout::layoutLine(SLine* item, LayoutContext& ctx)
         }
         layoutLineSegment(lineSegm, ctx);
     }
+
+    ParenthesisLayout::layoutSpannerParentheses(item, ctx);
 }
 
 void TLayout::layoutNoteAnchoredLine(SLine* item, EngravingItem::LayoutData* ldata, LayoutContext& ctx)
@@ -5248,6 +5250,49 @@ void TLayout::layoutNoteAnchoredLine(SLine* item, EngravingItem::LayoutData* lda
 
     for (SpannerSegment* segm : item->spannerSegments()) {
         TLayout::layoutItem(segm, ctx);
+    }
+
+    ParenthesisLayout::layoutSpannerParentheses(item, ctx);
+
+    // Inset start/end segments so spanner parentheses keep external padding clear of the anchored chords
+    if (item->leftParen() || item->rightParen()) {
+        const double intPad = ctx.conf().styleAbsolute(Sid::parenthesisInternalPadding);
+        const double extPad = ctx.conf().styleAbsolute(Sid::parenthesisExternalPadding);
+        auto extraInset = [&](const Parenthesis* p) -> double {
+            if (!p || p->ldata()->isSkipDraw() || !p->ldata()->bbox().isValid()) {
+                return 0.0;
+            }
+            return std::max(0.0, extPad + p->ldata()->bbox().width() + intPad - lineNoteDist);
+        };
+
+        double extraLeft = extraInset(item->leftParen());
+        double extraRight = extraInset(item->rightParen());
+        if (startSeg == endSeg && extraLeft + extraRight > 0.0) {
+            const double maxTotal = std::max(0.0, startSeg->ipos2().x() - 0.25 * _spatium);
+            if (extraLeft + extraRight > maxTotal) {
+                const double scale = muse::divide(maxTotal, extraLeft + extraRight, 0.0);
+                extraLeft *= scale;
+                extraRight *= scale;
+            }
+        }
+
+        bool adjusted = false;
+        if (extraLeft > 0.0 && startSeg->ipos2().x() > extraLeft) {
+            const double dy = startSeg->ipos2().y() * muse::divide(extraLeft, startSeg->ipos2().x(), 0.0);
+            startSeg->setPos(startSeg->ldata()->pos() + PointF(extraLeft, dy));
+            startSeg->setPos2(startSeg->ipos2() - PointF(extraLeft, dy));
+            TLayout::layoutItem(startSeg, ctx);
+            adjusted = true;
+        }
+        if (extraRight > 0.0 && endSeg->ipos2().x() > extraRight) {
+            const double dy = endSeg->ipos2().y() * muse::divide(extraRight, endSeg->ipos2().x(), 0.0);
+            endSeg->setPos2(endSeg->ipos2() - PointF(extraRight, dy));
+            TLayout::layoutItem(endSeg, ctx);
+            adjusted = true;
+        }
+        if (adjusted) {
+            ParenthesisLayout::layoutSpannerParentheses(item, ctx);
+        }
     }
 
     // compute line bbox as the bbox of the last segment, relative to the end anchor note

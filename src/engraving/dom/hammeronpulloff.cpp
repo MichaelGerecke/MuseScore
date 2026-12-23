@@ -68,7 +68,7 @@ void HammerOnPullOffSegment::scanElements(std::function<void(EngravingItem*)> fu
         hopo->scanElements(func);
     }
 
-    EngravingItem::scanElements(func);
+    SlurSegment::scanElements(func);
 }
 
 void HammerOnPullOffSegment::setTrack(track_idx_t idx)
@@ -138,7 +138,8 @@ void HammerOnPullOffSegment::updateHopoText()
         curHopoText->setTrack(track());
         curHopoText->setIsValid(curRegion.isValid);
         curHopoText->setIsHammerOn(curRegion.isHammerOn);
-        curHopoText->setXmlText(style().styleB(Sid::hopoUpperCase) ? (curRegion.isHammerOn ? "H" : "P") : (curRegion.isHammerOn ? "h" : "p"));
+        curHopoText->setXmlText(style().styleB(Sid::hopoUpperCase) ? (curRegion.isHammerOn ? "H" : "P")
+                                : (curRegion.isHammerOn ? "h" : "p"));
         curHopoText->setStartChord(curRegion.startChord);
         curHopoText->setEndChord(curRegion.endChord);
     }

@@ -35,6 +35,7 @@
 #include "score.h"
 #include "segment.h"
 #include "select.h"
+#include "spanner.h"
 #include "types/typesconv.h"
 #include "utils.h"
 
@@ -137,7 +138,6 @@ Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
     case ElementType::CHORD:
     case ElementType::STEM:
     case ElementType::NOTEDOT:
-    case ElementType::TUPLET:
         return Sid::parenthesisStyleNotesAndRests;
 
     case ElementType::ACCIDENTAL:
@@ -159,6 +159,7 @@ Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
 
     case ElementType::ARPEGGIO:
     case ElementType::CHORD_BRACKET:
+    case ElementType::TUPLET:
         return Sid::parenthesisStyleLinesAndSlurs;
 
     case ElementType::CLEF:
@@ -312,6 +313,10 @@ const EngravingItem* Parenthesis::targetItem() const
 
     if (const ParenthesisGroup* group = owner->findParenthesisGroup(this); group && !group->empty()) {
         return group->elements().front();
+    }
+
+    if (owner->isSpannerSegment()) {
+        return toSpannerSegment(owner)->spanner();
     }
 
     return owner;
@@ -530,6 +535,27 @@ void Parenthesis::undoChangeProperty(Pid pid, const PropertyValue& val, Property
     }
 }
 
+EngravingItem* Parenthesis::layoutParent() const
+{
+    const EngravingItem* owner = ownershipParentItem();
+    if (owner && owner->isSpanner()) {
+        return m_spannerSegment;
+    }
+
+    return EngravingItem::layoutParent();
+}
+
+EngravingItem* Parenthesis::accessibleParentItem() const
+{
+    // Mirrors SpannerSegment::accessibleParentItem(): while unplaced, the Spanner lists this parenthesis.
+    EngravingItem* owner = ownershipParentItem();
+    if (owner && owner->isSpanner() && !m_spannerSegment) {
+        return owner;
+    }
+
+    return EngravingItem::accessibleParentItem();
+}
+
 void Parenthesis::triggerLayout() const
 {
     if (const EngravingItem* owner = ownershipParentItem()) {
@@ -542,7 +568,8 @@ void Parenthesis::triggerLayout() const
 
 staff_idx_t Parenthesis::effectiveStaffIdx() const
 {
-    if (const EngravingItem* lp = layoutParent(); lp && lp->systemFlag()) {
+    const EngravingItem* owner = ownershipParentItem();
+    if (const EngravingItem* lp = layoutParent(); lp && (lp->systemFlag() || (owner && owner->systemFlag()))) {
         return lp->effectiveStaffIdx();
     }
 
@@ -555,13 +582,21 @@ bool Parenthesis::collectForDrawing() const
         return false;
     }
 
+    const EngravingItem* owner = ownershipParentItem();
+    if (owner && owner->isSpanner() && !m_spannerSegment) {
+        return false;
+    }
+
     if (const EngravingItem* lp = layoutParent()) {
         if (lp->ldata()->isSkipDraw()) {
             return false;
         }
         // System-object parentheses follow their host's effective visibility under Hide Empty Staves
-        if (lp->systemFlag()) {
+        if (lp->systemFlag() || (owner && owner->systemFlag())) {
             return lp->collectForDrawing() && lp->effectiveStaffIdx() != muse::nidx;
+        }
+        if (lp->isSpannerSegment()) {
+            return lp->collectForDrawing();
         }
     }
 

@@ -1117,9 +1117,13 @@ void Selection::updateSelectedElements()
         if (!item) {
             return;
         }
-        appendParenIfNew(item->leftParen());
-        appendParenIfNew(item->rightParen());
-        if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
+        const EngravingItem* target = item->isSpannerSegment() ? toSpannerSegment(item)->spanner() : item;
+        if (!target) {
+            return;
+        }
+        appendParenIfNew(target->leftParen());
+        appendParenIfNew(target->rightParen());
+        if (const ParenthesisGroup* group = target->elementParenthesisGroup()) {
             appendParenIfNew(group->leftParen());
             appendParenIfNew(group->rightParen());
         }

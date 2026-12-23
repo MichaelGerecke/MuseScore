@@ -46,6 +46,7 @@
 #include "../dom/score.h"
 #include "../dom/segment.h"
 #include "../dom/select.h"
+#include "../dom/spanner.h"
 #include "../dom/staff.h"
 #include "../dom/timesig.h"
 #include "../dom/utils.h"
@@ -397,6 +398,7 @@ bool parenPairMatchesStyle(const Parenthesis* left, const Parenthesis* right, st
 
 bool itemHasParenthesisPair(const EngravingItem* el, std::optional<ParenthesisStyle> targetStyle = std::nullopt)
 {
+    el = EditParentheses::canonicalTarget(el);
     if (!el) {
         return false;
     }
@@ -449,6 +451,7 @@ void applyStyledProperty(Parenthesis* paren, Pid pid, const PropertyValue& val, 
 
 bool matchesPaletteTargetType(const EngravingItem* el, ElementType targetType)
 {
+    el = EditParentheses::canonicalTarget(el);
     if (!el) {
         return false;
     }
@@ -1102,8 +1105,25 @@ EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::cap
     return state;
 }
 
+EngravingItem* EditParentheses::canonicalTarget(EngravingItem* item)
+{
+    if (item && item->isSpannerSegment()) {
+        return toSpannerSegment(item)->spanner();
+    }
+    return item;
+}
+
+const EngravingItem* EditParentheses::canonicalTarget(const EngravingItem* item)
+{
+    if (item && item->isSpannerSegment()) {
+        return toSpannerSegment(item)->spanner();
+    }
+    return item;
+}
+
 bool EditParentheses::canHaveParentheses(const EngravingItem* item)
 {
+    item = canonicalTarget(item);
     if (!item) {
         return false;
     }
@@ -1152,6 +1172,29 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
     case ElementType::TREMOLO_SINGLECHORD:
     case ElementType::BAGPIPE_EMBELLISHMENT:
     case ElementType::MEASURE_REPEAT:
+    case ElementType::HAIRPIN:
+    case ElementType::PEDAL:
+    case ElementType::OTTAVA:
+    case ElementType::VOLTA:
+    case ElementType::TEXTLINE:
+    case ElementType::GRADUAL_TEMPO_CHANGE:
+    case ElementType::TRILL:
+    case ElementType::VIBRATO:
+    case ElementType::LET_RING:
+    case ElementType::PALM_MUTE:
+    case ElementType::WHAMMY_BAR:
+    case ElementType::PICK_SCRAPE:
+    case ElementType::RASGUEADO:
+    case ElementType::HARMONIC_MARK:
+    case ElementType::GLISSANDO:
+    case ElementType::NOTELINE:
+    case ElementType::LYRICSLINE:
+    case ElementType::GUITAR_BEND:
+    case ElementType::GUITAR_BEND_HOLD:
+    case ElementType::SLUR:
+    case ElementType::TIE:
+    case ElementType::PARTIAL_TIE:
+    case ElementType::LAISSEZ_VIB:
         return true;
     case ElementType::REST:
         return !toRest(item)->isMMRest() && !toRest(item)->isGap();
@@ -1172,6 +1215,7 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
 
 bool EditParentheses::canAcceptParenthesisPrototype(const EngravingItem* item, const Parenthesis* prototype)
 {
+    item = canonicalTarget(item);
     if (!item || !prototype || item->isParenthesis() || !canHaveParentheses(item)) {
         return false;
     }
@@ -1198,6 +1242,7 @@ std::vector<EngravingItem*> EditParentheses::collectTargetsForPrototype(const Sc
 
     const ElementType targetType = prototype->paletteTargetType();
     auto appendUnique = [&targets](EngravingItem* item) {
+        item = canonicalTarget(item);
         if (item && !muse::contains(targets, item)) {
             targets.push_back(item);
         }
@@ -1554,8 +1599,10 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
     std::vector<EngravingItem*> sigBarLineItems;
     std::vector<Articulation*> articulations;
     std::set<const Parenthesis*> handledParens;
+    std::set<const EngravingItem*> handledDirectItems;
 
-    for (EngravingItem* el : items) {
+    for (EngravingItem* rawEl : items) {
+        EngravingItem* el = canonicalTarget(rawEl);
         if (!canHaveParentheses(el) || !matchesPaletteTargetType(el, paletteTargetType)) {
             continue;
         }
@@ -1584,6 +1631,9 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
         }
         // MeasureRepeat inherits from Rest, but behaves as a standalone direct host rather than a Note/Rest group
         if (el->isMeasureRepeat()) {
+            if (!handledDirectItems.insert(el).second) {
+                continue;
+            }
             if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(el), prototype, resolvedMode)) {
                 result.push_back(applied);
             }
@@ -1595,8 +1645,13 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
             sigBarLineItems.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(el), prototype, resolvedMode)) {
-            result.push_back(applied);
+        } else {
+            if (!handledDirectItems.insert(el).second) {
+                continue;
+            }
+            if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(el), prototype, resolvedMode)) {
+                result.push_back(applied);
+            }
         }
     }
 
@@ -1627,7 +1682,8 @@ void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::opti
     items.reserve(notes.size() + score->selection().elements().size());
     items.insert(items.end(), notes.begin(), notes.end());
 
-    for (EngravingItem* el : score->selection().elements()) {
+    for (EngravingItem* rawEl : score->selection().elements()) {
+        EngravingItem* el = canonicalTarget(rawEl);
         if (!el || el->isNote()) {
             continue;
         }
@@ -1637,7 +1693,7 @@ void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::opti
             }
             continue;
         }
-        if (canHaveParentheses(el)) {
+        if (canHaveParentheses(el) && !muse::contains(items, el)) {
             items.push_back(el);
         }
     }
@@ -1668,8 +1724,10 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
     std::vector<EngravingItem*> accidentals;
     std::vector<EngravingItem*> sigBarLineItems;
     std::vector<Articulation*> articulations;
+    std::set<const EngravingItem*> handledDirectItems;
 
-    for (EngravingItem* el : items) {
+    for (EngravingItem* rawEl : items) {
+        EngravingItem* el = canonicalTarget(rawEl);
         if (!canHaveParentheses(el)) {
             continue;
         }
@@ -1681,7 +1739,9 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
         }
         // MeasureRepeat inherits from Rest, but behaves as a standalone direct host rather than a Note/Rest group
         if (el->isMeasureRepeat()) {
-            addParenthesesToTarget(makeItemTargetOps(el), style);
+            if (handledDirectItems.insert(el).second) {
+                addParenthesesToTarget(makeItemTargetOps(el), style);
+            }
         } else if (el->isNote() || el->isRest()) {
             noteRestItems.push_back(el);
         } else if (el->isAccidental()) {
@@ -1690,7 +1750,7 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
             sigBarLineItems.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else {
+        } else if (handledDirectItems.insert(el).second) {
             addParenthesesToTarget(makeItemTargetOps(el), style);
         }
     }
@@ -1737,13 +1797,18 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
     std::vector<EngravingItem*> accidentals;
     std::map<Measure*, std::vector<EngravingItem*> > sigBarLineByMeasure;
     std::vector<Articulation*> articulations;
+    std::set<const EngravingItem*> handledDirectItems;
 
-    for (EngravingItem* el : items) {
+    for (EngravingItem* rawEl : items) {
+        EngravingItem* el = canonicalTarget(rawEl);
         if (!el || el->isParenthesis()) {
             continue;
         }
         // MeasureRepeat inherits from Rest, but behaves as a standalone direct host rather than a Note/Rest group
         if (el->isMeasureRepeat()) {
+            if (!handledDirectItems.insert(el).second) {
+                continue;
+            }
             clearGeneratedDirectParens(el);
             if ((el->leftParen() && !el->leftParen()->generated()) || (el->rightParen() && !el->rightParen()->generated())) {
                 el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
@@ -1762,6 +1827,9 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
         } else {
+            if (!handledDirectItems.insert(el).second) {
+                continue;
+            }
             clearGeneratedDirectParens(el);
             if ((el->leftParen() && !el->leftParen()->generated()) || (el->rightParen() && !el->rightParen()->generated())) {
                 el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);

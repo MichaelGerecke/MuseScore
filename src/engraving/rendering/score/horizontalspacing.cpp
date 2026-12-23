@@ -1577,6 +1577,29 @@ void HorizontalSpacing::computeNotePadding(const Note* note, const EngravingItem
                 minEndPointsDistance = style.styleAbsolute(Sid::minStraightGlissandoLength);
             }
 
+            if (laPoint1.line()->isSpanner()
+                && (laPoint1.line()->isGlissando() || laPoint1.line()->isNoteLine() || laPoint1.line()->isGuitarBend()
+                    || laPoint1.line()->isTie())) {
+                const EngravingItem* line = laPoint1.line();
+                if (line->leftParen() || line->rightParen()) {
+                    const double sp = note->spatium();
+                    const double intPad = style.styleAbsolute(Sid::parenthesisInternalPadding);
+                    const double extPad = style.styleAbsolute(Sid::parenthesisExternalPadding);
+                    const double baseDist = (line->isGlissando() || line->isNoteLine()) ? 0.25 * sp : 0.0;
+                    auto extraForParen = [&](const Parenthesis* p) -> double {
+                        if (!p) {
+                            return 0.0;
+                        }
+                        double w = p->ldata()->bbox().isValid() ? p->ldata()->bbox().width() : 0.0;
+                        if (w <= 0.0) {
+                            w = 0.4 * sp;
+                        }
+                        return std::max(0.0, extPad + w + intPad - baseDist);
+                    };
+                    minEndPointsDistance += extraForParen(line->leftParen()) + extraForParen(line->rightParen());
+                }
+            }
+
             double lapPadding = (laPoint1.pos().x() - note->width()) + minEndPointsDistance - laPoint2.pos().x();
             lapPadding *= scaling;
 

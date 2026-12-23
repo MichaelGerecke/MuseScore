@@ -29,6 +29,7 @@
 
 namespace mu::engraving {
 class ParenthesisGroup;
+class SpannerSegment;
 
 class Parenthesis : public EngravingItem
 {
@@ -79,6 +80,10 @@ public:
     bool syncPair() const { return m_syncPair; }
     void setSyncPair(bool val) { m_syncPair = val; }
 
+    //! Non-owning layout anchor when owned by a Spanner (cleared in ~SpannerSegment).
+    SpannerSegment* spannerSegment() const { return m_spannerSegment; }
+    void setSpannerSegment(SpannerSegment* seg) { m_spannerSegment = seg; }
+
     //! Palette prototype metadata. Regular score parentheses keep the defaults (so no XML tags are written);
     //! standalone palette/clipboard prototypes serialize non-default values.
     ParenthesesMode paletteMode() const { return m_paletteMode; }
@@ -116,6 +121,8 @@ public:
     Sid getPropertyStyle(Pid) const override;
     void undoChangeProperty(Pid pid, const PropertyValue& val, PropertyFlags ps) override;
     using EngravingItem::undoChangeProperty;
+    EngravingItem* layoutParent() const override;
+    EngravingItem* accessibleParentItem() const override;
     void triggerLayout() const override;
     staff_idx_t effectiveStaffIdx() const override;
     bool collectForDrawing() const override;
@@ -202,6 +209,7 @@ private:
     bool m_followParentColor = false;
     ParenthesesMode m_paletteMode = ParenthesesMode::NONE;
     ElementType m_paletteTargetType = ElementType::INVALID;
+    SpannerSegment* m_spannerSegment = nullptr; // non-owning layout anchor for Spanner-owned parens
 };
 
 class ParenthesisGroup

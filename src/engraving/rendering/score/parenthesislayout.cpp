@@ -34,11 +34,16 @@
 #include "dom/beam.h"
 #include "dom/chord.h"
 #include "dom/clef.h"
+#include "dom/factory.h"
 #include "dom/fret.h"
+#include "dom/guitarbend.h"
+#include "dom/hairpin.h"
 #include "dom/harmony.h"
-#include "dom/keysig.h"
 #include "dom/hook.h"
+#include "dom/keysig.h"
 #include "dom/ledgerline.h"
+#include "dom/line.h"
+#include "dom/lyrics.h"
 #include "dom/measure.h"
 #include "dom/note.h"
 #include "dom/notedot.h"
@@ -47,14 +52,18 @@
 #include "dom/score.h"
 #include "dom/segment.h"
 #include "dom/slurtie.h"
+#include "dom/spanner.h"
 #include "dom/staff.h"
 #include "dom/stafflines.h"
 #include "dom/stem.h"
 #include "dom/system.h"
 #include "dom/text.h"
+#include "dom/textlinebase.h"
 #include "dom/timesig.h"
 #include "dom/tremolotwochord.h"
+#include "dom/trill.h"
 #include "dom/tuplet.h"
+#include "dom/vibrato.h"
 #include "horizontalspacing.h"
 
 using namespace mu::engraving;
@@ -564,6 +573,348 @@ std::optional<double> innerBeamEdgeYInStemCoords(const Stem* stem, const Chord* 
 
     return innerEdgeY;
 }
+
+struct SpannerParenAnchor {
+    RectF rect;
+    double refY = 0.0; // vertical reference axis (spanner line Y at this end) for Group 2 alignment
+    double mag = 1.0;
+    double intrinsicMag = 1.0;
+    double customPadding = -1.0;
+    int verticalBias = 0; // -1 = extend upward, +1 = extend downward, 0 = symmetric
+    bool valid = false;
+};
+
+void copySpannerBreakParenProperties(Parenthesis* dst, const Parenthesis* src, const SpannerSegment* seg)
+{
+    if (!dst || !src || !seg) {
+        return;
+    }
+
+    auto copyStyled = [dst, src](Pid pid) {
+        dst->setPropertyFlags(pid, src->propertyFlags(pid));
+        if (!src->isStyled(pid)) {
+            dst->setProperty(pid, src->getProperty(pid));
+        }
+    };
+
+    dst->setTrack(seg->track());
+    dst->setVisible(src->visible());
+    dst->setColor(src->color());
+    dst->setZ(src->z());
+    dst->setAutoplace(src->autoplace());
+    dst->setOffset(src->offset());
+    dst->setTopExtension(src->topExtension());
+    dst->setBottomExtension(src->bottomExtension());
+    dst->setBracketHookPos(src->bracketHookPos());
+    dst->setUseSmuflSymbol(false);
+    dst->setGenerated(true);
+    dst->setSelectable(false);
+
+    copyStyled(Pid::PARENTHESIS_STYLE);
+    copyStyled(Pid::PARENTHESIS_MID_WIDTH);
+    copyStyled(Pid::PARENTHESIS_END_WIDTH);
+    copyStyled(Pid::PARENTHESIS_CURVATURE);
+    copyStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
+    copyStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+    dst->styleChanged();
+}
+
+void syncGeneratedBreakParen(SpannerSegment* seg, DirectionH side, const Parenthesis* source, bool needed)
+{
+    if (!seg) {
+        return;
+    }
+
+    Parenthesis* existing = (side == DirectionH::LEFT) ? seg->leftParen() : seg->rightParen();
+    if (!needed || !source) {
+        if (existing && existing->generated()) {
+            if (existing->selected() && seg->score()) {
+                seg->score()->deselect(existing);
+            }
+            seg->remove(existing);
+            delete existing;
+        }
+        return;
+    }
+
+    if (!existing) {
+        existing = Factory::createParenthesis(seg);
+        existing->setDirection(side);
+        existing->setGenerated(true);
+        existing->setSelectable(false);
+        seg->add(existing);
+    }
+
+    copySpannerBreakParenProperties(existing, source, seg);
+}
+
+// Group 1: horizontally & vertically variable spanners with symmetric endpoints (sized/placed independently per end).
+// Group 2: predominantly horizontal spanners with asymmetric ends (unified height & Y relative to line across all segments).
+bool isEndpointAnchoredSpanner(const Spanner* spanner)
+{
+    if (!spanner) {
+        return false;
+    }
+
+    if (spanner->isSlurTie()
+        || spanner->isGlissando()
+        || spanner->isNoteLine()
+        || spanner->isGuitarBend()
+        || spanner->isGuitarBendHold()) {
+        return true;
+    }
+
+    if (spanner->isTextLine() && toSLine(spanner)->diagonal()) {
+        return true;
+    }
+
+    return false;
+}
+
+// Group 2 (and diagonal TextLine): TextLineBase, Ottava, Pedal, Volta, GradualTempoChange, etc.
+SpannerParenAnchor computeTextLineAnchor(const TextLineBaseSegment* seg, DirectionH side)
+{
+    const double mag = seg->mag();
+    const double sp = seg->spatium();
+    const TextLineBase* tl = seg->textLineBase();
+    const auto* ld = seg->ldata();
+    const bool isDiagonal = tl && tl->diagonal();
+
+    auto uniteBounds = [](RectF& dst, bool& hasDst, const RectF& other) {
+        if (!hasDst) {
+            dst = other;
+            hasDst = true;
+            return;
+        }
+        dst = RectF(PointF(std::min(dst.left(), other.left()), std::min(dst.top(), other.top())),
+                    PointF(std::max(dst.right(), other.right()), std::max(dst.bottom(), other.bottom())));
+    };
+
+    if (side == DirectionH::LEFT) {
+        RectF r;
+        bool hasRect = false;
+        if (const Text* text = seg->text(); text && !text->empty() && text->ldata()->bbox().isValid()) {
+            uniteBounds(r, hasRect, text->ldata()->bbox().translated(text->pos()));
+        }
+        if (seg->isSingleBeginType() && tl && tl->beginHookType() != HookType::NONE) {
+            if (!ld->beginArrow.empty()) {
+                uniteBounds(r, hasRect, ld->beginArrow.boundingRect());
+            } else if (ld->npoints >= 2 && std::abs(ld->points[1].x() - ld->points[0].x()) <= 1.5 * sp) {
+                uniteBounds(r, hasRect, RectF(ld->points[0], ld->points[1]).normalized());
+            }
+        }
+        if (ld->npoints >= 1) {
+            uniteBounds(r, hasRect, RectF(ld->points[0], ld->points[0]));
+        } else if (!hasRect) {
+            r = RectF(PointF(), PointF());
+        }
+        return { r, 0.0, mag, 1.0, -1.0, 0, true };
+    }
+
+    RectF r;
+    bool hasRect = false;
+    if (seg->isSingleEndType()) {
+        if (const Text* endText = seg->endText(); endText && !endText->empty() && endText->ldata()->bbox().isValid()) {
+            uniteBounds(r, hasRect, endText->ldata()->bbox().translated(endText->pos()));
+        }
+        if (tl && tl->endHookType() != HookType::NONE) {
+            if (!ld->endArrow.empty()) {
+                uniteBounds(r, hasRect, ld->endArrow.boundingRect());
+            } else if (ld->npoints >= 2
+                       && std::abs(ld->points[ld->npoints - 1].x() - ld->points[ld->npoints - 2].x()) <= 1.5 * sp) {
+                uniteBounds(r, hasRect, RectF(ld->points[ld->npoints - 2], ld->points[ld->npoints - 1]).normalized());
+            }
+        }
+    }
+    const int npts = ld->npoints;
+    if (npts >= 2) {
+        uniteBounds(r, hasRect, RectF(ld->points[npts - 1], ld->points[npts - 1]));
+    } else if (!hasRect) {
+        const PointF endPt = seg->pos2();
+        r = RectF(endPt, endPt);
+    }
+    const double refY = isDiagonal ? seg->pos2().y() : 0.0;
+    return { r, refY, mag, 1.0, -1.0, 0, true };
+}
+
+SpannerParenAnchor computeTrillAnchor(const TrillSegment* seg, DirectionH side)
+{
+    RectF r = seg->ldata()->bbox();
+    if (!r.isValid()) {
+        return {};
+    }
+
+    if (side == DirectionH::LEFT && seg->isSingleBeginType()) {
+        if (const Accidental* acc = seg->trill()->accidental();
+            acc && acc->visible() && !acc->ldata()->isSkipDraw() && acc->ldata()->bbox().isValid()) {
+            r = r.united(acc->ldata()->bbox().translated(acc->pos()));
+        }
+    }
+
+    return { r, 0.0, seg->mag(), 1.0, -1.0, 0, true };
+}
+
+// Group 2: Hairpin (line-type delegates to TextLineBase; wedge uses prong endpoints & centerline refY)
+SpannerParenAnchor computeHairpinAnchor(const HairpinSegment* seg, DirectionH side)
+{
+    const Hairpin* hp = seg->hairpin();
+    if (hp->isLineType()) {
+        return computeTextLineAnchor(seg, side);
+    }
+
+    const auto* ld = seg->ldata();
+    RectF r;
+    double refY = 0.0;
+    bool hasAnchor = false;
+    if (ld->npoints >= 4) {
+        if (side == DirectionH::LEFT) {
+            r = RectF(ld->points[0], ld->points[2]).normalized();
+            refY = 0.5 * (ld->points[0].y() + ld->points[2].y());
+        } else {
+            r = RectF(ld->points[1], ld->points[3]).normalized();
+            refY = 0.5 * (ld->points[1].y() + ld->points[3].y());
+        }
+        hasAnchor = true;
+    } else {
+        r = ld->bbox();
+        hasAnchor = r.isValid();
+    }
+
+    auto uniteBounds = [&r, &hasAnchor](const RectF& other) {
+        if (!hasAnchor) {
+            r = other;
+            hasAnchor = true;
+            return;
+        }
+        r = RectF(PointF(std::min(r.left(), other.left()), std::min(r.top(), other.top())),
+                  PointF(std::max(r.right(), other.right()), std::max(r.bottom(), other.bottom())));
+    };
+
+    if (seg->drawCircledTip() && seg->circledTipRadius() > 0.0) {
+        const bool tipOnThisSide = (side == DirectionH::LEFT && hp->hairpinType() == HairpinType::CRESC_HAIRPIN && seg->isSingleBeginType())
+                                   || (side == DirectionH::RIGHT && hp->hairpinType() == HairpinType::DIM_HAIRPIN
+                                       && seg->isSingleEndType());
+        if (tipOnThisSide) {
+            const double rad = seg->circledTipRadius();
+            const PointF c = seg->circledTip();
+            uniteBounds(RectF(c.x() - rad, c.y() - rad, 2.0 * rad, 2.0 * rad));
+        }
+    }
+
+    if (side == DirectionH::LEFT) {
+        if (const Text* text = seg->text(); text && !text->empty() && text->ldata()->bbox().isValid()) {
+            uniteBounds(text->ldata()->bbox().translated(text->pos()));
+        }
+    } else if (seg->isSingleEndType()) {
+        if (const Text* endText = seg->endText(); endText && !endText->empty() && endText->ldata()->bbox().isValid()) {
+            uniteBounds(endText->ldata()->bbox().translated(endText->pos()));
+        }
+    }
+
+    return { r, refY, seg->mag(), 1.0, -1.0, 0, hasAnchor };
+}
+
+// Group 1: Diagonal and curved lines (Glissando, NoteLine, GuitarBend, GuitarBendHold)
+SpannerParenAnchor computeDiagonalLineAnchor(const LineSegment* seg, DirectionH side)
+{
+    const double mag = seg->mag();
+    const double sp = seg->spatium();
+    const PointF p1(0.0, 0.0);
+    const PointF p2 = seg->pos2();
+
+    if (seg->isGuitarBendSegment()) {
+        const GuitarBendSegment* bendSeg = toGuitarBendSegment(seg);
+        const RectF segBox = bendSeg->ldata()->bbox();
+        if (std::hypot(p2.x() - p1.x(), p2.y() - p1.y()) < 0.1 * sp && segBox.isValid()) {
+            const double x = (side == DirectionH::LEFT) ? segBox.left() : segBox.right();
+            return { RectF(PointF(x, segBox.top()), PointF(x, segBox.bottom())), 0.0, mag, 1.0, -1.0, 0, true };
+        }
+        if (side == DirectionH::LEFT) {
+            return { RectF(p1, p1), p1.y(), mag, 1.0, -1.0, 0, true };
+        }
+        RectF r(p2, p2);
+        if (!bendSeg->ldata()->arrow().empty()) {
+            r = r.united(bendSeg->ldata()->arrow().boundingRect());
+        }
+        if (const GuitarBendText* bt = bendSeg->bendText(); bt && !bt->empty() && bt->ldata()->bbox().isValid()) {
+            r = r.united(bt->ldata()->bbox().translated(bt->pos()));
+        }
+        return { r, p2.y(), mag, 1.0, -1.0, 0, true };
+    }
+
+    if (seg->isNoteLineSegment()) {
+        const TextLineBaseSegment* tlSeg = toTextLineBaseSegment(seg);
+        if (side == DirectionH::LEFT) {
+            RectF r(p1, p1);
+            if (const Text* text = tlSeg->text(); text && !text->empty() && text->ldata()->bbox().isValid()) {
+                r = r.united(text->ldata()->bbox().translated(text->pos()));
+            }
+            return { r, p1.y(), mag, 1.0, -1.0, 0, true };
+        }
+        RectF r(p2, p2);
+        if (tlSeg->isSingleEndType()) {
+            if (const Text* endText = tlSeg->endText(); endText && !endText->empty() && endText->ldata()->bbox().isValid()) {
+                r = r.united(endText->ldata()->bbox().translated(endText->pos()));
+            }
+        }
+        return { r, p2.y(), mag, 1.0, -1.0, 0, true };
+    }
+
+    const PointF pt = (side == DirectionH::LEFT) ? p1 : p2;
+    return { RectF(pt, pt), pt.y(), mag, 1.0, -1.0, 0, true };
+}
+
+// Group 1: Slurs and ties — anchored independently at their start/end points (SMuFL LaissezVib uses its local glyph bbox)
+SpannerParenAnchor computeSlurTieAnchor(const SlurTieSegment* seg, DirectionH side)
+{
+    const double mag = seg->mag();
+    const double sp = seg->spatium();
+    const bool isTieFamily = seg->isTieSegment() || seg->isPartialTieSegment() || seg->isLaissezVibSegment();
+    const double customPad = isTieFamily
+                             ? std::min(0.1 * sp, seg->style().styleS(Sid::parenthesisInternalPadding).val() * sp)
+                             : -1.0;
+    const int bias = isTieFamily ? (seg->slurTie()->up() ? -1 : 1) : 0;
+
+    if (seg->isLaissezVibSegment() && seg->style().styleB(Sid::laissezVibUseSmuflSym)) {
+        const RectF segBox = seg->ldata()->bbox();
+        if (segBox.isValid()) {
+            const double x = (side == DirectionH::LEFT) ? segBox.left() : segBox.right();
+            return { RectF(PointF(x, segBox.top()), PointF(x, segBox.bottom())), 0.0, mag, 1.0, customPad, bias, true };
+        }
+    }
+
+    const PointF pt = (side == DirectionH::LEFT) ? seg->ups(Grip::START).pos() : seg->ups(Grip::END).pos();
+    return { RectF(pt, pt), pt.y(), mag, 1.0, customPad, bias, true };
+}
+
+SpannerParenAnchor computeSpannerParenAnchor(const SpannerSegment* seg, DirectionH side)
+{
+    if (!seg || seg->ldata()->isSkipDraw()) {
+        return {};
+    }
+
+    if (seg->isSlurTieSegment()) {
+        return computeSlurTieAnchor(toSlurTieSegment(seg), side);
+    }
+    if (seg->isHairpinSegment()) {
+        return computeHairpinAnchor(toHairpinSegment(seg), side);
+    }
+    if (seg->isGlissandoSegment() || seg->isNoteLineSegment() || seg->isGuitarBendSegment() || seg->isGuitarBendHoldSegment()) {
+        return computeDiagonalLineAnchor(toLineSegment(seg), side);
+    }
+    if (seg->isTrillSegment()) {
+        return computeTrillAnchor(toTrillSegment(seg), side);
+    }
+    if (seg->isTextLineBaseSegment()) {
+        return computeTextLineAnchor(toTextLineBaseSegment(seg), side);
+    }
+
+    const RectF segBox = seg->ldata()->bbox();
+    if (!segBox.isValid()) {
+        return {};
+    }
+    return { segBox, 0.0, seg->mag(), 1.0, -1.0, 0, true };
+}
 } // namespace
 
 void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx)
@@ -593,6 +944,202 @@ void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const Lay
 
     if (!parent->isChord() && !parent->isMeasure() && parent->parenthesisGroups()) {
         layoutElementParenthesisGroups(parent, ctx);
+    }
+}
+
+void ParenthesisLayout::layoutSpannerParentheses(Spanner* spanner, const LayoutContext& ctx)
+{
+    if (!spanner) {
+        return;
+    }
+
+    Parenthesis* leftCanon = spanner->leftParen();
+    Parenthesis* rightCanon = spanner->rightParen();
+    if (!leftCanon && !rightCanon) {
+        bool hasAnyBreak = false;
+        for (const SpannerSegment* seg : spanner->spannerSegments()) {
+            if (seg && ((seg->leftParen() && seg->leftParen()->generated())
+                        || (seg->rightParen() && seg->rightParen()->generated()))) {
+                hasAnyBreak = true;
+                break;
+            }
+        }
+        if (!hasAnyBreak) {
+            return;
+        }
+    }
+
+    SpannerSegment* firstSeg = nullptr;
+    SpannerSegment* lastSeg = nullptr;
+    for (SpannerSegment* seg : spanner->spannerSegments()) {
+        if (!seg || !seg->system()) {
+            continue;
+        }
+        if (seg->isSingleBeginType() && !firstSeg) {
+            firstSeg = seg;
+        }
+        if (seg->isSingleEndType()) {
+            lastSeg = seg;
+        }
+    }
+
+    if (leftCanon) {
+        leftCanon->setSpannerSegment(firstSeg);
+    }
+    if (rightCanon) {
+        rightCanon->setSpannerSegment(lastSeg);
+    }
+
+    // System-break continuation parentheses apply only to complete canonical pairs (left + right)
+    const bool repeatAtBreak = ctx.conf().styleB(Sid::parenthesisRepeatAtSystemBreak) && leftCanon && rightCanon;
+    const bool endpointAnchored = isEndpointAnchoredSpanner(spanner);
+
+    struct VerticalSpan {
+        double top = 0.0;
+        double bottom = 0.0;
+    };
+
+    auto computeVerticalSpan = [&ctx](double rawTop, double rawBottom, int verticalBias, double intrinsicMag,
+                                      const Parenthesis* paren) -> VerticalSpan {
+        const double sp = paren->spatium();
+        const double rawHeight = rawBottom - rawTop;
+        double ext = ctx.conf().styleS(Sid::parenthesisVerticalExtension).val() * sp * intrinsicMag;
+        if (rawHeight < 0.5 * sp * intrinsicMag) {
+            ext *= std::clamp(rawHeight / (0.5 * sp * intrinsicMag), 0.5, 1.0);
+        }
+
+        double top = rawTop - (verticalBias > 0 ? std::min(ext, 0.1 * sp * intrinsicMag) : ext);
+        double bottom = rawBottom + (verticalBias < 0 ? std::min(ext, 0.1 * sp * intrinsicMag) : ext);
+        const double minH = std::max(ctx.conf().styleS(Sid::parenthesisMinHeight).val(),
+                                     Parenthesis::MIN_CLAMPED_HEIGHT.val()) * sp * intrinsicMag;
+        if (bottom - top < minH) {
+            if (verticalBias < 0) {
+                bottom = rawBottom + std::min(ext, 0.1 * sp * intrinsicMag);
+                top = bottom - minH;
+            } else if (verticalBias > 0) {
+                top = rawTop - std::min(ext, 0.1 * sp * intrinsicMag);
+                bottom = top + minH;
+            } else {
+                const double cy = 0.5 * (top + bottom);
+                top = cy - 0.5 * minH;
+                bottom = cy + 0.5 * minH;
+            }
+        }
+        return { top, bottom };
+    };
+
+    // Group 2: unify raw vertical bounds relative to each end's reference axis (refY) across ALL placed segments
+    // BEFORE applying extension / minHeight, so both ends (and any system-break parens) share the exact same height
+    // and vertical alignment relative to the spanner line.
+    std::optional<VerticalSpan> unifiedRelSpan;
+    const Parenthesis* refParen = leftCanon ? leftCanon : rightCanon;
+    if (!endpointAnchored && refParen) {
+        double rawRelTop = DBL_MAX;
+        double rawRelBottom = -DBL_MAX;
+        double refIntrinsicMag = 1.0;
+        bool hasRaw = false;
+
+        for (const SpannerSegment* seg : spanner->spannerSegments()) {
+            if (!seg || !seg->system()) {
+                continue;
+            }
+            for (DirectionH side : { DirectionH::LEFT, DirectionH::RIGHT }) {
+                const SpannerParenAnchor a = computeSpannerParenAnchor(seg, side);
+                if (!a.valid) {
+                    continue;
+                }
+                rawRelTop = std::min(rawRelTop, a.rect.top() - a.refY);
+                rawRelBottom = std::max(rawRelBottom, a.rect.bottom() - a.refY);
+                refIntrinsicMag = a.intrinsicMag;
+                hasRaw = true;
+            }
+        }
+
+        if (hasRaw) {
+            unifiedRelSpan = computeVerticalSpan(rawRelTop, rawRelBottom, /*verticalBias*/ 0, refIntrinsicMag, refParen);
+        }
+    }
+
+    auto resolveSpan = [&](const SpannerParenAnchor& anchor, const Parenthesis* paren) -> VerticalSpan {
+        if (!anchor.valid || !paren) {
+            return {};
+        }
+        if (unifiedRelSpan.has_value()) {
+            return { anchor.refY + unifiedRelSpan->top, anchor.refY + unifiedRelSpan->bottom };
+        }
+        return computeVerticalSpan(anchor.rect.top(), anchor.rect.bottom(), anchor.verticalBias, anchor.intrinsicMag, paren);
+    };
+
+    auto applyLayout = [&ctx](Parenthesis* paren, const SpannerParenAnchor& anchor, DirectionH side, VerticalSpan span) {
+        if (!paren) {
+            return;
+        }
+        Parenthesis::LayoutData* ldata = paren->mutldata();
+        ldata->setIsSkipDraw(false);
+        ldata->setPos(PointF());
+        ldata->reset();
+
+        if (!anchor.valid) {
+            ldata->setIsSkipDraw(true);
+            ldata->setShape(Shape());
+            return;
+        }
+
+        const double sp = paren->spatium();
+        ldata->setMag(anchor.mag);
+        ldata->intrinsicMag = anchor.intrinsicMag;
+        ldata->startY = span.top;
+        ldata->height = span.bottom - span.top;
+        applyVerticalExtensions(paren, ldata);
+        populateStyleLayoutValues(paren, ldata, anchor.mag, anchor.intrinsicMag);
+        createPathAndShape(paren, ldata);
+
+        const double pad = anchor.customPadding >= 0.0
+                           ? anchor.customPadding * anchor.intrinsicMag
+                           : ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * sp * anchor.intrinsicMag;
+        const RectF parenBbox = ldata->bbox();
+        ldata->setPosX(side == DirectionH::LEFT
+                       ? (anchor.rect.left() - pad - parenBbox.right())
+                       : (anchor.rect.right() + pad - parenBbox.left()));
+    };
+
+    for (SpannerSegment* seg : spanner->spannerSegments()) {
+        if (!seg) {
+            continue;
+        }
+        const bool placed = seg->system() != nullptr;
+        syncGeneratedBreakParen(seg, DirectionH::LEFT, leftCanon,
+                                placed && repeatAtBreak && (seg->isMiddleType() || seg->isEndType()));
+        syncGeneratedBreakParen(seg, DirectionH::RIGHT, rightCanon,
+                                placed && repeatAtBreak && (seg->isBeginType() || seg->isMiddleType()));
+        if (!placed) {
+            continue;
+        }
+
+        Parenthesis* leftForSeg = (leftCanon && leftCanon->spannerSegment() == seg)
+                                  ? leftCanon
+                                  : ((seg->leftParen() && seg->leftParen()->generated()) ? seg->leftParen() : nullptr);
+        Parenthesis* rightForSeg = (rightCanon && rightCanon->spannerSegment() == seg)
+                                   ? rightCanon
+                                   : ((seg->rightParen() && seg->rightParen()->generated()) ? seg->rightParen() : nullptr);
+
+        const SpannerParenAnchor leftAnchor = leftForSeg ? computeSpannerParenAnchor(seg, DirectionH::LEFT) : SpannerParenAnchor {};
+        const SpannerParenAnchor rightAnchor = rightForSeg ? computeSpannerParenAnchor(seg, DirectionH::RIGHT) : SpannerParenAnchor {};
+
+        applyLayout(leftForSeg, leftAnchor, DirectionH::LEFT, resolveSpan(leftAnchor, leftForSeg));
+        applyLayout(rightForSeg, rightAnchor, DirectionH::RIGHT, resolveSpan(rightAnchor, rightForSeg));
+
+        if (seg->addToSkyline()) {
+            const staff_idx_t stfIdx = seg->effectiveStaffIdx();
+            if (stfIdx != muse::nidx && stfIdx < seg->system()->staves().size()) {
+                Skyline& skyline = seg->system()->staff(stfIdx)->skyline();
+                for (Parenthesis* p : { leftForSeg, rightForSeg }) {
+                    if (p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                        skyline.add(p->shape().translated(seg->pos() + p->pos()));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1353,6 +1900,9 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
     case ElementType::BAR_LINE:
         setSignatureGroupValues(item, ldata, owner, { owner }, ctx);
         break;
+    case ElementType::TUPLET:
+        setTupletValues(item, ldata, ctx);
+        break;
     case ElementType::HARMONY:
         setHarmonyValues(item, ldata, ctx);
         break;
@@ -1659,6 +2209,38 @@ void ParenthesisLayout::setStemValues(Parenthesis* item, Parenthesis::LayoutData
 
     const double padding = std::min(0.1 * sp, ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * sp) * intrinsicMag;
     ldata->setPosX(item->direction() == DirectionH::RIGHT ? stemBbox.right() + padding : stemBbox.left() - padding);
+}
+
+void ParenthesisLayout::setTupletValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
+{
+    const Tuplet* tuplet = toTuplet(item->ownershipParent());
+    if (!tuplet || tuplet->ldata()->isSkipDraw()) {
+        ldata->setIsSkipDraw(true);
+        return;
+    }
+
+    if (!tuplet->hasBracket()) {
+        const Text* num = tuplet->number();
+        if (!num || !num->ldata()->bbox().isValid()) {
+            ldata->setIsSkipDraw(true);
+            return;
+        }
+        const Shape numShape(num->ldata()->bbox().translated(num->pos()), tuplet);
+        applyShapeToLayoutValues(item, ldata, numShape, tuplet->mag(), computeIntrinsicMag(tuplet), ctx);
+        return;
+    }
+
+    const bool isLeft = item->direction() == DirectionH::LEFT;
+    const PointF p0 = isLeft ? tuplet->bracketL[0]
+                      : (tuplet->number() ? tuplet->bracketR[1] : tuplet->bracketL[2]);
+    const PointF p1 = isLeft ? tuplet->bracketL[1]
+                      : (tuplet->number() ? tuplet->bracketR[2] : tuplet->bracketL[3]);
+
+    const double halfW = std::max(0.5 * ctx.conf().styleAbsolute(Sid::tupletBracketWidth) * tuplet->mag(), 1e-3);
+    RectF endRect = RectF(p0, p1).normalized();
+    endRect.adjust(-halfW, -halfW, halfW, halfW);
+
+    applyShapeToLayoutValues(item, ldata, Shape(endRect, tuplet), tuplet->mag(), computeIntrinsicMag(tuplet), ctx);
 }
 
 void ParenthesisLayout::setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
@@ -2067,10 +2649,12 @@ Shape ParenthesisLayout::getParentShape(const EngravingItem* parent)
     }
 
     if (parent->isTuplet()) {
-        // Enclose the visible tuplet number when present; fall through to bracket bbox for numberless brackets
         const Tuplet* tuplet = toTuplet(parent);
-        if (const Text* num = tuplet->number(); num && num->ldata()->bbox().isValid()) {
-            return Shape(num->ldata()->bbox().translated(num->pos()), tuplet);
+        if (!tuplet->hasBracket()) {
+            if (const Text* num = tuplet->number(); num && num->ldata()->bbox().isValid()) {
+                return Shape(num->ldata()->bbox().translated(num->pos()), tuplet);
+            }
+            return Shape();
         }
     }
 

@@ -27,6 +27,7 @@
 namespace mu::engraving {
 class Measure;
 class Segment;
+class Spanner;
 class System;
 struct ParenPaddingTable;
 }
@@ -36,6 +37,7 @@ class ParenthesisLayout
 {
 public:
     static void layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx);
+    static void layoutSpannerParentheses(Spanner* spanner, const LayoutContext& ctx);
     static void layoutElementParenthesisGroups(const EngravingItem* owner, const LayoutContext& ctx);
     static void layoutMeasureAccidentalParenthesisGroups(const Measure* measure, const LayoutContext& ctx);
     static void expandAccidentalShapeForParentheses(Accidental* acc);
@@ -62,6 +64,7 @@ private:
     static void setAccidentalValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
                                     double intrinsicMag, bool isMultiGroup, const LayoutContext& ctx);
     static void setStemValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void setTupletValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setSignatureGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
                                         const std::vector<EngravingItem*>& elements, const LayoutContext& ctx);

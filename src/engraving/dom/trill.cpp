@@ -60,6 +60,10 @@ TrillSegment::TrillSegment(Trill* sp)
 
 void TrillSegment::remove(EngravingItem* e)
 {
+    if (e->isParenthesis()) {
+        LineSegment::remove(e);
+        return;
+    }
     if (trill()->accidental() == e) {
         // accidental is part of trill
         trill()->setAccidental(nullptr);
@@ -181,11 +185,10 @@ Trill::Trill(const Trill& t)
 
 EngravingItem* Trill::linkedClone()
 {
-    Trill* linkedTrill = clone();
+    Trill* linkedTrill = toTrill(EngravingItem::linkedClone());
     Ornament* linkedOrnament = toOrnament(m_ornament->linkedClone());
     linkedTrill->setOrnament(linkedOrnament);
     linkedTrill->setAutoplace(true);
-    score()->undo(new Link(linkedTrill, this));
     return linkedTrill;
 }
 
@@ -195,6 +198,10 @@ EngravingItem* Trill::linkedClone()
 
 void Trill::remove(EngravingItem* e)
 {
+    if (e->isParenthesis()) {
+        SLine::remove(e);
+        return;
+    }
     if (e == m_accidental) {
         m_accidental = nullptr;
         e->removed();
@@ -282,7 +289,7 @@ PointF Trill::trillLinePos(const SLine* line, Grip grip, System** system)
 
     // Stop line before grace notes
     if (const EngravingItem* preAppendedItem = segment->preAppendedItem(line->track2());
-        preAppendedItem&& preAppendedItem->isGraceNotesGroup()) {
+        preAppendedItem && preAppendedItem->isGraceNotesGroup()) {
         // get x position of leftmost grace note
         const Chord* leftMostGraceChord = nullptr;
         const GraceNotesGroup* graceGroup = toGraceNotesGroup(preAppendedItem);

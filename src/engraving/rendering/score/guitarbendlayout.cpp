@@ -24,6 +24,7 @@
 #include "textlayout.h"
 #include "guitarbendlayout.h"
 #include "guitardivelayout.h"
+#include "parenthesislayout.h"
 
 #include "../../dom/chord.h"
 #include "../../dom/guitarbend.h"
@@ -81,6 +82,8 @@ void GuitarBendLayout::updateSegmentsAndLayout(SLine* item, LayoutContext& ctx, 
         segment->setTrack(item->track());
         TLayout::layoutLineSegment(toLineSegment(segment), ctx);
     }
+
+    ParenthesisLayout::layoutSpannerParentheses(item, ctx);
 
     TLayout::fillNoteShape(startNote, startNote->mutldata());
 }

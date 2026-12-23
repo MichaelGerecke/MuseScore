@@ -209,6 +209,18 @@ static std::vector<Parenthesis*> trailingParentheses(const EngravingItem* host)
         }
     };
 
+    if (host->isSpannerSegment()) {
+        if (const Spanner* sp = toSpannerSegment(host)->spanner()) {
+            if (Parenthesis* lp = sp->leftParen(); lp && lp->spannerSegment() == host) {
+                appendIfNavigable(lp);
+            }
+            if (Parenthesis* rp = sp->rightParen(); rp && rp->spannerSegment() == host) {
+                appendIfNavigable(rp);
+            }
+        }
+        return result;
+    }
+
     appendIfNavigable(host->leftParen());
     appendIfNavigable(host->rightParen());
 
@@ -227,6 +239,10 @@ static EngravingItem* parenthesisNavigationHost(const Parenthesis* paren)
     EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
     if (!owner) {
         return nullptr;
+    }
+
+    if (owner->isSpanner()) {
+        return paren->spannerSegment();
     }
 
     if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
