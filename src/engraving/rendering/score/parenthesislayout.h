@@ -52,7 +52,9 @@ private:
     static void setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static void setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void applyShapeToLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
+                                         double intrinsicMag, const LayoutContext& ctx);
 
     static Shape getParentShape(const EngravingItem* parent);
 
@@ -60,5 +62,8 @@ private:
 
     static bool isInternalParenPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
+
+    static double computeMidPointThickness(const Parenthesis* item, double height, double intrinsicMag, double exponent = 0.33);
+    static double computeIntrinsicMag(const EngravingItem* parent);
 };
 }

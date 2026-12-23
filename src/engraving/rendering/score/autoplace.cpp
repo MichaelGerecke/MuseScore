@@ -174,6 +174,12 @@ bool Autoplace::itemsShouldIgnoreEachOther(const EngravingItem* itemToAutoplace,
         return itemsShouldIgnoreEachOther(itemToAutoplace, skylineItemOwner);
     }
 
+    if (itemInSkyline->isParenthesis() && skylineItemOwner
+        && !skylineItemOwner->isChord() && !skylineItemOwner->isClef()
+        && !skylineItemOwner->isKeySig() && !skylineItemOwner->isTimeSig()) {
+        return itemsShouldIgnoreEachOther(itemToAutoplace, skylineItemOwner);
+    }
+
     ElementType type1 = itemToAutoplace->type();
     ElementType type2 = itemInSkyline->type();
 

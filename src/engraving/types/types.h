@@ -326,6 +326,7 @@ constexpr bool autoplaceAppliesToType(ElementType type)
     case ElementType::HARP_DIAGRAM:
     case ElementType::STICKING:
     case ElementType::STAVE_SHARING_CHANGE:
+    case ElementType::PARENTHESIS:
         return true;
     default:
         return false;
