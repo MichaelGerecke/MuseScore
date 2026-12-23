@@ -31,11 +31,16 @@
 #include "engraving/dom/accidental.h"
 #include "engraving/dom/arpeggio.h"
 #include "engraving/dom/articulation.h"
+#include "engraving/dom/barline.h"
 #include "engraving/dom/beam.h"
+#include "engraving/dom/box.h"
+#include "engraving/dom/breath.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/clef.h"
 #include "engraving/dom/dynamic.h"
 #include "engraving/dom/factory.h"
+#include "engraving/dom/fermata.h"
+#include "engraving/dom/fret.h"
 #include "engraving/dom/harmony.h"
 #include "engraving/dom/hook.h"
 #include "engraving/dom/keysig.h"
@@ -53,9 +58,11 @@
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftext.h"
 #include "engraving/dom/stem.h"
+#include "engraving/dom/system.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/dom/tremolotwochord.h"
+#include "engraving/dom/trill.h"
 
 #include "engraving/editing/addremoveelement.h"
 #include "engraving/editing/editdata.h"
@@ -63,6 +70,8 @@
 #include "engraving/editing/editvoice.h"
 #include "engraving/editing/paste.h"
 #include "engraving/editing/transaction/transaction.h"
+
+#include "engraving/rendering/paintoptions.h"
 
 #include "utils/scorerw.h"
 
@@ -517,22 +526,23 @@ TEST_F(Engraving_ParenthesesTests, harmonyParenthesisExtensionsSmuflFallbackAndB
     EXPECT_TRUE(std::isfinite(left->ldata()->midPointThickness()));
     EXPECT_NEAR(left->ldata()->height(), Parenthesis::MIN_CLAMPED_HEIGHT.val() * sp, 1e-5);
 
-    // SMuFL mode: only active for default PARENTHESIS with zero extensions and no overrides
+    // Outer Harmony parentheses are always drawn vector paths even when Sid::harmonyParenUseSmuflSym is true
     left->setTopExtension(0.0_sp);
     left->setBottomExtension(0.0_sp);
     score->style().set(Sid::harmonyParenUseSmuflSym, true);
     score->doLayout();
-    EXPECT_NE(left->ldata()->symId(), SymId::noSym);
+    EXPECT_FALSE(left->supportsSmuflSymbol());
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
     EXPECT_GT(left->ldata()->baseHeight(), 0.0);
     EXPECT_GT(left->minTopExtension().val(), -99.0);
 
-    // Vertical extension bypasses SMuFL and falls back to vector layout
+    // Vertical extension applies cleanly to vector layout
     left->setTopExtension(0.4_sp);
     score->doLayout();
     EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
     EXPECT_TRUE(left->ldata()->hasShoulderWidth);
 
-    // Local geometry override bypasses SMuFL even at zero extension
+    // Local geometry override applies directly to vector path
     left->setTopExtension(0.0_sp);
     left->setProperty(Pid::PARENTHESIS_END_WIDTH, 0.08_sp);
     left->setPropertyFlags(Pid::PARENTHESIS_END_WIDTH, PropertyFlags::UNSTYLED);
@@ -540,7 +550,7 @@ TEST_F(Engraving_ParenthesesTests, harmonyParenthesisExtensionsSmuflFallbackAndB
     EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
     EXPECT_NEAR(left->ldata()->endPointThickness(), 0.08, 1e-6);
 
-    // Bracket style bypasses SMuFL and uses 3-rect bracket shape
+    // Bracket style uses 3-rect bracket shape
     left->setParenthesisStyle(ParenthesisStyle::BRACKET);
     right->setParenthesisStyle(ParenthesisStyle::BRACKET);
     score->doLayout();
@@ -579,9 +589,14 @@ TEST_F(Engraving_ParenthesesTests, courtesySignatureParenthesesExtensionsAndBrac
     Segment* ksAnnounce = m2->findSegmentR(SegmentType::KeySigRepeatAnnounce, m2->ticks());
     ASSERT_TRUE(ksAnnounce && ksAnnounce->element(0));
     KeySig* courtesyKs = toKeySig(ksAnnounce->element(0));
-    Parenthesis* left = courtesyKs->leftParen();
-    Parenthesis* right = courtesyKs->rightParen();
+    EXPECT_FALSE(courtesyKs->leftParen() || courtesyKs->rightParen());
+    const ParenthesisGroup* ksGroup = courtesyKs->elementParenthesisGroup();
+    ASSERT_TRUE(ksGroup);
+    Parenthesis* left = ksGroup->leftParen();
+    Parenthesis* right = ksGroup->rightParen();
     ASSERT_TRUE(left && right);
+    EXPECT_EQ(left->matchingParenthesis(), right);
+    EXPECT_EQ(right->matchingParenthesis(), left);
 
     const double sp = left->spatium();
     const double baseStartY = left->ldata()->startY();
@@ -644,10 +659,15 @@ TEST_F(Engraving_ParenthesesTests, courtesySignatureParenthesesExtensionsAndBrac
     Segment* tsAnnounce = m2->findSegmentR(SegmentType::TimeSigRepeatAnnounce, m2->ticks());
     ASSERT_TRUE(clefAnnounce && clefAnnounce->element(0));
     ASSERT_TRUE(tsAnnounce && tsAnnounce->element(0));
-    Parenthesis* clefLeft = clefAnnounce->element(0)->leftParen();
-    Parenthesis* tsRight = tsAnnounce->element(0)->rightParen();
-    ASSERT_TRUE(clefLeft && !clefAnnounce->element(0)->rightParen());
-    ASSERT_TRUE(tsRight && !tsAnnounce->element(0)->leftParen());
+    const ParenthesisGroup* splitGroup = clefAnnounce->element(0)->elementParenthesisGroup();
+    ASSERT_TRUE(splitGroup);
+    EXPECT_EQ(tsAnnounce->element(0)->elementParenthesisGroup(), splitGroup);
+    Parenthesis* clefLeft = splitGroup->leftParen();
+    Parenthesis* tsRight = splitGroup->rightParen();
+    ASSERT_TRUE(clefLeft && tsRight);
+    EXPECT_EQ(clefLeft->matchingParenthesis(), tsRight);
+    EXPECT_FALSE(clefAnnounce->element(0)->leftParen() || clefAnnounce->element(0)->rightParen());
+    EXPECT_FALSE(tsAnnounce->element(0)->leftParen() || tsAnnounce->element(0)->rightParen());
     EXPECT_EQ(clefLeft->shape().elements().size(), 3u);
     EXPECT_EQ(tsRight->shape().elements().size(), 3u);
     EXPECT_GT(clefLeft->ldata()->baseHeight(), 0.0);
@@ -980,7 +1000,8 @@ TEST_F(Engraving_ParenthesesTests, bracketExtremeClampingAndDegenerateHookMetric
 
 TEST_F(Engraving_ParenthesesTests, harmonyLayoutDataResetAcrossSmuflBracketAndRoundTransitions)
 {
-    MasterScore* score = loadScore(u"single_staff.mscx");
+    std::unique_ptr<MasterScore> scoreGuard(loadScore(u"single_staff.mscx"));
+    MasterScore* score = scoreGuard.get();
     ASSERT_TRUE(score);
 
     Segment* seg = score->firstMeasure()->findSegment(SegmentType::ChordRest, Fraction(0, 1));
@@ -988,25 +1009,43 @@ TEST_F(Engraving_ParenthesesTests, harmonyLayoutDataResetAcrossSmuflBracketAndRo
 
     Harmony* harmony = Factory::createHarmony(seg);
     harmony->setTrack(0);
-    harmony->setHarmony(u"Dm7");
+    harmony->setHarmony(u"Dm7(b9)");
     seg->add(harmony);
     harmony->setParenthesesMode(ParenthesesMode::BOTH, /*addToLinked*/ false, /*generated*/ false);
 
-    Parenthesis* left = harmony->leftParen();
-    Parenthesis* right = harmony->rightParen();
+    Parenthesis* outerLeft = harmony->leftParen();
+    Parenthesis* outerRight = harmony->rightParen();
+    ASSERT_TRUE(outerLeft && outerRight);
+    ASSERT_EQ(harmony->internalParentheses()->size(), 2u);
+    Parenthesis* left = harmony->internalParentheses()->items()[0].paren;
+    Parenthesis* right = harmony->internalParentheses()->items()[1].paren;
     ASSERT_TRUE(left && right);
 
-    // 1) SMuFL glyph active for unmodified round parentheses
+    // 1) SMuFL glyph active for internal round parentheses; outer parentheses stay drawn vector
     score->style().set(Sid::harmonyParenUseSmuflSym, true);
+    score->styleChanged();
     score->doLayout();
-    EXPECT_NE(left->ldata()->symId(), SymId::noSym);
+    EXPECT_EQ(outerLeft->ldata()->symId(), SymId::noSym);
+    EXPECT_TRUE(outerLeft->ldata()->path.has_value());
+    EXPECT_EQ(left->ldata()->symId(), SymId::csymParensLeftTall);
+    EXPECT_EQ(right->ldata()->symId(), SymId::csymParensRightTall);
     EXPECT_GT(left->ldata()->symScale(), 0.0);
     EXPECT_FALSE(left->ldata()->path.has_value());
     EXPECT_FALSE(left->ldata()->hasShoulderWidth);
 
-    // 2) Switch to BRACKET: symId/symScale/hasShoulderWidth must reset cleanly
+    // 2) Switch internal parens to BRACKET while SMuFL is enabled -> uses csymBracketLeftTall / RightTall (no silent fallback)
     left->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    left->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::UNSTYLED);
     right->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    right->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::UNSTYLED);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::csymBracketLeftTall);
+    EXPECT_EQ(right->ldata()->symId(), SymId::csymBracketRightTall);
+    EXPECT_FALSE(left->ldata()->path.has_value());
+
+    // 3) Disable SMuFL on internal BRACKET -> symId/symScale reset cleanly and 3-rect vector bracket renders
+    score->style().set(Sid::harmonyParenUseSmuflSym, false);
+    score->styleChanged();
     score->doLayout();
     EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
     EXPECT_NEAR(left->ldata()->symScale(), 1.0, 1e-6);
@@ -1016,7 +1055,7 @@ TEST_F(Engraving_ParenthesesTests, harmonyLayoutDataResetAcrossSmuflBracketAndRo
     EXPECT_FALSE(left->ldata()->path.value().isEmpty());
     EXPECT_EQ(left->shape().elements().size(), 3u);
 
-    // 3) Switch to extended PARENTHESIS: vector fallback sets shoulderWidth & path, keeps symId cleared
+    // 4) Switch to extended PARENTHESIS with SMuFL off -> vector path + shoulderWidth, symId stays cleared
     left->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
     right->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
     left->setTopExtension(0.3_sp);
@@ -1027,25 +1066,13 @@ TEST_F(Engraving_ParenthesesTests, harmonyLayoutDataResetAcrossSmuflBracketAndRo
     ASSERT_TRUE(left->ldata()->path.has_value());
     EXPECT_FALSE(left->ldata()->path.value().isEmpty());
 
-    // 4) Return to unmodified PARENTHESIS with SMuFL enabled: vector path & shoulderWidth must be cleared
-    left->setTopExtension(0.0_sp);
+    // 5) Re-enable SMuFL style -> vector path & shoulderWidth cleared, SMuFL glyph scales with extension
+    score->style().set(Sid::harmonyParenUseSmuflSym, true);
+    score->styleChanged();
     score->doLayout();
-    EXPECT_NE(left->ldata()->symId(), SymId::noSym);
+    EXPECT_EQ(left->ldata()->symId(), SymId::csymParensLeftTall);
     EXPECT_FALSE(left->ldata()->path.has_value());
     EXPECT_FALSE(left->ldata()->hasShoulderWidth);
-    EXPECT_NEAR(left->ldata()->endPointThickness(), Parenthesis::PARENTHESIS_END_WIDTH, 1e-6);
-
-    // 5) Disable SMuFL style: returns cleanly to Harmony default vector formula without stale symId/symScale
-    score->style().set(Sid::harmonyParenUseSmuflSym, false);
-    score->doLayout();
-    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
-    EXPECT_NEAR(left->ldata()->symScale(), 1.0, 1e-6);
-    EXPECT_TRUE(left->ldata()->hasShoulderWidth);
-    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.03, 1e-6);
-    ASSERT_TRUE(left->ldata()->path.has_value());
-    EXPECT_FALSE(left->ldata()->path.value().isEmpty());
-
-    delete score;
 }
 
 TEST_F(Engraving_ParenthesesTests, parenthesisLifecycleDeletionAndDummySafety)
@@ -3098,4 +3125,927 @@ TEST_F(Engraving_ParenthesesTests, crossStaffRoundtripPartialPasteAndLegacyReadC
     Chord* l206Chord = legacy206->firstMeasure()->findChord(Fraction(0, 1), 0);
     ASSERT_TRUE(l206Chord && !l206Chord->notes().empty());
     EXPECT_EQ(l206Chord->notes().front()->parenthesesMode(), ParenthesesMode::LEFT);
+}
+// =========================================================================
+// Block 2 Unit Tests (T2.1 - T2.4)
+// =========================================================================
+
+TEST_F(Engraving_ParenthesesTests, signatureAndBarLineParenthesesGroupingSmallParensAndKeySigHeight)
+{
+    // T2.1 Part 1: Courtesy repeat KeySig height fix, manual contiguous groups + auto-split,
+    // Sid::smallParens across all 4 types, and outer TimeSig vector-only roundtrip.
+    std::unique_ptr<MasterScore> scoreGuard(loadScore(u"single_staff.mscx"));
+    MasterScore* score = scoreGuard.get();
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    m1->setRepeatStart(true);
+    m2->setRepeatEnd(true);
+    score->invalidateRepeatList();
+    score->style().set(Sid::showCourtesiesRepeats, true);
+    score->style().set(Sid::useParensRepeatCourtesies, true);
+
+    auto checkCourtesyEnclosesKeySig = [&](const KeySig* ks, const ParenthesisGroup* grp) {
+        ASSERT_TRUE(ks && grp && grp->leftParen() && grp->rightParen());
+        const RectF ksPage = ks->ldata()->bbox().translated(ks->pagePos());
+        const RectF lPage = grp->leftParen()->ldata()->bbox().translated(grp->leftParen()->pagePos());
+        const RectF rPage = grp->rightParen()->ldata()->bbox().translated(grp->rightParen()->pagePos());
+        EXPECT_LE(lPage.top(), ksPage.top() + 0.05);
+        EXPECT_GE(lPage.bottom(), ksPage.bottom() - 0.05);
+        EXPECT_LE(rPage.top(), ksPage.top() + 0.05);
+        EXPECT_GE(rPage.bottom(), ksPage.bottom() - 0.05);
+        EXPECT_EQ(grp->leftParen()->matchingParenthesis(), grp->rightParen());
+        EXPECT_EQ(grp->rightParen()->matchingParenthesis(), grp->leftParen());
+    };
+
+    // 1) Courtesy KeySig height fix: 1# (G major), 1b (F major), Bass-Clef + Db major (5b), and Clef + KeySig + TimeSig
+    Segment* ksSeg = m2->getSegment(SegmentType::KeySig, m2->tick());
+    KeySig* ksM2 = Factory::createKeySig(ksSeg);
+    ksM2->setKey(Key::G);
+    ksM2->setTrack(0);
+    ksSeg->add(ksM2);
+    score->staff(0)->setKey(m2->tick(), ksM2->keySigEvent());
+    score->doLayout();
+
+    Segment* ksAnn = m2->findSegmentR(SegmentType::KeySigRepeatAnnounce, m2->ticks());
+    ASSERT_TRUE(ksAnn && ksAnn->element(0));
+    KeySig* courtesyKsG = toKeySig(ksAnn->element(0));
+    checkCourtesyEnclosesKeySig(courtesyKsG, courtesyKsG->elementParenthesisGroup());
+
+    ksM2->setKey(Key::F);
+    score->staff(0)->setKey(m2->tick(), ksM2->keySigEvent());
+    score->doLayout();
+    ksAnn = m2->findSegmentR(SegmentType::KeySigRepeatAnnounce, m2->ticks());
+    ASSERT_TRUE(ksAnn && ksAnn->element(0));
+    checkCourtesyEnclosesKeySig(toKeySig(ksAnn->element(0)), ksAnn->element(0)->elementParenthesisGroup());
+
+    // Bass clef + 5 flats (low accidentals) + TimeSig (3-element group with KeySig in the middle)
+    Segment* clefSeg2 = m2->getSegment(SegmentType::Clef, m2->tick());
+    Clef* bassClef = Factory::createClef(clefSeg2);
+    bassClef->setClefType(ClefType::F);
+    bassClef->setTrack(0);
+    clefSeg2->add(bassClef);
+    score->staff(0)->setClef(bassClef);
+
+    ksM2->setKey(Key::D_B);
+    score->staff(0)->setKey(m2->tick(), ksM2->keySigEvent());
+    score->doLayout();
+    ksAnn = m2->findSegmentR(SegmentType::KeySigRepeatAnnounce, m2->ticks());
+    Segment* clefAnn = m2->findSegmentR(SegmentType::ClefRepeatAnnounce, m2->ticks());
+    ASSERT_TRUE(ksAnn && ksAnn->element(0) && clefAnn && clefAnn->element(0));
+    const ParenthesisGroup* bassKsGrp = clefAnn->element(0)->elementParenthesisGroup();
+    EXPECT_EQ(ksAnn->element(0)->elementParenthesisGroup(), bassKsGrp);
+    checkCourtesyEnclosesKeySig(toKeySig(ksAnn->element(0)), bassKsGrp);
+
+    Segment* tsSeg2 = m2->getSegment(SegmentType::TimeSig, m2->tick());
+    TimeSig* tsM2 = Factory::createTimeSig(tsSeg2);
+    tsM2->setSig(Fraction(3, 4));
+    tsM2->setTrack(0);
+    tsSeg2->add(tsM2);
+    score->sigmap()->add(m2->tick().ticks(), SigEvent(Fraction(3, 4)));
+    score->doLayout();
+
+    clefAnn = m2->findSegmentR(SegmentType::ClefRepeatAnnounce, m2->ticks());
+    ksAnn = m2->findSegmentR(SegmentType::KeySigRepeatAnnounce, m2->ticks());
+    Segment* tsAnn = m2->findSegmentR(SegmentType::TimeSigRepeatAnnounce, m2->ticks());
+    ASSERT_TRUE(clefAnn && ksAnn && tsAnn && clefAnn->element(0) && ksAnn->element(0) && tsAnn->element(0));
+    const ParenthesisGroup* tripleCourtesyGrp = clefAnn->element(0)->elementParenthesisGroup();
+    ASSERT_TRUE(tripleCourtesyGrp);
+    EXPECT_EQ(ksAnn->element(0)->elementParenthesisGroup(), tripleCourtesyGrp);
+    EXPECT_EQ(tsAnn->element(0)->elementParenthesisGroup(), tripleCourtesyGrp);
+    checkCourtesyEnclosesKeySig(toKeySig(ksAnn->element(0)), tripleCourtesyGrp);
+
+    // 2) Sid::smallParens applies uniformly to courtesy and manual parens on Clef, KeySig, TimeSig, BarLine
+    const double courtesySmallH = tripleCourtesyGrp->leftParen()->ldata()->height();
+    score->style().set(Sid::smallParens, false);
+    score->doLayout();
+    const double courtesyLargeH = tripleCourtesyGrp->leftParen()->ldata()->height();
+    EXPECT_GT(courtesyLargeH, courtesySmallH);
+    score->style().set(Sid::smallParens, true);
+    score->doLayout();
+
+    // 3) Manual contiguous grouping on m1 {Clef, TimeSig} (empty C-major KeySig in between is skipped;
+    // StartRepeatBarLine follows TimeSig) + automatic split when KeySig becomes non-empty (D major)
+    Segment* m1ClefSeg = m1->findSegmentR(SegmentType::HeaderClef, Fraction(0, 1));
+    Segment* m1TsSeg = m1->findSegmentR(SegmentType::TimeSig, Fraction(0, 1));
+    Segment* m1EndBlSeg = m1->findSegmentR(SegmentType::EndBarLine, m1->ticks());
+    ASSERT_TRUE(m1ClefSeg && m1ClefSeg->element(0) && m1TsSeg && m1TsSeg->element(0) && m1EndBlSeg && m1EndBlSeg->element(0));
+    Clef* m1Clef = toClef(m1ClefSeg->element(0));
+    TimeSig* m1Ts = toTimeSig(m1TsSeg->element(0));
+    BarLine* m1EndBl = toBarLine(m1EndBlSeg->element(0));
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Group Clef + TimeSig"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { m1Clef, m1Ts }, ParenthesisStyle::BRACKET);
+    });
+    score->doLayout();
+    const ParenthesisGroup* ctGrp = m1Clef->elementParenthesisGroup();
+    ASSERT_TRUE(ctGrp && ctGrp->leftParen() && ctGrp->rightParen());
+    EXPECT_EQ(m1Ts->elementParenthesisGroup(), ctGrp);
+    EXPECT_EQ(ctGrp->size(), 2u);
+    EXPECT_EQ(ctGrp->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_FALSE(ctGrp->leftParen()->supportsSmuflSymbol());
+    EXPECT_EQ(ctGrp->leftParen()->ldata()->symId(), SymId::noSym);
+
+    // Make m1's KeySig non-empty (D major) between HeaderClef and TimeSig -> validateAndSplitParenthesisGroups must split!
+    Segment* m1KsSeg = m1->getSegment(SegmentType::KeySig, Fraction(0, 1));
+    KeySig* m1Ks = m1KsSeg->element(0) ? toKeySig(m1KsSeg->element(0)) : nullptr;
+    if (!m1Ks) {
+        m1Ks = Factory::createKeySig(m1KsSeg);
+        m1Ks->setTrack(0);
+        m1KsSeg->add(m1Ks);
+    }
+    m1Ks->setKey(Key::D);
+    score->staff(0)->setKey(Fraction(0, 1), m1Ks->keySigEvent());
+    score->doLayout();
+
+    const ParenthesisGroup* clefSplitGrp = m1Clef->elementParenthesisGroup();
+    const ParenthesisGroup* tsSplitGrp = m1Ts->elementParenthesisGroup();
+    ASSERT_TRUE(clefSplitGrp && tsSplitGrp);
+    EXPECT_NE(clefSplitGrp, tsSplitGrp);
+    EXPECT_EQ(clefSplitGrp->size(), 1u);
+    EXPECT_EQ(tsSplitGrp->size(), 1u);
+    EXPECT_FALSE(m1Ks->elementParenthesisGroup());
+
+    // Selecting non-contiguous {m1Clef, m1Ts} (skipping non-empty D-major m1Ks) keeps them in separate groups;
+    // selecting contiguous {m1Clef, m1Ks, m1Ts} merges into a 3-element group
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Non-contiguous across KeySig"), [&](Transaction& tx) {
+        EditParentheses::removeParenthesesFromItems(tx, { m1Clef, m1Ts });
+        EditParentheses::addParenthesesToItems(tx, { m1Clef, m1Ts }, ParenthesisStyle::BRACKET);
+    });
+    score->doLayout();
+    ASSERT_TRUE(m1Clef->elementParenthesisGroup() && m1Ts->elementParenthesisGroup());
+    EXPECT_NE(m1Clef->elementParenthesisGroup(), m1Ts->elementParenthesisGroup());
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Group Clef + KeySig + TimeSig"), [&](Transaction& tx) {
+        EditParentheses::removeParenthesesFromItems(tx, { m1Clef, m1Ts });
+        EditParentheses::addParenthesesToItems(tx, { m1Clef, m1Ks, m1Ts }, ParenthesisStyle::PARENTHESIS);
+        EditParentheses::addParenthesesToItems(tx, { m1EndBl }, ParenthesisStyle::BRACKET);
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* m1AllGrp = m1Clef->elementParenthesisGroup();
+    const ParenthesisGroup* blGrp = m1EndBl->elementParenthesisGroup();
+    ASSERT_TRUE(m1AllGrp && blGrp && m1AllGrp->leftParen() && m1AllGrp->rightParen() && blGrp->leftParen() && blGrp->rightParen());
+    EXPECT_EQ(m1Ks->elementParenthesisGroup(), m1AllGrp);
+    EXPECT_EQ(m1Ts->elementParenthesisGroup(), m1AllGrp);
+    EXPECT_EQ(m1AllGrp->size(), 3u);
+    EXPECT_LT(m1AllGrp->leftParen()->pagePos().x(), m1Clef->pagePos().x());
+    EXPECT_GT(m1AllGrp->rightParen()->pagePos().x(), m1Ts->pagePos().x());
+
+    // Sid::smallParens also controls manual BarLine + signature group height
+    const double blSmallH = blGrp->leftParen()->ldata()->height();
+    const double manualSigSmallH = m1AllGrp->leftParen()->ldata()->height();
+    score->style().set(Sid::smallParens, false);
+    score->doLayout();
+    EXPECT_GT(blGrp->leftParen()->ldata()->height(), blSmallH);
+    EXPECT_GT(m1AllGrp->leftParen()->ldata()->height(), manualSigSmallH);
+
+    // 4) Single outer TimeSig paren: always vector (ignores Sid::parenthesisTimeSigUseSmuflSym) & survives .mscx roundtrip
+    score->style().set(Sid::parenthesisTimeSigUseSmuflSym, true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add outer TimeSig paren"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { tsM2 }, ParenthesisStyle::PARENTHESIS);
+    });
+    score->doLayout();
+    const ParenthesisGroup* tsM2Grp = tsM2->elementParenthesisGroup();
+    ASSERT_TRUE(tsM2Grp && tsM2Grp->leftParen() && tsM2Grp->rightParen());
+    EXPECT_FALSE(tsM2Grp->leftParen()->supportsSmuflSymbol());
+    EXPECT_EQ(tsM2Grp->leftParen()->ldata()->symId(), SymId::noSym);
+    ASSERT_TRUE(tsM2Grp->leftParen()->ldata()->path.has_value());
+
+    const String tmpFile = u"t21_signatures_barline_roundtrip.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score, tmpFile));
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+
+    Measure* rm1 = reloaded->firstMeasure();
+    Measure* rm2 = rm1 ? rm1->nextMeasure() : nullptr;
+    ASSERT_TRUE(rm1 && rm2);
+    Clef* rClef = toClef(rm1->findSegmentR(SegmentType::HeaderClef, Fraction(0, 1))->element(0));
+    KeySig* rKs = toKeySig(rm1->findSegmentR(SegmentType::KeySig, Fraction(0, 1))->element(0));
+    TimeSig* rTs1 = toTimeSig(rm1->findSegmentR(SegmentType::TimeSig, Fraction(0, 1))->element(0));
+    BarLine* rBl = toBarLine(rm1->findSegmentR(SegmentType::EndBarLine, rm1->ticks())->element(0));
+    TimeSig* rTs2 = toTimeSig(rm2->findSegmentR(SegmentType::TimeSig, Fraction(0, 1))->element(0));
+    ASSERT_TRUE(rClef && rKs && rTs1 && rBl && rTs2);
+
+    const ParenthesisGroup* rAllGrp = rClef->elementParenthesisGroup();
+    ASSERT_TRUE(rAllGrp);
+    EXPECT_EQ(rKs->elementParenthesisGroup(), rAllGrp);
+    EXPECT_EQ(rTs1->elementParenthesisGroup(), rAllGrp);
+    ASSERT_TRUE(rBl->elementParenthesisGroup() && rBl->elementParenthesisGroup()->leftParen());
+    EXPECT_EQ(rBl->elementParenthesisGroup()->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    ASSERT_TRUE(rTs2->elementParenthesisGroup() && rTs2->elementParenthesisGroup()->leftParen());
+    EXPECT_EQ(rTs2->elementParenthesisGroup()->leftParen()->ldata()->symId(), SymId::noSym);
+}
+
+TEST_F(Engraving_ParenthesesTests, timeSigInternalParenthesesSmuflEditingAndRoundtrip)
+{
+    // T2.1 Part 2: Internal TimeSig parentheses ((3+2)/8, 3+(2)/8, 4/(4), [3+2]/8)
+    std::unique_ptr<MasterScore> scoreGuard(loadScore(u"single_staff.mscx"));
+    MasterScore* score = scoreGuard.get();
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Segment* tsSeg = m1 ? m1->findSegmentR(SegmentType::TimeSig, Fraction(0, 1)) : nullptr;
+    ASSERT_TRUE(tsSeg && tsSeg->element(0));
+    TimeSig* ts = toTimeSig(tsSeg->element(0));
+
+    // 1) Default SMuFL mode (Sid::parenthesisTimeSigUseSmuflSym == true) on (3+2)/8
+    ts->setSig(Fraction(5, 8));
+    ts->setNumeratorString(u"(3+2)");
+    ts->setDenominatorString(u"8");
+    score->doLayout();
+
+    ASSERT_EQ(ts->internalParentheses()->size(), 2u);
+    Parenthesis* left = ts->internalParentheses()->items()[0].paren;
+    Parenthesis* right = ts->internalParentheses()->items()[1].paren;
+    ASSERT_TRUE(left && right);
+    EXPECT_TRUE(left->isInternalParenthesis());
+    EXPECT_TRUE(left->supportsSmuflSymbol());
+    EXPECT_TRUE(left->useSmuflSymbol());
+    EXPECT_EQ(left->matchingParenthesis(), right);
+    EXPECT_EQ(right->matchingParenthesis(), left);
+    EXPECT_EQ(left->ldata()->symId(), SymId::timeSigParensLeftSmall);
+    EXPECT_EQ(right->ldata()->symId(), SymId::timeSigParensRightSmall);
+    EXPECT_FALSE(left->ldata()->path.has_value());
+
+    // Verify scanElements discovers internal parens
+    std::vector<EngravingItem*> scanned;
+    ts->scanElements([&](EngravingItem* el) { scanned.push_back(el); });
+    EXPECT_TRUE(muse::contains(scanned, static_cast<EngravingItem*>(left)));
+    EXPECT_TRUE(muse::contains(scanned, static_cast<EngravingItem*>(right)));
+
+    // Verify Sid::smallParens does NOT affect internal TimeSig parens
+    const double hSmallTrue = left->ldata()->bbox().height();
+    score->style().set(Sid::smallParens, false);
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->bbox().height(), hSmallTrue, 1e-5);
+    score->style().set(Sid::smallParens, true);
+    score->doLayout();
+
+    // Verify Sid::parenthesisTimeSigSmuflPadding controls spacing
+    const double gapDefault = right->ldata()->bbox().translated(right->pos()).left()
+                              - left->ldata()->bbox().translated(left->pos()).right();
+    score->style().set(Sid::parenthesisTimeSigSmuflPadding, 0.5_sp);
+    score->doLayout();
+    const double gapWide = right->ldata()->bbox().translated(right->pos()).left()
+                           - left->ldata()->bbox().translated(left->pos()).right();
+    EXPECT_GT(gapWide, gapDefault + 0.3 * left->spatium());
+    score->style().set(Sid::parenthesisTimeSigSmuflPadding, 0.2_sp);
+    score->doLayout();
+
+    // Verify symmetric x-y SMuFL scaling on vertical extension + centered BBox grips
+    const RectF baseBbox = left->ldata()->bbox();
+    const double baseScale = left->ldata()->symScale();
+    left->setTopExtension(0.4_sp);
+    left->setBottomExtension(0.4_sp);
+    score->doLayout();
+    const RectF extBbox = left->ldata()->bbox();
+    EXPECT_EQ(left->ldata()->symId(), SymId::timeSigParensLeftSmall);
+    EXPECT_GT(left->ldata()->symScale(), baseScale);
+    EXPECT_NEAR(extBbox.width() / baseBbox.width(), extBbox.height() / baseBbox.height(), 1e-4);
+
+    EditData ed;
+    const std::vector<PointF> grips = left->gripsPositions(ed);
+    ASSERT_EQ(grips.size(), 3u);
+    const PointF lpp = left->pagePos();
+    EXPECT_NEAR(grips[0].x(), lpp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[0].y(), lpp.y() + extBbox.top(), 1e-4);
+    EXPECT_NEAR(grips[1].x(), lpp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[1].y(), lpp.y() + extBbox.bottom(), 1e-4);
+    EXPECT_NEAR(grips[2].x(), lpp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[2].y(), lpp.y() + extBbox.center().y(), 1e-4);
+
+    // Verify curColor: glows with selected host, own color on direct selection + partner tint
+    rendering::PaintOptions opt;
+    score->deselectAll();
+    const Color normalCol = left->curColor(opt);
+    score->select(ts);
+    EXPECT_EQ(left->curColor(opt), ts->curColor(opt));
+    EXPECT_NE(left->curColor(opt), normalCol);
+    score->deselectAll();
+    score->select(left);
+    EXPECT_EQ(left->curColor(opt), left->EngravingItem::curColor(opt));
+    EXPECT_NE(left->curColor(opt), normalCol);
+    EXPECT_NE(right->curColor(opt), normalCol);
+    EXPECT_NE(right->curColor(opt), left->curColor(opt));
+    score->deselectAll();
+
+    // Vector mode when useSmuflSymbol == false
+    left->setUseSmuflSymbol(false);
+    left->setPropertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, PropertyFlags::UNSTYLED);
+    right->setUseSmuflSymbol(false);
+    right->setPropertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, PropertyFlags::UNSTYLED);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    ASSERT_TRUE(left->ldata()->path.has_value());
+    EXPECT_FALSE(left->ldata()->path.value().isEmpty());
+
+    // Restore styled defaults before verifying [3+2]/8 SMuFL tokens and zero-XML hygiene
+    left->setTopExtension(0.0_sp);
+    left->setBottomExtension(0.0_sp);
+    left->setPropertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, PropertyFlags::STYLED);
+    left->styleChanged();
+    right->setPropertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, PropertyFlags::STYLED);
+    right->styleChanged();
+
+    // 2) Square bracket internal tokens [3+2]/8 in SMuFL mode
+    ts->setNumeratorString(u"[3+2]");
+    score->doLayout();
+    ASSERT_EQ(ts->internalParentheses()->size(), 2u);
+    EXPECT_EQ(ts->internalParentheses()->items()[0].paren->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(ts->internalParentheses()->items()[0].paren->ldata()->symId(), SymId::timeSigBracketLeftSmall);
+    EXPECT_EQ(ts->internalParentheses()->items()[1].paren->ldata()->symId(), SymId::timeSigBracketRightSmall);
+
+    // 3) XML hygiene: unmodified internal parens emit ZERO <InternalParenthesis> XML; overrides roundtrip
+    {
+        ts->setNumeratorString(u"(3+2)");
+        ts->setDenominatorString(u"(8)");
+        score->doLayout();
+        const String cleanFile = u"t21_ts_internal_clean.mscx";
+        ASSERT_TRUE(ScoreRW::saveScore(score, cleanFile));
+        muse::ByteArray xmlBytes;
+        ASSERT_TRUE(muse::io::File::readFile(cleanFile, xmlBytes));
+        muse::io::File::remove(cleanFile);
+        const std::string xmlStr(reinterpret_cast<const char*>(xmlBytes.constData()), xmlBytes.size());
+        EXPECT_EQ(xmlStr.find("<InternalParenthesis"), std::string::npos);
+    }
+
+    {
+        Parenthesis* p0 = ts->internalParentheses()->items()[0].paren;
+        Parenthesis* p1 = ts->internalParentheses()->items()[1].paren;
+        p0->setParenthesisStyle(ParenthesisStyle::BRACKET);
+        p0->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::UNSTYLED);
+        p0->setTopExtension(0.35_sp);
+        p0->setUseSmuflSymbol(false);
+        p0->setPropertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, PropertyFlags::UNSTYLED);
+        p1->setOffset(PointF(2.0, -1.0));
+        score->doLayout();
+
+        const String modFile = u"t21_ts_internal_overrides.mscx";
+        ASSERT_TRUE(ScoreRW::saveScore(score, modFile));
+        std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(modFile, /*isAbsolutePath*/ true));
+        muse::io::File::remove(modFile);
+        ASSERT_TRUE(reloaded);
+
+        TimeSig* rTs = toTimeSig(reloaded->firstMeasure()->findSegmentR(SegmentType::TimeSig, Fraction(0, 1))->element(0));
+        ASSERT_TRUE(rTs);
+        ASSERT_EQ(rTs->internalParentheses()->size(), 4u);
+        Parenthesis* rp0 = rTs->internalParentheses()->items()[0].paren;
+        Parenthesis* rp1 = rTs->internalParentheses()->items()[1].paren;
+        EXPECT_EQ(rp0->parenthesisStyle(), ParenthesisStyle::BRACKET);
+        EXPECT_EQ(rp0->topExtension(), 0.35_sp);
+        EXPECT_FALSE(rp0->useSmuflSymbol());
+        EXPECT_NEAR(rp1->offset().x(), 2.0, 1e-4);
+        EXPECT_NEAR(rp1->offset().y(), -1.0, 1e-4);
+    }
+
+    // 4) Interactive deletion updates numeratorString / denominatorString + Undo / Redo (synced & isolated)
+    ts->setNumeratorString(u"(3+2)");
+    ts->setDenominatorString(u"(8)");
+    score->doLayout();
+    ASSERT_EQ(ts->internalParentheses()->size(), 4u);
+
+    // Synced pair deletion in numerator: (3+2) -> 3+2
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete synced TS numerator parens"), [&](Transaction&) {
+        score->deleteItem(ts->internalParentheses()->items()[0].paren);
+    });
+    EXPECT_EQ(ts->numeratorString(), u"3+2");
+    EXPECT_EQ(ts->denominatorString(), u"(8)");
+    ASSERT_EQ(ts->internalParentheses()->size(), 2u);
+
+    // Undo restores (3+2), Redo removes again
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_EQ(ts->numeratorString(), u"(3+2)");
+    ASSERT_EQ(ts->internalParentheses()->size(), 4u);
+    score->undoRedo(/*undo*/ false, nullptr);
+    EXPECT_EQ(ts->numeratorString(), u"3+2");
+
+    // Synced pair deletion in denominator: (8) -> 8
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete synced TS denom parens"), [&](Transaction&) {
+        score->deleteItem(ts->internalParentheses()->items()[0].paren);
+    });
+    EXPECT_EQ(ts->denominatorString(), u"8");
+    EXPECT_EQ(ts->internalParentheses()->size(), 0u);
+
+    // Isolated single-side delete on 3+(2) -> 3+2) + Undo restores 3+(2)
+    ts->setNumeratorString(u"3+(2)");
+    score->doLayout();
+    ASSERT_EQ(ts->internalParentheses()->size(), 2u);
+    Parenthesis* singleLeft = ts->internalParentheses()->items()[0].paren;
+    score->select(singleLeft);
+    score->selection().setParenthesisIsolated(singleLeft, true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete isolated TS paren"), [&](Transaction&) {
+        score->deleteItem(singleLeft);
+    });
+    EXPECT_EQ(ts->numeratorString(), u"3+2)");
+    ASSERT_EQ(ts->internalParentheses()->size(), 1u);
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_EQ(ts->numeratorString(), u"3+(2)");
+    ASSERT_EQ(ts->internalParentheses()->size(), 2u);
+}
+
+TEST_F(Engraving_ParenthesesTests, harmonyOuterBracketsAndInteractiveInternalParentheses)
+{
+    // T2.2: Outer [C7] / (C7) vector-only + syntaxOnly non-mutation;
+    // internal C7(b9), nested C7(#11(#13)), polychord C(add9)|G(#11): SMuFL, padding, grips,
+    // scanElements, curColor, delete -> text update + Undo/Redo, XML hygiene & override roundtrip.
+    std::unique_ptr<MasterScore> scoreGuard(loadScore(u"single_staff.mscx"));
+    MasterScore* score = scoreGuard.get();
+    ASSERT_TRUE(score);
+
+    Segment* seg = score->firstMeasure()->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    ASSERT_TRUE(seg);
+
+    // 1) Outer [C7] bracket syntax + syntaxOnly non-mutation
+    Harmony* hOuter = Factory::createHarmony(seg);
+    hOuter->setTrack(0);
+    hOuter->setHarmony(u"C7");
+    seg->add(hOuter);
+    score->doLayout();
+    ASSERT_FALSE(hOuter->leftParen() || hOuter->rightParen());
+
+    // Live-typing syntaxOnly check (Harmony::edit) must NOT mutate DOM outer parentheses before endEdit
+    {
+        EditData liveEd;
+        hOuter->startEdit(liveEd);
+        liveEd.key = Key_Home;
+        hOuter->edit(liveEd);
+        liveEd.key = Key_ParenLeft;
+        liveEd.s = u"(";
+        hOuter->edit(liveEd);
+        EXPECT_FALSE(hOuter->leftParen() || hOuter->rightParen());
+        hOuter->endEdit(liveEd);
+    }
+
+    // Square bracket outer syntax parses as BRACKET and formats back as [C7]
+    hOuter->setHarmony(u"[C7]");
+    score->style().set(Sid::harmonyParenUseSmuflSym, true);
+    score->doLayout();
+    ASSERT_TRUE(hOuter->leftParen() && hOuter->rightParen());
+    EXPECT_EQ(hOuter->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(hOuter->rightParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_FALSE(hOuter->leftParen()->supportsSmuflSymbol());
+    EXPECT_EQ(hOuter->leftParen()->ldata()->symId(), SymId::noSym);
+    EXPECT_EQ(hOuter->harmonyName(), u"[C7]");
+    EXPECT_EQ(hOuter->displayText(), u"C7");
+
+    // 2) Internal parens on C7(b9): default false -> vector; true -> SMuFL + padding + symmetric scaling + centered grips
+    score->style().set(Sid::harmonyParenUseSmuflSym, false);
+    Harmony* hInt = Factory::createHarmony(seg);
+    hInt->setTrack(0);
+    hInt->setHarmony(u"C7(b9)");
+    seg->add(hInt);
+    score->doLayout();
+
+    ASSERT_EQ(hInt->internalParentheses()->size(), 2u);
+    Parenthesis* iLeft = hInt->internalParentheses()->items()[0].paren;
+    Parenthesis* iRight = hInt->internalParentheses()->items()[1].paren;
+    ASSERT_TRUE(iLeft && iRight);
+    EXPECT_TRUE(iLeft->isInternalParenthesis());
+    EXPECT_TRUE(iLeft->supportsSmuflSymbol());
+    EXPECT_FALSE(iLeft->useSmuflSymbol());
+    EXPECT_EQ(iLeft->matchingParenthesis(), iRight);
+    EXPECT_EQ(iLeft->ldata()->symId(), SymId::noSym);
+    ASSERT_TRUE(iLeft->ldata()->path.has_value());
+
+    // Enable SMuFL via local Pid::PARENTHESIS_USE_SMUFL_SYMBOL (pair-synced)
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Enable internal Harmony SMuFL"), [&](Transaction&) {
+        iLeft->undoChangeProperty(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, true, PropertyFlags::UNSTYLED);
+    });
+    score->doLayout();
+    EXPECT_TRUE(iLeft->useSmuflSymbol() && iRight->useSmuflSymbol());
+    EXPECT_EQ(iLeft->ldata()->symId(), SymId::csymParensLeftTall);
+    EXPECT_EQ(iRight->ldata()->symId(), SymId::csymParensRightTall);
+    EXPECT_FALSE(iLeft->ldata()->path.has_value());
+
+    // Sid::harmonyParenSmuflPadding controls horizontal spacing
+    const double gapDefault = iRight->ldata()->bbox().translated(iRight->pos()).left()
+                              - iLeft->ldata()->bbox().translated(iLeft->pos()).right();
+    score->style().set(Sid::harmonyParenSmuflPadding, 0.5_sp);
+    score->doLayout();
+    const double gapWide = iRight->ldata()->bbox().translated(iRight->pos()).left()
+                           - iLeft->ldata()->bbox().translated(iLeft->pos()).right();
+    EXPECT_GT(gapWide, gapDefault + 0.3 * iLeft->spatium());
+    score->style().set(Sid::harmonyParenSmuflPadding, 0.2_sp);
+    score->doLayout();
+
+    // Vertical extension scales SMuFL x-y symmetrically (no silent fallback) + centered BBox grips
+    const RectF baseBbox = iLeft->ldata()->bbox();
+    const double baseScale = iLeft->ldata()->symScale();
+    iLeft->setTopExtension(0.4_sp);
+    iLeft->setBottomExtension(0.4_sp);
+    score->doLayout();
+    const RectF extBbox = iLeft->ldata()->bbox();
+    EXPECT_EQ(iLeft->ldata()->symId(), SymId::csymParensLeftTall);
+    EXPECT_GT(iLeft->ldata()->symScale(), baseScale);
+    EXPECT_NEAR(extBbox.width() / baseBbox.width(), extBbox.height() / baseBbox.height(), 1e-4);
+
+    EditData ed;
+    const std::vector<PointF> grips = iLeft->gripsPositions(ed);
+    ASSERT_EQ(grips.size(), 3u);
+    const PointF pp = iLeft->pagePos();
+    EXPECT_NEAR(grips[0].x(), pp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[0].y(), pp.y() + extBbox.top(), 1e-4);
+    EXPECT_NEAR(grips[1].x(), pp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[1].y(), pp.y() + extBbox.bottom(), 1e-4);
+    EXPECT_NEAR(grips[2].x(), pp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[2].y(), pp.y() + extBbox.center().y(), 1e-4);
+
+    // scanElements + curColor (host selection glow vs direct selection & partner tint)
+    std::vector<EngravingItem*> scanned;
+    hInt->scanElements([&](EngravingItem* el) { scanned.push_back(el); });
+    EXPECT_TRUE(muse::contains(scanned, static_cast<EngravingItem*>(iLeft)));
+    EXPECT_TRUE(muse::contains(scanned, static_cast<EngravingItem*>(iRight)));
+
+    rendering::PaintOptions opt;
+    score->deselectAll();
+    const Color normalCol = iLeft->curColor(opt);
+    score->select(hInt);
+    EXPECT_EQ(iLeft->curColor(opt), hInt->curColor(opt));
+    EXPECT_NE(iLeft->curColor(opt), normalCol);
+    score->deselectAll();
+    score->select(iLeft);
+    EXPECT_EQ(iLeft->curColor(opt), iLeft->EngravingItem::curColor(opt));
+    EXPECT_NE(iLeft->curColor(opt), normalCol);
+    EXPECT_NE(iRight->curColor(opt), normalCol);
+    EXPECT_NE(iRight->curColor(opt), iLeft->curColor(opt));
+    score->deselectAll();
+
+    // 3) Nested parens C7(#11(#13)) + Polychord C(add9)|G(#11)
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    Segment* seg2 = m2 ? m2->findSegment(SegmentType::ChordRest, m2->tick()) : nullptr;
+    ASSERT_TRUE(seg2);
+
+    Harmony* hNested = Factory::createHarmony(seg2);
+    hNested->setTrack(0);
+    hNested->setHarmony(u"C7(#11(#13))");
+    seg2->add(hNested);
+
+    Harmony* hPoly = Factory::createHarmony(seg2);
+    hPoly->setTrack(0);
+    hPoly->setHarmony(u"C(add9)|G(#11)");
+    seg2->add(hPoly);
+    score->doLayout();
+
+    ASSERT_EQ(hNested->internalParentheses()->size(), 4u);
+    EXPECT_EQ(hNested->internalParentheses()->items()[0].paren->matchingParenthesis(),
+              hNested->internalParentheses()->items()[3].paren);
+    EXPECT_EQ(hNested->internalParentheses()->items()[1].paren->matchingParenthesis(),
+              hNested->internalParentheses()->items()[2].paren);
+
+    ASSERT_TRUE(hPoly->isPolychord());
+    ASSERT_EQ(hPoly->internalParentheses()->size(), 4u);
+    Parenthesis* polyTop = hPoly->internalParentheses()->items()[0].paren;
+    Parenthesis* polyBot = hPoly->internalParentheses()->items()[2].paren;
+    EXPECT_NE(polyTop->pos().y(), polyBot->pos().y());
+
+    // 4) XML hygiene & override roundtrip: unmodified emits ZERO <InternalParenthesis>, overrides survive reload
+    {
+        const String tmpFile = u"t22_harmony_roundtrip.mscx";
+        // hInt has overrides (SMuFL true + topExtension 0.4_sp + BRACKET + offset + unsync)
+        iLeft->setParenthesisStyle(ParenthesisStyle::BRACKET);
+        iLeft->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::UNSTYLED);
+        iLeft->setSyncPair(false);
+        iRight->setOffset(PointF(1.5, -0.5));
+        score->doLayout();
+
+        ASSERT_TRUE(ScoreRW::saveScore(score, tmpFile));
+        muse::ByteArray xmlBytes;
+        ASSERT_TRUE(muse::io::File::readFile(tmpFile, xmlBytes));
+        const std::string xmlStr(reinterpret_cast<const char*>(xmlBytes.constData()), xmlBytes.size());
+        // Only hInt has overrides (not hNested / hPoly) -> exactly 2 <InternalParenthesis entries
+        size_t countTags = 0;
+        for (size_t pos = xmlStr.find("<InternalParenthesis"); pos != std::string::npos;
+             pos = xmlStr.find("<InternalParenthesis", pos + 1)) {
+            ++countTags;
+        }
+        EXPECT_EQ(countTags, 2u);
+
+        std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+        muse::io::File::remove(tmpFile);
+        ASSERT_TRUE(reloaded);
+
+        Harmony* rOuter = nullptr;
+        Harmony* rInt = nullptr;
+        for (EngravingItem* el : reloaded->firstMeasure()->findSegment(SegmentType::ChordRest, Fraction(0, 1))->annotations()) {
+            if (el->isHarmony()) {
+                Harmony* hh = toHarmony(el);
+                if (hh->leftParen()) {
+                    rOuter = hh;
+                } else {
+                    rInt = hh;
+                }
+            }
+        }
+        ASSERT_TRUE(rOuter && rInt);
+        EXPECT_EQ(rOuter->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+        EXPECT_EQ(rOuter->harmonyName(), u"[C7]");
+        ASSERT_EQ(rInt->internalParentheses()->size(), 2u);
+        Parenthesis* ri0 = rInt->internalParentheses()->items()[0].paren;
+        Parenthesis* ri1 = rInt->internalParentheses()->items()[1].paren;
+        EXPECT_EQ(ri0->parenthesisStyle(), ParenthesisStyle::BRACKET);
+        EXPECT_EQ(ri0->topExtension(), 0.4_sp);
+        EXPECT_TRUE(ri0->useSmuflSymbol());
+        EXPECT_FALSE(ri0->syncPair());
+        EXPECT_NEAR(ri1->offset().x(), 1.5, 1e-4);
+        EXPECT_NEAR(ri1->offset().y(), -0.5, 1e-4);
+    }
+
+    // 5) Interactive deletion updates Harmony text + Undo/Redo (synced pair and isolated single side)
+    iLeft->setSyncPair(true);
+    iRight->setSyncPair(true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete synced Harmony internal parens"),
+                                             [&](Transaction&) {
+        score->deleteItem(iLeft);
+    });
+    EXPECT_EQ(hInt->harmonyName(), u"C7b9");
+    EXPECT_EQ(hInt->internalParentheses()->size(), 0u);
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_EQ(hInt->harmonyName(), u"C7(b9)");
+    ASSERT_EQ(hInt->internalParentheses()->size(), 2u);
+
+    score->undoRedo(/*undo*/ false, nullptr);
+    EXPECT_EQ(hInt->harmonyName(), u"C7b9");
+    score->undoRedo(/*undo*/ true, nullptr);
+    ASSERT_EQ(hInt->internalParentheses()->size(), 2u);
+
+    // Isolated single-side delete on C7(b9): removing '(' leaves trailing ')' which parses as outer right paren
+    Parenthesis* isoLeft = hInt->internalParentheses()->items()[0].paren;
+    score->select(isoLeft);
+    score->selection().setParenthesisIsolated(isoLeft, true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete isolated Harmony internal paren"),
+                                             [&](Transaction&) {
+        score->deleteItem(isoLeft);
+    });
+    EXPECT_EQ(hInt->harmonyName(), u"C7b9)");
+    EXPECT_TRUE(hInt->rightParen() && !hInt->leftParen());
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_EQ(hInt->harmonyName(), u"C7(b9)");
+    ASSERT_EQ(hInt->internalParentheses()->size(), 2u);
+
+    // Isolated single-side delete on C7(b9)/G: removing '(' keeps ')' as an unmatched internal paren
+    hInt->setHarmony(u"C7(b9)/G");
+    score->doLayout();
+    ASSERT_EQ(hInt->internalParentheses()->size(), 2u);
+    Parenthesis* isoMidLeft = hInt->internalParentheses()->items()[0].paren;
+    score->select(isoMidLeft);
+    score->selection().setParenthesisIsolated(isoMidLeft, true);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete isolated mid Harmony internal paren"),
+                                             [&](Transaction&) {
+        score->deleteItem(isoMidLeft);
+    });
+    EXPECT_EQ(hInt->harmonyName(), u"C7b9)/G");
+    ASSERT_EQ(hInt->internalParentheses()->size(), 1u);
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_EQ(hInt->harmonyName(), u"C7(b9)/G");
+    ASSERT_EQ(hInt->internalParentheses()->size(), 2u);
+}
+
+TEST_F(Engraving_ParenthesesTests, fretDiagramParenthesesLayoutAndFBoxSupport)
+{
+    // T2.3: FretDiagram full bounds (markers, fretOffset, fingerings), tightened top without markers,
+    // excludes embedded Harmony, independent non-overlapping parens on both, ignores SMuFL, FBox layout.
+    std::unique_ptr<MasterScore> scoreGuard(loadScore(u"single_staff.mscx"));
+    MasterScore* score = scoreGuard.get();
+    ASSERT_TRUE(score);
+
+    Segment* seg = score->firstMeasure()->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    ASSERT_TRUE(seg);
+
+    FretDiagram* fd = Factory::createFretDiagram(seg);
+    fd->setTrack(0);
+    fd->setDot(1, 2);
+    fd->setDot(2, 3);
+    fd->setDot(3, 1);
+    fd->setMarker(0, FretMarkerType::CROSS);
+    fd->setMarker(5, FretMarkerType::CIRCLE);
+    fd->setFretOffset(3);
+    fd->setShowFingering(true);
+    fd->setFingering({ 0, 2, 3, 1, 0, 0 });
+    fd->setHarmony(u"C7");
+    seg->add(fd);
+    ASSERT_TRUE(fd->harmony());
+
+    // Style check: FretDiagram ignores Sid::harmonyParenUseSmuflSym and follows Sid::parenthesisStyleChordSymbolsAndFretboards
+    score->style().set(Sid::harmonyParenUseSmuflSym, true);
+    score->style().set(Sid::parenthesisStyleChordSymbolsAndFretboards, ParenthesisStyle::BRACKET);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize FretDiagram and Harmony"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { fd });
+        EditParentheses::addParenthesesToItems(tx, { fd->harmony() });
+    });
+    score->doLayout();
+
+    Parenthesis* fdL = fd->leftParen();
+    Parenthesis* fdR = fd->rightParen();
+    Parenthesis* hL = fd->harmony()->leftParen();
+    Parenthesis* hR = fd->harmony()->rightParen();
+    ASSERT_TRUE(fdL && fdR && hL && hR);
+
+    EXPECT_FALSE(fdL->supportsSmuflSymbol());
+    EXPECT_EQ(fdL->ldata()->symId(), SymId::noSym);
+    EXPECT_EQ(fdL->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(fdL->shape().elements().size(), 3u);
+
+    // Parens enclose markers, fretOffset and fingerings below, while excluding embedded Harmony above
+    const RectF fdLPage = fdL->ldata()->bbox().translated(fdL->pagePos());
+    const RectF fdRPage = fdR->ldata()->bbox().translated(fdR->pagePos());
+    const RectF fdPage = fd->ldata()->bbox().translated(fd->pagePos());
+    const RectF hPage = fd->harmony()->ldata()->bbox().translated(fd->harmony()->pagePos());
+    const RectF hLPage = hL->ldata()->bbox().translated(hL->pagePos());
+    const RectF hRPage = hR->ldata()->bbox().translated(hR->pagePos());
+
+    // Horizontal: diagram parens sit outside the diagram grid/fretOffset and expand FretDiagram's combined bbox
+    EXPECT_NEAR(fdLPage.left(), fdPage.left(), 1e-4);
+    EXPECT_NEAR(fdRPage.right(), fdPage.right(), 1e-4);
+    EXPECT_LT(fdLPage.right(), fd->pagePos().x());
+    EXPECT_GT(fdRPage.left(), fd->pagePos().x() + fd->mainWidth() - 0.1 * fd->spatium());
+    // Vertical: diagram parens extend down to include fingering numbers, but stop below embedded Harmony
+    EXPECT_GE(fdLPage.bottom(), fdPage.bottom() - 0.15 * fd->spatium());
+    for (const FretDiagram::FingeringItem& fi : fd->ldata()->fingeringItems) {
+        EXPECT_GE(fdLPage.bottom(), fd->pagePos().y() + fi.pos.y() - 0.1 * fd->spatium());
+    }
+    EXPECT_GT(fdLPage.top(), hPage.bottom() - 0.05 * fd->spatium());
+    // Embedded Harmony parens do not overlap FretDiagram parens
+    EXPECT_FALSE(fdLPage.intersects(hLPage));
+    EXPECT_FALSE(fdRPage.intersects(hRPage));
+
+    // Removing X/O markers tightens top of FretDiagram parentheses downward toward the nut
+    const double topWithMarkers = fdL->ldata()->startY();
+    fd->setMarker(0, FretMarkerType::NONE);
+    fd->setMarker(5, FretMarkerType::NONE);
+    score->doLayout();
+    const double topWithoutMarkers = fdL->ldata()->startY();
+    EXPECT_GT(topWithoutMarkers, topWithMarkers);
+
+    // FBox support: parenthesized FretDiagram + embedded Harmony lays out cleanly inside FBox
+    MeasureBase* insertedBox = score->insertBox(ElementType::FBOX, score->firstMeasure());
+    score->doLayout();
+    ASSERT_TRUE(insertedBox && insertedBox->isFBox());
+    FBox* fbox = toFBox(insertedBox);
+    ASSERT_FALSE(fbox->el().empty());
+    FretDiagram* boxFd = toFretDiagram(fbox->el().front());
+    ASSERT_TRUE(boxFd);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize FBox FretDiagram"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { boxFd });
+        if (boxFd->harmony()) {
+            EditParentheses::addParenthesesToItems(tx, { boxFd->harmony() });
+        }
+    });
+    score->doLayout();
+    ASSERT_TRUE(boxFd->leftParen() && boxFd->rightParen());
+    EXPECT_TRUE(boxFd->leftParen()->ldata()->bbox().isValid());
+    EXPECT_TRUE(boxFd->rightParen()->ldata()->bbox().isValid());
+    EXPECT_GT(fbox->ldata()->bbox().height(), 0.0);
+}
+
+TEST_F(Engraving_ParenthesesTests, ornamentFermataAndBreathParenthesesLayoutAndTrillRejection)
+{
+    // T2.4: Ornament composite parens + independent child Accidental parens + Trill rejection;
+    // Fermata over chord & barline (Autoplace + staffSkyline); Breath & Caesura spacing.
+    std::unique_ptr<MasterScore> scoreGuard(loadScore(u"single_staff.mscx"));
+    MasterScore* score = scoreGuard.get();
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    Chord* ch1 = findChordInMeasure(m1, Fraction(0, 1), 0);
+    Chord* ch2 = findChordInMeasure(m2, m2->tick(), 0);
+    ASSERT_TRUE(ch1 && ch2);
+
+    // 1) Ornament (Turn) with accidentals above/below: outer composite parens + independent child Accidental parens
+    Ornament* orn = Factory::createOrnament(ch1);
+    orn->setSymId(SymId::ornamentTurn);
+    orn->setShowAccidental(OrnamentShowAccidental::ALWAYS);
+    orn->setTrack(ch1->track());
+    ch1->add(orn);
+    score->doLayout();
+
+    Accidental* ornAcc = orn->accidentalAbove();
+    ASSERT_TRUE(ornAcc);
+
+    // Simultaneous selection of Ornament + its child Accidental works cleanly
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize Ornament and child Accidental"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { orn, ornAcc });
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* ornGrp = orn->elementParenthesisGroup();
+    ASSERT_TRUE(ornGrp && ornGrp->leftParen() && ornGrp->rightParen());
+    ASSERT_TRUE(ornAcc->leftParen() && ornAcc->rightParen());
+    EXPECT_FALSE(ornAcc->elementParenthesisGroup());
+
+    const RectF ornLPage = ornGrp->leftParen()->ldata()->bbox().translated(ornGrp->leftParen()->pagePos());
+    const RectF ornRPage = ornGrp->rightParen()->ldata()->bbox().translated(ornGrp->rightParen()->pagePos());
+    const RectF accLPage = ornAcc->leftParen()->ldata()->bbox().translated(ornAcc->leftParen()->pagePos());
+    const RectF accRPage = ornAcc->rightParen()->ldata()->bbox().translated(ornAcc->rightParen()->pagePos());
+    const RectF accPage = ornAcc->ldata()->bbox().translated(ornAcc->pagePos());
+    const RectF ornSymCenter = orn->ldata()->bbox().translated(orn->pagePos());
+
+    // Child accidental + its parens remain enclosed inside outer Ornament paren pair without overlap
+    EXPECT_LE(ornLPage.right(), accLPage.left() + 0.05);
+    EXPECT_GE(ornRPage.left(), accRPage.right() - 0.05);
+    EXPECT_LE(ornLPage.top(), accLPage.top() + 0.1 * orn->spatium());
+    EXPECT_FALSE(ornLPage.intersects(accLPage));
+    EXPECT_FALSE(ornRPage.intersects(accRPage));
+    // Child accidental with parens stays horizontally centered over the ornament
+    EXPECT_NEAR(accPage.center().x(), ornSymCenter.center().x(), 0.25 * orn->spatium());
+
+    // Trill spanner, TrillSegment and Trill::ornament() must be rejected by canHaveParentheses
+    Trill* trill = Factory::createTrill(score->dummy());
+    trill->setTrack(0);
+    trill->setTick(m1->tick());
+    trill->setTick2(m2->tick());
+    score->addElement(trill);
+    score->doLayout();
+    EXPECT_FALSE(EditParentheses::canHaveParentheses(trill));
+    if (!trill->spannerSegments().empty()) {
+        EXPECT_FALSE(EditParentheses::canHaveParentheses(trill->spannerSegments().front()));
+    }
+    if (trill->ornament()) {
+        EXPECT_FALSE(EditParentheses::canHaveParentheses(trill->ornament()));
+    }
+
+    // 2) Fermata over chord & over barline: parens move with Autoplace and contribute to staffSkyline
+    Segment* seg2 = ch2->segment();
+    Fermata* fermChord = Factory::createFermata(seg2);
+    fermChord->setSymId(SymId::fermataAbove);
+    fermChord->setTrack(0);
+    seg2->add(fermChord);
+
+    Segment* endBlSeg = m1->findSegmentR(SegmentType::EndBarLine, m1->ticks());
+    ASSERT_TRUE(endBlSeg);
+    Fermata* fermBar = Factory::createFermata(endBlSeg);
+    fermBar->setSymId(SymId::fermataAbove);
+    fermBar->setTrack(0);
+    endBlSeg->add(fermBar);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize Fermatas"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { fermChord, fermBar });
+    });
+    score->doLayout();
+
+    ASSERT_TRUE(fermChord->leftParen() && fermChord->rightParen());
+    ASSERT_TRUE(fermBar->leftParen() && fermBar->rightParen());
+    const double fermLeftBefore = fermChord->leftParen()->pagePos().y();
+    const double fermRelYBefore = fermChord->leftParen()->pagePos().y() - fermChord->pagePos().y();
+
+    // Verify Fermata shape includes its parentheses
+    const RectF fermShapeBbox = fermChord->shape().bbox();
+    EXPECT_LE(fermShapeBbox.left(), fermChord->leftParen()->ldata()->bbox().translated(fermChord->leftParen()->pos()).left() + 0.05);
+    EXPECT_GE(fermShapeBbox.right(), fermChord->rightParen()->ldata()->bbox().translated(fermChord->rightParen()->pos()).right() - 0.05);
+
+    // Raise chord pitch high so Autoplace shifts Fermata upward -> parentheses shift together
+    ch2->notes().front()->setPitch(84);
+    ch2->notes().front()->setTpcFromPitch();
+    score->doLayout();
+    EXPECT_LT(fermChord->leftParen()->pagePos().y(), fermLeftBefore);
+    EXPECT_NEAR(fermChord->leftParen()->pagePos().y() - fermChord->pagePos().y(), fermRelYBefore, 1e-4);
+
+    // 3) Breath (breathMarkComma and caesura): parens included in shape and spaced collision-free before following barline/chord
+    Segment* breathSeg1 = m1->getSegment(SegmentType::Breath, ch1->tick() + ch1->actualTicks());
+    Breath* breathComma = Factory::createBreath(breathSeg1);
+    breathComma->setSymId(SymId::breathMarkComma);
+    breathComma->setTrack(0);
+    breathSeg1->add(breathComma);
+
+    Segment* breathSeg2 = m2->getSegment(SegmentType::Breath, ch2->tick() + ch2->actualTicks());
+    Breath* breathCaesura = Factory::createBreath(breathSeg2);
+    breathCaesura->setSymId(SymId::caesura);
+    breathCaesura->setTrack(0);
+    breathSeg2->add(breathCaesura);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize Breaths"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { breathComma, breathCaesura });
+    });
+    score->doLayout();
+
+    for (Breath* br : { breathComma, breathCaesura }) {
+        ASSERT_TRUE(br->leftParen() && br->rightParen());
+        const RectF brShape = br->shape().bbox();
+        const RectF lLocal = br->leftParen()->ldata()->bbox().translated(br->leftParen()->pos());
+        const RectF rLocal = br->rightParen()->ldata()->bbox().translated(br->rightParen()->pos());
+        EXPECT_LE(brShape.left(), lLocal.left() + 0.05);
+        EXPECT_GE(brShape.right(), rLocal.right() - 0.05);
+        // Right paren aligns with Breath's right edge (posX = -bbox().right()) and does not collide with following segment
+        if (Segment* nextSeg = br->segment()->next()) {
+            if (EngravingItem* nextEl = nextSeg->element(0)) {
+                const RectF rPage = br->rightParen()->ldata()->bbox().translated(br->rightParen()->pagePos());
+                const RectF nextPage = nextEl->ldata()->bbox().translated(nextEl->pagePos());
+                EXPECT_LE(rPage.right(), nextPage.left() + 0.05);
+            }
+        }
+    }
 }
