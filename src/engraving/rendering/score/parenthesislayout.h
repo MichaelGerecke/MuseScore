@@ -47,6 +47,9 @@ public:
     static void createSmuflShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
 private:
     static void layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void applyVerticalExtensions(const Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static bool hasLocalGeometryOverride(const Parenthesis* item);
+    static void finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void populateStyleLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, double mag, double intrinsicMag);
     static void createBracketPathAndShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void layoutParentheses(Parenthesis* leftParen, Parenthesis* rightParen, Shape& dummyItemShape, bool itemAddToSkyline,

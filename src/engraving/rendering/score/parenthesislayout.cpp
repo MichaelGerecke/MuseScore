@@ -277,6 +277,10 @@ void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* r
                                           const LayoutContext& ctx)
 {
     UNUSED(ctx);
+    if (!leftParen && !rightParen) {
+        return;
+    }
+
     if (!leftParen || !rightParen) {
         // 1 parenthesis
         Parenthesis* paren = leftParen ? leftParen : rightParen;
@@ -661,8 +665,7 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
         break;
     case ElementType::PARENTHESIS: {
         // Scale minimum pair distance with height so narrow symbols avoid a fixed 1sp gap
-        const bool samePair = (group && (other == group->leftParen() || other == group->rightParen()))
-                              || (owner && !group && (other == owner->leftParen() || other == owner->rightParen()));
+        const bool samePair = paren && (other == paren || other == paren->matchingParenthesis());
         const bool scaleWithHeight = group != nullptr
                                      || (owner && !owner->isChord() && !owner->isClef() && !owner->isKeySig() && !owner->isTimeSig());
         const Parenthesis* otherParen = toParenthesis(other);
@@ -857,11 +860,14 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
     // TODO: create generic way of matching height & startY between parentheses on different items
     case ElementType::CLEF:
         setClefValues(item, ldata);
+        finalizeMeasureParenthesisValues(item, ldata);
         break;
     case ElementType::TIMESIG:
         setTimeSigValues(item, ldata, ctx);
+        finalizeMeasureParenthesisValues(item, ldata);
         break;
     case ElementType::KEYSIG:
+        finalizeMeasureParenthesisValues(item, ldata);
         break;
     case ElementType::HARMONY:
         setHarmonyValues(item, ldata, ctx);
@@ -939,10 +945,16 @@ void ParenthesisLayout::setChordValues(Parenthesis* item, Parenthesis::LayoutDat
         ldata->startY = notesShape.top() - 0.25 * item->spatium() * ldata->intrinsicMag();
         ldata->height = notesShape.bbox().height() + 0.5 * item->spatium() * ldata->intrinsicMag();
     }
-    ldata->baseHeight = ldata->height();
-    const double exponent = isTab ? 0.36 : 0.33;
-    ldata->midPointThickness.set_value(computeMidPointThickness(item, ldata->height, ldata->intrinsicMag(), exponent));
-    ldata->endPointThickness.set_value(0.05);
+
+    applyVerticalExtensions(item, ldata);
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasLocalGeometryOverride(item)) {
+        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
+    } else {
+        const double exponent = isTab ? 0.36 : 0.33;
+        ldata->midPointThickness.set_value(computeMidPointThickness(item, ldata->height, ldata->intrinsicMag(), exponent));
+        ldata->endPointThickness.set_value(0.05);
+    }
 }
 
 void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
@@ -974,28 +986,44 @@ void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutD
     double top = topCapHeight - extension;
     double height = bottom - top;
 
-    if (item->parenthesisStyle() == ParenthesisStyle::PARENTHESIS && ctx.conf().styleB(Sid::harmonyParenUseSmuflSym)) {
+    ldata->setMag(parent->mag());
+    ldata->intrinsicMag = 1.0;
+    ldata->startY = top;
+    ldata->height = height;
+    applyVerticalExtensions(item, ldata);
+
+    const bool hasVerticalExtension = !muse::RealIsNull(item->topExtension().val())
+                                      || !muse::RealIsNull(item->bottomExtension().val());
+    const bool hasCustomGeometry = hasLocalGeometryOverride(item);
+    const bool useSmuflStyle = ctx.conf().styleB(Sid::harmonyParenUseSmuflSym);
+
+    if (item->parenthesisStyle() == ParenthesisStyle::PARENTHESIS && useSmuflStyle
+        && !hasVerticalExtension && !hasCustomGeometry) {
         ldata->symId = item->direction() == DirectionH::LEFT ? SymId::csymParensLeftTall : SymId::csymParensRightTall;
         double symHeight = item->symHeight(ldata->symId);
-        ldata->symScale = height / symHeight;
+        ldata->symScale = ldata->height / symHeight;
 
         return;
     }
 
-    double rootCapHeight = rootTextSeg ? rootTextSeg->capHeight() : defaultCapHeight;
-    double scale = (height - 2 * extension) / rootCapHeight;
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasCustomGeometry || useSmuflStyle) {
+        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
+    } else {
+        double rootCapHeight = rootTextSeg ? rootTextSeg->capHeight() : defaultCapHeight;
+        double scale = 1.0;
+        if (rootCapHeight > 0.0) {
+            const double innerHeight = std::max(ldata->height - 2 * extension, 0.01 * spatium);
+            scale = std::max(innerHeight / rootCapHeight, 0.01);
+        }
 
-    ldata->setMag(parent->mag());
-    ldata->startY = top;
-    ldata->height = height;
-    ldata->baseHeight = height;
-    static constexpr double HEIGHT_TO_WIDTH_RATIO = 20;
-    ldata->midPointThickness.set_value(ldata->height / HEIGHT_TO_WIDTH_RATIO * ldata->mag() * 1 / std::sqrt(scale));
-    ldata->endPointThickness.set_value(endPointThickness);
+        static constexpr double HEIGHT_TO_WIDTH_RATIO = 20;
+        ldata->midPointThickness.set_value(ldata->height / HEIGHT_TO_WIDTH_RATIO * ldata->mag() * 1 / std::sqrt(scale));
+        ldata->endPointThickness.set_value(endPointThickness);
 
-    double shoulder = 0.2 * ldata->height * std::pow(ldata->mag(), 0.1) * 1 / std::sqrt(scale);
-    ldata->shoulderWidth = std::max(shoulder, 0.25 * spatium * ldata->intrinsicMag());
-    ldata->hasShoulderWidth = true;
+        double shoulder = 0.2 * ldata->height * std::pow(ldata->mag(), 0.1) * 1 / std::sqrt(scale);
+        ldata->shoulderWidth = std::max(shoulder, 0.25 * spatium * ldata->intrinsicMag());
+        ldata->hasShoulderWidth = true;
+    }
 
     const double PADDING = spatium * 0.2;
     ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + PADDING : bbox.left() - PADDING);
@@ -1076,12 +1104,39 @@ void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis:
         bottom = centerY + 0.5 * minHeight;
     }
 
-    ldata->baseHeight = bottom - top;
+    ldata->startY = top;
+    ldata->height = bottom - top;
+    applyVerticalExtensions(item, ldata);
+    populateStyleLayoutValues(item, ldata, mag, intrinsicMag);
 
-    top -= item->topExtension().val() * spatium * intrinsicMag;
-    bottom += item->bottomExtension().val() * spatium * intrinsicMag;
+    const double padding = ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * spatium * intrinsicMag;
+    ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + padding : bbox.left() - padding);
+}
 
-    const double minClampedHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * spatium * intrinsicMag;
+void ParenthesisLayout::applyVerticalExtensions(const Parenthesis* item, Parenthesis::LayoutData* ldata)
+{
+    if (!item || !ldata) {
+        return;
+    }
+
+    const double baseHeight = ldata->height;
+    ldata->baseHeight = baseHeight;
+
+    const double scale = item->spatium() * ldata->intrinsicMag();
+    if (!std::isfinite(scale) || scale <= 0.0 || !std::isfinite(ldata->startY) || !std::isfinite(baseHeight) || baseHeight <= 0.0) {
+        return;
+    }
+
+    const double topExt = item->topExtension().val() * scale;
+    const double bottomExt = item->bottomExtension().val() * scale;
+    const double minClampedHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * scale;
+    if (muse::RealIsNull(topExt) && muse::RealIsNull(bottomExt) && baseHeight >= minClampedHeight) {
+        return;
+    }
+
+    double top = ldata->startY - topExt;
+    double bottom = ldata->startY + baseHeight + bottomExt;
+
     if (bottom - top < minClampedHeight) {
         const double centerY = 0.5 * (top + bottom);
         top = centerY - 0.5 * minClampedHeight;
@@ -1090,10 +1145,44 @@ void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis:
 
     ldata->startY = top;
     ldata->height = bottom - top;
-    populateStyleLayoutValues(item, ldata, mag, intrinsicMag);
+}
 
-    const double padding = ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * spatium * intrinsicMag;
-    ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + padding : bbox.left() - padding);
+bool ParenthesisLayout::hasLocalGeometryOverride(const Parenthesis* item)
+{
+    if (!item || !item->score()) {
+        return false;
+    }
+
+    const MStyle& style = item->style();
+    auto isOverridden = [item, &style](Pid pid, Sid sid) -> bool {
+        return item->propertyFlags(pid) == PropertyFlags::UNSTYLED
+               || !style.isDefault(sid)
+               || item->getProperty(pid) != style.styleV(sid);
+    };
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        return isOverridden(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, Sid::parenthesisBracketLineWidth)
+               || isOverridden(Pid::PARENTHESIS_BRACKET_HOOK_LEN, Sid::parenthesisBracketHookLen);
+    }
+
+    return isOverridden(Pid::PARENTHESIS_MID_WIDTH, Sid::parenthesisMidWidth)
+           || isOverridden(Pid::PARENTHESIS_END_WIDTH, Sid::parenthesisEndWidth)
+           || isOverridden(Pid::PARENTHESIS_CURVATURE, Sid::parenthesisCurvature);
+}
+
+void ParenthesisLayout::finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
+{
+    ldata->intrinsicMag = 1.0;
+    applyVerticalExtensions(item, ldata);
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasLocalGeometryOverride(item)) {
+        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
+    } else {
+        ldata->endPointThickness.set_value(Parenthesis::PARENTHESIS_END_WIDTH);
+        if (!muse::RealIsEqual(ldata->height, ldata->baseHeight)) {
+            ldata->midPointThickness.set_value(ldata->height / 60.0 * ldata->mag());
+        }
+    }
 }
 
 void ParenthesisLayout::populateStyleLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, double mag, double intrinsicMag)

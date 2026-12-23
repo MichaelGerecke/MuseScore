@@ -22,10 +22,21 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "engraving/dom/chord.h"
+#include "engraving/dom/clef.h"
+#include "engraving/dom/factory.h"
+#include "engraving/dom/harmony.h"
+#include "engraving/dom/keysig.h"
+#include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/parenthesis.h"
+#include "engraving/dom/segment.h"
+#include "engraving/dom/sig.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/timesig.h"
 
 #include "engraving/editing/editparentheses.h"
 #include "engraving/editing/transaction/transaction.h"
@@ -358,4 +369,244 @@ TEST_F(Engraving_ParenthesesTests, breakParenGroupLinkedStaff)
     checkChordHasParens(chordTab, 1);
     checkAllNotesHaveParenInfo(chordStd->notes());
     checkAllNotesHaveParenInfo(chordTab->notes());
+}
+
+TEST_F(Engraving_ParenthesesTests, chordParenthesisExtensionsStyleAndOverrides)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* chord = findChordInMeasure(m1, Fraction(0, 1), 0);
+    ASSERT_TRUE(chord && !chord->notes().empty());
+    toggleSingleNoteParen(score, chord->notes().front());
+    score->doLayout();
+
+    const NoteParenthesisInfo* info = chord->notes().front()->parenthesisInfo();
+    ASSERT_TRUE(info && info->leftParen() && info->rightParen());
+    Parenthesis* left = info->leftParen();
+    Parenthesis* right = info->rightParen();
+    const double scale = left->spatium() * left->ldata()->intrinsicMag();
+    const double baseStartY = left->ldata()->startY();
+    const double baseHeight = left->ldata()->height();
+
+    EXPECT_NEAR(left->ldata()->baseHeight(), baseHeight, 1e-6);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.05, 1e-6);
+    EXPECT_FALSE(left->ldata()->hasShoulderWidth);
+    EXPECT_GT(left->minTopExtension().val(), -99.0);
+
+    // Independent vertical extensions + symmetric clamping
+    left->setTopExtension(0.5_sp);
+    left->setBottomExtension(0.25_sp);
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->baseHeight(), baseHeight, 1e-6);
+    EXPECT_NEAR(left->ldata()->startY(), baseStartY - 0.5 * scale, 1e-5);
+    EXPECT_NEAR(left->ldata()->height(), baseHeight + 0.75 * scale, 1e-5);
+
+    left->setTopExtension(-5.0_sp);
+    left->setBottomExtension(-5.0_sp);
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->height(), Parenthesis::MIN_CLAMPED_HEIGHT.val() * scale, 1e-5);
+    EXPECT_NEAR(left->ldata()->baseHeight(), baseHeight, 1e-6);
+
+    // Local round geometry override activates populateStyleLayoutValues
+    left->setTopExtension(0.0_sp);
+    left->setBottomExtension(0.0_sp);
+    left->setProperty(Pid::PARENTHESIS_END_WIDTH, 0.09_sp);
+    left->setPropertyFlags(Pid::PARENTHESIS_END_WIDTH, PropertyFlags::UNSTYLED);
+    score->doLayout();
+    EXPECT_TRUE(left->ldata()->hasShoulderWidth);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.09, 1e-6);
+
+    // Score-level curvature override also activates populateStyleLayoutValues on styled partner
+    score->style().set(Sid::parenthesisCurvature, 0.35);
+    score->styleChanged();
+    score->doLayout();
+    EXPECT_TRUE(right->ldata()->hasShoulderWidth);
+
+    // Bracket style: sharp 3-rect shape + compact hook pair separation (not 1sp)
+    left->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    right->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    left->setBracketHookLen(1.2_sp);
+    right->setBracketHookLen(1.2_sp);
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.0, 1e-6);
+    EXPECT_EQ(left->shape().elements().size(), 3u);
+    const double expectedPairPad = std::max(0.2 * left->spatium(),
+                                            score->style().styleS(Sid::parenthesisInternalPadding).val() * left->spatium())
+                                   * ((left->mag() + right->mag()) * 0.5);
+    EXPECT_NEAR(right->pos().x() - left->pos().x(), expectedPairPad, 1e-3);
+
+    delete score;
+}
+
+TEST_F(Engraving_ParenthesesTests, harmonyParenthesisExtensionsSmuflFallbackAndBrackets)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Segment* seg = score->firstMeasure()->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    ASSERT_TRUE(seg);
+    Harmony* harmony = Factory::createHarmony(seg);
+    harmony->setTrack(0);
+    harmony->setHarmony(u"Cmaj7");
+    seg->add(harmony);
+    harmony->setParenthesesMode(ParenthesesMode::BOTH, false, false);
+    score->doLayout();
+
+    Parenthesis* left = harmony->leftParen();
+    Parenthesis* right = harmony->rightParen();
+    ASSERT_TRUE(left && right);
+
+    const double sp = left->spatium();
+    const double baseHeight = left->ldata()->height();
+    EXPECT_GT(baseHeight, 0.0);
+    EXPECT_NEAR(left->ldata()->baseHeight(), baseHeight, 1e-6);
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.03, 1e-6);
+
+    // Extreme negative extension clamps cleanly without NaN
+    left->setTopExtension(-5.0_sp);
+    left->setBottomExtension(-5.0_sp);
+    score->doLayout();
+    EXPECT_TRUE(std::isfinite(left->ldata()->midPointThickness()));
+    EXPECT_NEAR(left->ldata()->height(), Parenthesis::MIN_CLAMPED_HEIGHT.val() * sp, 1e-5);
+
+    // SMuFL mode: only active for default PARENTHESIS with zero extensions and no overrides
+    left->setTopExtension(0.0_sp);
+    left->setBottomExtension(0.0_sp);
+    score->style().set(Sid::harmonyParenUseSmuflSym, true);
+    score->doLayout();
+    EXPECT_NE(left->ldata()->symId(), SymId::noSym);
+    EXPECT_GT(left->ldata()->baseHeight(), 0.0);
+    EXPECT_GT(left->minTopExtension().val(), -99.0);
+
+    // Vertical extension bypasses SMuFL and falls back to vector layout
+    left->setTopExtension(0.4_sp);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_TRUE(left->ldata()->hasShoulderWidth);
+
+    // Local geometry override bypasses SMuFL even at zero extension
+    left->setTopExtension(0.0_sp);
+    left->setProperty(Pid::PARENTHESIS_END_WIDTH, 0.08_sp);
+    left->setPropertyFlags(Pid::PARENTHESIS_END_WIDTH, PropertyFlags::UNSTYLED);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.08, 1e-6);
+
+    // Bracket style bypasses SMuFL and uses 3-rect bracket shape
+    left->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    right->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.0, 1e-6);
+    EXPECT_EQ(left->shape().elements().size(), 3u);
+
+    delete score;
+}
+
+TEST_F(Engraving_ParenthesesTests, courtesySignatureParenthesesExtensionsAndBrackets)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    m1->setRepeatStart(true);
+    m2->setRepeatEnd(true);
+    score->invalidateRepeatList();
+
+    // Add KeySig change in m2 so repeat-end courtesy KeySig gets a paired left/right parenthesis
+    Segment* ksSeg = m2->getSegment(SegmentType::KeySig, m2->tick());
+    KeySig* ks = Factory::createKeySig(ksSeg);
+    ks->setKey(Key::G);
+    ks->setTrack(0);
+    ksSeg->add(ks);
+    score->staff(0)->setKey(m2->tick(), ks->keySigEvent());
+
+    score->style().set(Sid::showCourtesiesRepeats, true);
+    score->style().set(Sid::useParensRepeatCourtesies, true);
+    score->doLayout();
+
+    Segment* ksAnnounce = m2->findSegmentR(SegmentType::KeySigRepeatAnnounce, m2->ticks());
+    ASSERT_TRUE(ksAnnounce && ksAnnounce->element(0));
+    KeySig* courtesyKs = toKeySig(ksAnnounce->element(0));
+    Parenthesis* left = courtesyKs->leftParen();
+    Parenthesis* right = courtesyKs->rightParen();
+    ASSERT_TRUE(left && right);
+
+    const double sp = left->spatium();
+    const double baseStartY = left->ldata()->startY();
+    const double baseHeight = left->ldata()->height();
+    EXPECT_GT(baseHeight, 0.0);
+    EXPECT_NEAR(left->ldata()->baseHeight(), baseHeight, 1e-6);
+    EXPECT_GT(left->minTopExtension().val(), -99.0);
+    EXPECT_GT(left->minBottomExtension().val(), -99.0);
+
+    // Vertical extensions + symmetric clamping across MeasureLayout -> ParenthesisLayout
+    left->setTopExtension(0.5_sp);
+    left->setBottomExtension(0.25_sp);
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->baseHeight(), baseHeight, 1e-6);
+    EXPECT_NEAR(left->ldata()->startY(), baseStartY - 0.5 * sp, 1e-5);
+    EXPECT_NEAR(left->ldata()->height(), baseHeight + 0.75 * sp, 1e-5);
+
+    left->setTopExtension(-10.0_sp);
+    left->setBottomExtension(-10.0_sp);
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->height(), Parenthesis::MIN_CLAMPED_HEIGHT.val() * sp, 1e-5);
+
+    // Score-level BRACKET style for clefs/signatures
+    left->setTopExtension(0.0_sp);
+    left->setBottomExtension(0.0_sp);
+    score->style().set(Sid::parenthesisStyleClefsSignaturesAndBarlines, ParenthesisStyle::BRACKET);
+    score->styleChanged();
+    score->doLayout();
+    EXPECT_EQ(left->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.0, 1e-6);
+    EXPECT_EQ(left->shape().elements().size(), 3u);
+    EXPECT_LT(left->pos().x(), right->pos().x());
+
+    // Switching back to default PARENTHESIS cleanly restores PARENTHESIS_END_WIDTH
+    score->style().set(Sid::parenthesisStyleClefsSignaturesAndBarlines, ParenthesisStyle::PARENTHESIS);
+    score->styleChanged();
+    score->doLayout();
+    EXPECT_NEAR(left->ldata()->endPointThickness(), Parenthesis::PARENTHESIS_END_WIDTH, 1e-6);
+
+    // Also verify split courtesy Clef (leftParen) + TimeSig (rightParen) with BRACKET + extensions
+    Segment* clefSeg = m2->getSegment(SegmentType::Clef, m2->tick());
+    Clef* clef = Factory::createClef(clefSeg);
+    clef->setClefType(ClefType::F);
+    clef->setTrack(0);
+    clefSeg->add(clef);
+    score->staff(0)->setClef(clef);
+
+    Segment* tsSeg = m2->getSegment(SegmentType::TimeSig, m2->tick());
+    TimeSig* ts = Factory::createTimeSig(tsSeg);
+    ts->setSig(Fraction(3, 4));
+    ts->setTrack(0);
+    tsSeg->add(ts);
+    score->sigmap()->add(m2->tick().ticks(), SigEvent(Fraction(3, 4)));
+
+    score->style().set(Sid::parenthesisStyleClefsSignaturesAndBarlines, ParenthesisStyle::BRACKET);
+    score->styleChanged();
+    score->doLayout();
+
+    Segment* clefAnnounce = m2->findSegmentR(SegmentType::ClefRepeatAnnounce, m2->ticks());
+    Segment* tsAnnounce = m2->findSegmentR(SegmentType::TimeSigRepeatAnnounce, m2->ticks());
+    ASSERT_TRUE(clefAnnounce && clefAnnounce->element(0));
+    ASSERT_TRUE(tsAnnounce && tsAnnounce->element(0));
+    Parenthesis* clefLeft = clefAnnounce->element(0)->leftParen();
+    Parenthesis* tsRight = tsAnnounce->element(0)->rightParen();
+    ASSERT_TRUE(clefLeft && !clefAnnounce->element(0)->rightParen());
+    ASSERT_TRUE(tsRight && !tsAnnounce->element(0)->leftParen());
+    EXPECT_EQ(clefLeft->shape().elements().size(), 3u);
+    EXPECT_EQ(tsRight->shape().elements().size(), 3u);
+    EXPECT_GT(clefLeft->ldata()->baseHeight(), 0.0);
+    EXPECT_GT(tsRight->ldata()->baseHeight(), 0.0);
+
+    delete score;
 }
