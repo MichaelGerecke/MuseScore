@@ -23,6 +23,9 @@
 #include "parenthesislayout.h"
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <optional>
 
 #include "dom/articulation.h"
 #include "dom/chord.h"
@@ -50,6 +53,15 @@ static PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem*
         pos += cur->pos();
     }
     return pos;
+}
+
+static std::optional<double> validMinHorizontalDistance(const Shape& f, const Shape& s, double spatium)
+{
+    const double dist = HorizontalSpacing::minHorizontalDistance(f, s, spatium);
+    if (!std::isfinite(dist) || dist <= -0.5 * DBL_MAX) {
+        return std::nullopt;
+    }
+    return dist;
 }
 
 void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx)
@@ -192,17 +204,21 @@ void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* r
         Parenthesis* paren = leftParen ? leftParen : rightParen;
         Parenthesis::LayoutData* ldata = paren->mutldata();
         const bool leftBracket = paren->direction() == DirectionH::LEFT;
-        double minDist = 0.0;
-        if (!leftBracket && itemAddToSkyline) {
-            // Space against existing item shape
-            minDist = HorizontalSpacing::minHorizontalDistance(dummyItemShape, paren->shape().translated(
-                                                                   ldata->pos()), paren->spatium());
-        } else if (itemAddToSkyline) {
-            // Space following item shape against this
-            minDist = -HorizontalSpacing::minHorizontalDistance(paren->shape().translated(
-                                                                    ldata->pos()), dummyItemShape, paren->spatium());
+        if (itemAddToSkyline) {
+            if (!leftBracket) {
+                // Space against existing item shape
+                if (const std::optional<double> minDist
+                        = validMinHorizontalDistance(dummyItemShape, paren->shape().translated(ldata->pos()), paren->spatium())) {
+                    ldata->moveX(*minDist);
+                }
+            } else {
+                // Space following item shape against this
+                if (const std::optional<double> minDist
+                        = validMinHorizontalDistance(paren->shape().translated(ldata->pos()), dummyItemShape, paren->spatium())) {
+                    ldata->moveX(-*minDist);
+                }
+            }
         }
-        paren->mutldata()->moveX(minDist);
 
         return;
     }
@@ -221,26 +237,35 @@ void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* r
     const double parentWidth = dummyItemShape.bbox().width();
     const double itemRightX = itemLeftX + parentWidth;
 
-    const double leftParenPadding = HorizontalSpacing::minHorizontalDistance(leftParen->shape().translated(leftLdata->pos()),
-                                                                             dummyItemShape, leftParen->spatium());
-    leftLdata->moveX(-leftParenPadding);
+    if (const std::optional<double> leftParenPadding
+            = validMinHorizontalDistance(leftParen->shape().translated(leftLdata->pos()), dummyItemShape, leftParen->spatium())) {
+        leftLdata->moveX(-*leftParenPadding);
+    }
 
     const Shape leftShape = leftParen->shape().translated(leftLdata->pos() + leftParen->staffOffset());
     const Shape rightShape = rightParen->shape().translated(rightLdata->pos());
-    const double rightAgainstItem = HorizontalSpacing::minHorizontalDistance(dummyItemShape, rightShape, rightParen->spatium());
-    const double rightAgainstLeft = HorizontalSpacing::minHorizontalDistance(leftShape, rightShape, rightParen->spatium());
-    const double rightParenPadding = std::max(rightAgainstItem, rightAgainstLeft);
+    const std::optional<double> rightAgainstItem = validMinHorizontalDistance(dummyItemShape, rightShape, rightParen->spatium());
+    const std::optional<double> rightAgainstLeft = validMinHorizontalDistance(leftShape, rightShape, rightParen->spatium());
+
+    const double baseRight = rightAgainstItem.value_or(0.0);
+    const double rightParenPadding = rightAgainstLeft.has_value()
+                                     ? std::max(baseRight, *rightAgainstLeft)
+                                     : baseRight;
     rightLdata->moveX(rightParenPadding);
 
     const bool hasBracket = leftParen->parenthesisStyle() == ParenthesisStyle::BRACKET
                             || rightParen->parenthesisStyle() == ParenthesisStyle::BRACKET;
     if (hasBracket) {
         // Split hook clearance evenly across both brackets to keep narrow symbol centered
-        if (rightAgainstLeft > rightAgainstItem) {
-            const double shift = 0.5 * (rightAgainstLeft - rightAgainstItem);
+        if (rightAgainstLeft.has_value() && *rightAgainstLeft > baseRight) {
+            const double shift = 0.5 * (*rightAgainstLeft - baseRight);
             leftLdata->moveX(-shift);
             rightLdata->moveX(-shift);
         }
+        return;
+    }
+
+    if (!rightAgainstLeft.has_value()) {
         return;
     }
 
@@ -431,17 +456,17 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
     const double height = ldata->height;
     const double xPos = ldata->pos().x();
     const double mag = ldata->mag();
-    const double endThickness = item->style().styleS(Sid::parenthesisEndWidth).val() * spatium * ldata->intrinsicMag();
-    const double midThicknessStyle = item->style().styleS(Sid::parenthesisMidWidth).val() * spatium * ldata->intrinsicMag();
-    const double styleMidLimit = 2.0 * std::max(0.0, midThicknessStyle - endThickness) / 1.5;
-    const double maxMidPointThickness = std::max(MAX_MID_THICKNESS.toAbsolute(spatium), styleMidLimit);
+    const double endThickness = std::max(0.0, item->endWidth().val()) * spatium * ldata->intrinsicMag();
+    const double localMidThickness = std::max(0.0, item->midWidth().val()) * spatium * ldata->intrinsicMag();
+    const double localMidLimit = 2.0 * std::max(0.0, localMidThickness - endThickness) / 1.5;
+    const double maxMidPointThickness = std::max(MAX_MID_THICKNESS.toAbsolute(spatium), localMidLimit);
     const double midPointThickness = std::min(ldata->midPointThickness.value(), maxMidPointThickness);
 
     const double heightInSpatium = height / spatium;
     const double shoulderYOffset = 0.2 * height;
 
-    if (std::isinf(height)) {
-        LOGE() << "Error: parenthesis height is infinite";
+    if (!std::isfinite(height) || height <= 0.0) {
+        LOGE() << "Error: parenthesis height is invalid";
         return;
     }
 
@@ -516,9 +541,9 @@ void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis
         return;
     }
 
-    const double lineWidth = std::clamp(item->style().styleS(Sid::parenthesisBracketLineWidth).val() * spatium * intrinsicMag,
+    const double lineWidth = std::clamp(item->bracketLineWidth().val() * spatium * intrinsicMag,
                                         0.0, 0.5 * height);
-    const double hookLen = std::max(item->style().styleS(Sid::parenthesisBracketHookLen).val() * spatium * intrinsicMag, lineWidth);
+    const double hookLen = std::max(item->bracketHookLen().val() * spatium * intrinsicMag, lineWidth);
     ldata->midPointThickness.set_value(lineWidth);
 
     if (muse::RealIsNull(lineWidth)) {
@@ -808,22 +833,34 @@ void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis:
         bottom = centerY + 0.5 * minHeight;
     }
 
+    top -= item->topExtension().val() * spatium * intrinsicMag;
+    bottom += item->bottomExtension().val() * spatium * intrinsicMag;
+
+    const double minClampedHeight = 0.25 * spatium * intrinsicMag;
+    if (bottom - top < minClampedHeight) {
+        const double centerY = 0.5 * (top + bottom);
+        top = centerY - 0.5 * minClampedHeight;
+        bottom = centerY + 0.5 * minClampedHeight;
+    }
+
     ldata->startY = top;
     ldata->height = bottom - top;
     if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
-        ldata->midPointThickness.set_value(ctx.conf().styleS(Sid::parenthesisBracketLineWidth).val() * spatium * intrinsicMag);
+        ldata->midPointThickness.set_value(std::max(0.0, item->bracketLineWidth().val()) * spatium * intrinsicMag);
         ldata->endPointThickness.set_value(0.0);
     } else {
         const double normalizedHeight = spatium > 0.0 ? std::max(ldata->height / spatium, 0.0) : 0.0;
         const double heightScale = std::min(std::pow(normalizedHeight, 0.33), 2.0);
-        const double endThickness = ctx.conf().styleS(Sid::parenthesisEndWidth).val() * spatium * intrinsicMag;
-        const double midThickness = ctx.conf().styleS(Sid::parenthesisMidWidth).val() * spatium * intrinsicMag;
+        const double endWidth = std::max(0.0, item->endWidth().val());
+        const double midWidth = std::max(0.0, item->midWidth().val());
+        const double endThickness = endWidth * spatium * intrinsicMag;
+        const double midThickness = midWidth * spatium * intrinsicMag;
         // Subtract stroke contribution and divide by 1.5 (cubic Bezier midpoint factor)
         const double baseMidPointThickness = std::max(0.0, midThickness - endThickness) / 1.5;
         ldata->midPointThickness.set_value(baseMidPointThickness * heightScale);
-        ldata->endPointThickness.set_value(ctx.conf().styleS(Sid::parenthesisEndWidth).val());
+        ldata->endPointThickness.set_value(endWidth);
 
-        const double curvature = std::max(ctx.conf().styleD(Sid::parenthesisCurvature), 0.01);
+        const double curvature = std::max(item->curvature(), 0.01);
         const double baseShoulder = curvature * std::pow(ldata->height, 0.95) * std::pow(mag, 0.1);
         const double minShoulder = (curvature / 0.20) * 0.25 * spatium * intrinsicMag;
         ldata->shoulderWidth = std::max(baseShoulder, minShoulder);
