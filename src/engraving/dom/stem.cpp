@@ -120,13 +120,11 @@ bool Stem::acceptDrop(EditData& data) const
     case ElementType::TREMOLO_SINGLECHORD:
         return item_cast<const TremoloSingleChord*>(e)->tremoloType() <= TremoloType::R256;
     default:
-        break;
+        return EngravingItem::acceptDrop(data);
     }
-
-    return false;
 }
 
-EngravingItem* Stem::drop(Transaction&, EditData& data)
+EngravingItem* Stem::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     Chord* ch  = chord();
@@ -137,10 +135,8 @@ EngravingItem* Stem::drop(Transaction&, EditData& data)
         undoAddElement(e);
         return e;
     default:
-        delete e;
-        break;
+        return EngravingItem::drop(tx, data);
     }
-    return 0;
 }
 
 PropertyValue Stem::getProperty(Pid propertyId) const

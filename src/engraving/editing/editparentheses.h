@@ -33,8 +33,8 @@ namespace mu::engraving {
 class Articulation;
 class Chord;
 class EngravingItem;
+class Measure;
 class Note;
-struct NoteParenthesisInfo;
 class Parenthesis;
 class ParenthesisGroup;
 class Score;
@@ -65,6 +65,9 @@ public:
         PropertyFlags bracketLineWidthFlags = PropertyFlags::STYLED;
         Spatium bracketHookLen = 0.35_sp;
         PropertyFlags bracketHookLenFlags = PropertyFlags::STYLED;
+        DirectionV bracketHookPos = DirectionV::AUTO;
+        bool useSmuflSymbol = false;
+        PropertyFlags useSmuflSymbolFlags = PropertyFlags::STYLED;
         bool syncPair = true;
 
         static ParenthesisState capture(const Parenthesis* paren);
@@ -79,7 +82,6 @@ public:
         ParenthesisState right;
 
         static ParenthesisPairState capture(const ParenthesisGroup* group);
-        static ParenthesisPairState capture(const NoteParenthesisInfo* info);
     };
 
     static bool canHaveParentheses(const EngravingItem* item);
@@ -89,7 +91,6 @@ public:
 
     static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state,
                                                  bool syncLinked = true);
-    static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
     static void syncParenthesisToPartner(Parenthesis* target, const Parenthesis* source);
     static void setParenthesisSyncPair(const std::vector<Parenthesis*>& parens, bool sync);
 
@@ -102,7 +103,7 @@ public:
     static void addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
                                       std::optional<ParenthesisStyle> style = std::nullopt);
     static void removeParenthesesFromItems(Transaction& tx, const std::vector<EngravingItem*>& items);
-    //! Removes group- or chord-managed parentheses (committing isolation unlink first).
+    //! Removes group-managed parentheses (committing isolation unlink first).
     //! Returns false for direct host parentheses so Score::undoRemoveElement handles them.
     static bool removeManagedParenthesis(Parenthesis* paren, bool removeLinked = true);
 
@@ -121,13 +122,21 @@ public:
 
     static void addParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked = true,
                                     bool generated = false);
+    //! Attaches pre-built parentheses (e.g., from clipboard paste) to a group owner with undo and linked-staff propagation.
+    static void undoAddParenthesisGroup(EngravingItem* owner, Parenthesis* leftParen, Parenthesis* rightParen,
+                                        std::vector<EngravingItem*> elements, bool addToLinked = true);
     static void removeElementsFromParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool removeFromLinked = true,
                                                    bool generated = false);
     static void removeSingleGroupParenthesis(EngravingItem* owner, Parenthesis* paren, bool removeFromLinked = true);
 
+    //! Validates Measure-owned parenthesis groups and splits groups whose elements diverged in tick/measure.
+    static void validateAndSplitParenthesisGroups(Measure* measure);
+
 private:
-    static std::vector<EngravingItem*> applyParenthesisToNotes(const std::vector<Note*>& notes, const Parenthesis* prototype,
-                                                               ParenthesesMode mode);
+    static std::vector<EngravingItem*> applyParenthesisToNoteRestItems(const std::vector<EngravingItem*>& items,
+                                                                       const Parenthesis* prototype, ParenthesesMode mode);
+    static std::vector<EngravingItem*> applyParenthesisToAccidentals(const std::vector<EngravingItem*>& accidentals,
+                                                                     const Parenthesis* prototype, ParenthesesMode mode);
     static std::vector<EngravingItem*> applyParenthesisToArticulations(const std::vector<Articulation*>& articulations,
                                                                        const Parenthesis* prototype, ParenthesesMode mode);
 

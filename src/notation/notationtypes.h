@@ -372,7 +372,6 @@ struct ScoreConfig
 enum class BracketsType : unsigned char
 {
     Brackets,
-    Braces,
     Parentheses
 };
 

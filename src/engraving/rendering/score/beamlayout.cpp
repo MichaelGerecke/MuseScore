@@ -48,6 +48,7 @@
 #include "tlayout.h"
 #include "chordlayout.h"
 #include "beamtremololayout.h"
+#include "parenthesislayout.h"
 #include "tremololayout.h"
 #include "restlayout.h"
 
@@ -371,6 +372,13 @@ void BeamLayout::layout2(Beam* item, const LayoutContext& ctx, const std::vector
         item->computeAndSetSlope();
         createBeamSegments(item, ctx, chordRests);
         BeamLayout::setTremAnchors(item, ctx);
+        for (ChordRest* cr : chordRests) {
+            if (cr && cr->isChord()) {
+                if (Stem* stem = toChord(cr)->stem(); stem && (stem->leftParen() || stem->rightParen())) {
+                    ParenthesisLayout::layoutParentheses(stem, ctx);
+                }
+            }
+        }
         return;
     }
 
@@ -413,6 +421,13 @@ void BeamLayout::layout2(Beam* item, const LayoutContext& ctx, const std::vector
 
     createBeamSegments(item, ctx, chordRests);
     setTremAnchors(item, ctx);
+    for (ChordRest* cr : chordRests) {
+        if (cr && cr->isChord()) {
+            if (Stem* stem = toChord(cr)->stem(); stem && (stem->leftParen() || stem->rightParen())) {
+                ParenthesisLayout::layoutParentheses(stem, ctx);
+            }
+        }
+    }
 }
 
 bool BeamLayout::isStartOfNonCrossBeam(ChordRest* cr)

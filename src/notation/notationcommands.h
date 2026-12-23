@@ -2795,7 +2795,6 @@ struct AddFiguredBassCommand {
 // add brackets commands
 inline static const muse::rcommand::Command ADD_BRACKETS_COMMAND("command://notation/add-brackets");
 inline static const muse::rcommand::Command ADD_PARENTHESES_COMMAND("command://notation/add-parentheses");
-inline static const muse::rcommand::Command ADD_BRACES_COMMAND("command://notation/add-braces");
 
 // clef commands
 
@@ -3486,12 +3485,14 @@ inline static const muse::rcommand::Command CONTEXT_MENU_OF_SELECTION_COMMAND("c
 inline static const muse::rcommand::Command SHOW_SEARCH_COMMAND("command://notation/view/show-search");
 
 // piano keyboard commands
-inline static const muse::rcommand::Command PIANO_KEYBOARD_SET_NUMBER_OF_KEYS_COMMAND("command://notation/piano-keyboard/set-number-of-keys");
+inline static const muse::rcommand::Command PIANO_KEYBOARD_SET_NUMBER_OF_KEYS_COMMAND(
+    "command://notation/piano-keyboard/set-number-of-keys");
 
 // diagnostic commands
 inline static const muse::rcommand::Command DIAGNOSTIC_VIEW_REDRAW_COMMAND("command://notation/diagnostic/view-redraw");
 
-inline static const muse::rcommand::Command SHOW_ELEMENT_BOUNDING_RECTS_COMMAND("command://notation/diagnostic/show-element-bounding-rects");
+inline static const muse::rcommand::Command SHOW_ELEMENT_BOUNDING_RECTS_COMMAND(
+    "command://notation/diagnostic/show-element-bounding-rects");
 inline static const muse::rcommand::Command COLOR_ELEMENT_SHAPES_COMMAND("command://notation/diagnostic/color-element-shapes");
 inline static const muse::rcommand::Command SHOW_SEGMENT_SHAPES_COMMAND("command://notation/diagnostic/show-segment-shapes");
 inline static const muse::rcommand::Command COLOR_SEGMENT_SHAPES_COMMAND("command://notation/diagnostic/color-segment-shapes");
@@ -3503,7 +3504,8 @@ inline static const muse::rcommand::Command MARK_EMPTY_STAFF_COMMAND("command://
 inline static const muse::rcommand::Command MARK_CORRUPTED_MEASURES_COMMAND("command://notation/diagnostic/mark-corrupted-measures");
 inline static const muse::rcommand::Command SHOW_GAP_RESTS_COMMAND("command://notation/diagnostic/show-gap-rests");
 inline static const muse::rcommand::Command SHOW_ORIGIN_AND_COMBINED_COMMAND("command://notation/diagnostic/show-origin-and-combined");
-inline static const muse::rcommand::Command CHECK_FOR_SCORE_CORRUPTIONS_COMMAND("command://notation/diagnostic/check-for-score-corruptions");
+inline static const muse::rcommand::Command CHECK_FOR_SCORE_CORRUPTIONS_COMMAND(
+    "command://notation/diagnostic/check-for-score-corruptions");
 
 //! NOTE "Read" commands for MCP and maybe API
 //inline static const muse::rcommand::Command GET_NOTEINPUT_STATE_COMMAND("command://notation/get-noteinput-state");

@@ -21,13 +21,13 @@
  */
 
 #include "editvoice.h"
-#include "editchord.h"
 #include "editparentheses.h"
 
 #include <vector>
 
 #include "global/containers.h"
 
+#include "../dom/accidental.h"
 #include "../dom/articulation.h"
 #include "../dom/chord.h"
 #include "../dom/excerpt.h"
@@ -77,19 +77,13 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
         return true;
     };
 
-    // Track groups of parentheses to recreate in new chord
-    struct MovedParenGroup {
-        Chord* dstChord = nullptr;
-        EditParentheses::ParenthesisPairState state;
-        std::vector<Note*> notes;
-    };
-    std::map<const NoteParenthesisInfo*, MovedParenGroup> movedParenGroups;
-
+    // Track groups of parentheses to recreate after voice move (both Measure- and Chord-owned)
     struct MovedElementParenGroup {
-        Chord* dstChord = nullptr;
+        EngravingItem* dstOwner = nullptr;
         EditParentheses::ParenthesisPairState state;
         std::vector<EngravingItem*> elements;
     };
+    std::map<const ParenthesisGroup*, MovedElementParenGroup> movedMeasureParenGroups;
     std::vector<MovedElementParenGroup> movedElementParenGroups;
 
     std::vector<EngravingItem*> newElements;
@@ -253,15 +247,27 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
                 }
             }
 
-            // Move paren to corresponding group in new chord
-            if (!chord->noteParentheses().empty()) {
-                const NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(note);
-                if (noteParenInfo && noteParenInfo->anyParen()) {
-                    MovedParenGroup& movedGroup = movedParenGroups[noteParenInfo];
-                    movedGroup.dstChord = dstChord;
-                    movedGroup.state = EditParentheses::ParenthesisPairState::capture(noteParenInfo);
-                    movedGroup.notes.push_back(newNote);
-                    EditChord::removeChordParentheses(chord, { note }, /*addToLinked*/ true, movedGroup.state.generated);
+            // Move Measure-owned note/accidental parenthesis group memberships onto newNote
+            if (const ParenthesisGroup* noteGroup = note->elementParenthesisGroup(); noteGroup && noteGroup->anyParen()) {
+                if (EngravingItem* groupOwner = noteGroup->anyParen()->ownershipParentItem()) {
+                    MovedElementParenGroup& movedGroup = movedMeasureParenGroups[noteGroup];
+                    movedGroup.dstOwner = groupOwner;
+                    movedGroup.state = EditParentheses::ParenthesisPairState::capture(noteGroup);
+                    movedGroup.elements.push_back(newNote);
+                    EditParentheses::removeElementsFromParenthesisGroup(groupOwner, { note }, /*removeFromLinked*/ true,
+                                                                        movedGroup.state.generated);
+                }
+            }
+            if (Accidental* oldAcc = note->accidental(); oldAcc && newNote->accidental()) {
+                if (const ParenthesisGroup* accGroup = oldAcc->elementParenthesisGroup(); accGroup && accGroup->anyParen()) {
+                    if (EngravingItem* groupOwner = accGroup->anyParen()->ownershipParentItem()) {
+                        MovedElementParenGroup& movedGroup = movedMeasureParenGroups[accGroup];
+                        movedGroup.dstOwner = groupOwner;
+                        movedGroup.state = EditParentheses::ParenthesisPairState::capture(accGroup);
+                        movedGroup.elements.push_back(newNote->accidental());
+                        EditParentheses::removeElementsFromParenthesisGroup(groupOwner, { oldAcc }, /*removeFromLinked*/ true,
+                                                                            movedGroup.state.generated);
+                    }
                 }
             }
 
@@ -303,7 +309,7 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
                         }
                         if (!movingElements.empty()) {
                             MovedElementParenGroup movedGroup;
-                            movedGroup.dstChord = dstChord;
+                            movedGroup.dstOwner = dstChord;
                             movedGroup.state = EditParentheses::ParenthesisPairState::capture(group);
                             movedGroup.elements = std::move(movingElements);
                             movedElementParenGroups.push_back(std::move(movedGroup));
@@ -372,33 +378,25 @@ void EditVoice::changeSelectedElementsVoice(Transaction&, Score* score, voice_id
     }
 
     // Recreate parenthesis groups
-    for (auto& pair : movedParenGroups) {
-        MovedParenGroup& movedGroup = pair.second;
-        IF_ASSERT_FAILED(!movedGroup.notes.empty()) {
-            continue;
+    auto recreateMovedGroup = [](MovedElementParenGroup& movedGroup) {
+        if (movedGroup.elements.empty() || !movedGroup.dstOwner) {
+            return;
         }
-        EditChord::addChordParentheses(movedGroup.dstChord, movedGroup.notes, /*addToLinked*/ true, movedGroup.state.generated);
+        EditParentheses::addParenthesisGroup(movedGroup.dstOwner, movedGroup.elements, /*addToLinked*/ true, movedGroup.state.generated);
 
-        const NoteParenthesisInfo* info = movedGroup.notes.front()->parenthesisInfo();
-        IF_ASSERT_FAILED(info && info->leftParen() && info->rightParen()) {
-            continue;
-        }
-
-        EditParentheses::applyPairStateToNoteParenInfo(movedGroup.dstChord, info, movedGroup.state);
-    }
-
-    for (MovedElementParenGroup& movedGroup : movedElementParenGroups) {
-        if (movedGroup.elements.empty() || !movedGroup.dstChord) {
-            continue;
-        }
-        EditParentheses::addParenthesisGroup(movedGroup.dstChord, movedGroup.elements, /*addToLinked*/ true, movedGroup.state.generated);
-
-        const ParenthesisGroup* group = movedGroup.dstChord->findParenthesisGroupForItem(movedGroup.elements.front());
+        const ParenthesisGroup* group = movedGroup.dstOwner->findParenthesisGroupForItem(movedGroup.elements.front());
         IF_ASSERT_FAILED(group && group->leftParen() && group->rightParen()) {
-            continue;
+            return;
         }
 
-        EditParentheses::applyPairStateToParenthesisGroup(movedGroup.dstChord, group, movedGroup.state);
+        EditParentheses::applyPairStateToParenthesisGroup(movedGroup.dstOwner, group, movedGroup.state);
+    };
+
+    for (auto& [_, movedGroup] : movedMeasureParenGroups) {
+        recreateMovedGroup(movedGroup);
+    }
+    for (MovedElementParenGroup& movedGroup : movedElementParenGroups) {
+        recreateMovedGroup(movedGroup);
     }
 
     if (!newElements.empty()) {

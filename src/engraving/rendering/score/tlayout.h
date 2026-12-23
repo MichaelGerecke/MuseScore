@@ -307,7 +307,7 @@ public:
     static void layoutNoteLine(NoteLine* item, LayoutContext& ctx);
     static void layoutNoteLineSegment(NoteLineSegment* item, LayoutContext& ctx);
 
-    static void layoutOrnament(const Ornament* item, Ornament::LayoutData* ldata, const LayoutConfiguration& conf);
+    static void layoutOrnament(const Ornament* item, Ornament::LayoutData* ldata, const LayoutContext& ctx);
     static void layoutOrnamentCueNote(Ornament* item, LayoutContext& ctx);
 
     static void layoutOttava(Ottava* item, LayoutContext& ctx);

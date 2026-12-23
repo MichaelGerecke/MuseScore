@@ -660,13 +660,6 @@ static const std::vector<CommandInfo> s_commandInfos = {
         Decoration(IconCode::Code::BRACKET_PARENTHESES_SQUARE)
     },
     CommandInfo{
-        ADD_BRACES_COMMAND,
-        TranslatableString("action", "Add braces to element"),
-        TranslatableString("action", "Add braces to element"),
-        InputSchema(),
-        Decoration(IconCode::Code::BRACE)
-    },
-    CommandInfo{
         ADD_PARENTHESES_COMMAND,
         TranslatableString("action", "Add parentheses to element"),
         TranslatableString("action", "Add parentheses to element"),

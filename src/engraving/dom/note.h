@@ -49,7 +49,6 @@ class Tie;
 class Transaction;
 enum class AccidentalType : unsigned char;
 enum class NoteType : unsigned char;
-struct NoteParenthesisInfo;
 
 //--------------------------------------------------------------------------------
 // LINE ATTACHMENT POINT
@@ -416,8 +415,6 @@ public:
 
     void setParenthesesMode(const ParenthesesMode& v, bool addToLinked = true, bool generated = false) override;
 
-    const NoteParenthesisInfo* parenthesisInfo() const;
-
     void setHarmonic(bool val) { m_harmonic = val; }
     bool harmonic() const { return m_harmonic; }
 
@@ -445,8 +442,6 @@ public:
     void updateFrettingForTiesAndBends();
     bool shouldHideFret() const;
     bool shouldForceShowFret() const;
-
-    void setVisible(bool v) override;
 
     bool overrideBendVisibilityRules() const { return m_overrideBendVisibilityRules; }
     void setOverrideBendVisibilityRules(bool v) { m_overrideBendVisibilityRules = v; }
@@ -557,8 +552,6 @@ private:
     Tie* m_tieBack = nullptr;
 
     bool m_harmonic = false;
-
-    bool m_hasParens = false;
 
     ElementList m_el;          // fingering, other text, symbols or images
     std::vector<NoteDot*> m_dots;

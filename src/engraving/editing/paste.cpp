@@ -364,8 +364,8 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
 
         toSelect.push_back(newNote);
 
-        const NoteParenthesisInfo* parenInfo = n->parenthesisInfo();
-        const Parenthesis* anyParen = parenInfo ? parenInfo->anyParen() : nullptr;
+        const ParenthesisGroup* parenGroup = n->elementParenthesisGroup();
+        const Parenthesis* anyParen = parenGroup ? parenGroup->anyParen() : nullptr;
         if (!anyParen) {
             continue;
         }
@@ -396,7 +396,7 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
 
         ParenGroup group;
         group.notes = std::move(notesForParen);
-        group.state = EditParentheses::ParenthesisPairState::capture(parenInfo);
+        group.state = EditParentheses::ParenthesisPairState::capture(parenGroup);
         parenEntries.emplace_back(anyParen, std::move(group));
     }
 
@@ -436,16 +436,18 @@ bool Paste::repeatListSelection(Transaction& tx, Score* score)
     for (auto& [paren, group] : parenEntries) {
         EditParentheses::addParenthesesToNotes(tx, group.notes);
 
-        // Restore the original parentheses' visibility and offset on each newly-created pair...
-        std::unordered_set<const NoteParenthesisInfo*> processedGroups;
+        // Restore the original parentheses' properties on each newly-created pair...
+        std::unordered_set<const ParenthesisGroup*> processedGroups;
         for (Note* note : group.notes) {
-            const NoteParenthesisInfo* newParenInfo = note->parenthesisInfo();
-            if (!newParenInfo || muse::contains(processedGroups, newParenInfo)) {
+            const ParenthesisGroup* newGroup = note->elementParenthesisGroup();
+            if (!newGroup || muse::contains(processedGroups, newGroup)) {
                 continue;
             }
-            processedGroups.insert(newParenInfo);
+            processedGroups.insert(newGroup);
 
-            EditParentheses::applyPairStateToNoteParenInfo(note->chord(), newParenInfo, group.state);
+            if (Measure* m = note->findMeasure()) {
+                EditParentheses::applyPairStateToParenthesisGroup(m, newGroup, group.state);
+            }
         }
     }
 

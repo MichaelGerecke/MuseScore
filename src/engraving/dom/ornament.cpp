@@ -33,7 +33,6 @@
 #include "staff.h"
 #include "utils.h"
 
-#include "editing/editchord.h"
 #include "editing/editparentheses.h"
 #include "editing/transaction/transaction.h"
 #include "editing/transpose.h"
@@ -79,6 +78,10 @@ Ornament::~Ornament()
     std::fill(std::begin(m_accidentalsAboveAndBelow), std::end(m_accidentalsAboveAndBelow), nullptr);
 
     if (m_cueNoteChord && m_cueNoteChord->notes().size()) {
+        if (Measure* m = m_cueNoteChord->findMeasure()) {
+            std::vector<EngravingItem*> cueNotes(m_cueNoteChord->notes().begin(), m_cueNoteChord->notes().end());
+            EditParentheses::removeElementsFromParenthesisGroup(m, std::move(cueNotes), /*removeFromLinked*/ false, /*generated*/ true);
+        }
         m_cueNoteChord->notes().clear();
     }
 
@@ -124,7 +127,7 @@ void Ornament::scanElements(std::function<void(EngravingItem*)> func)
     Articulation::scanElements(func);
     for (Accidental* accidental : m_accidentalsAboveAndBelow) {
         if (accidental) {
-            func(accidental);
+            accidental->scanElements(func);
         }
     }
     if (m_cueNoteChord) {
@@ -400,13 +403,18 @@ void Ornament::updateCueNote()
     Chord* parentChord = parentChordRest && parentChordRest->isChord() ? toChord(parentChordRest) : nullptr;
 
     if (!showCueNote()) {
-        if (noteAbove() && ownershipParent()) {
-            noteAbove()->setOwnershipParent(parentChord);
-        }
         if (m_cueNoteChord) {
+            if (Measure* m = m_cueNoteChord->findMeasure(); m&& noteAbove()) {
+                EditParentheses::removeElementsFromParenthesisGroup(m, { noteAbove() }, /*removeFromLinked*/ false, /*generated*/ true);
+            }
+            if (noteAbove() && ownershipParent()) {
+                noteAbove()->setOwnershipParent(parentChord);
+            }
             m_cueNoteChord->notes().clear();
             delete m_cueNoteChord;
             m_cueNoteChord = nullptr;
+        } else if (noteAbove() && ownershipParent()) {
+            noteAbove()->setOwnershipParent(parentChord);
         }
         return;
     }
@@ -417,21 +425,25 @@ void Ornament::updateCueNote()
 
     Note* cueNote = noteAbove();
     // If needed, create cue note
-    if (!m_cueNoteChord) {
+    const bool newlyCreated = !m_cueNoteChord;
+    if (newlyCreated) {
         m_cueNoteChord = Factory::createChord(parentChord->segment());
         m_cueNoteChord->setSmall(true);
         cueNote->setHeadType(NoteHeadType::HEAD_QUARTER);
         m_cueNoteChord->add(cueNote);
         cueNote->setOwnershipParent(m_cueNoteChord);
-
-        Transaction& tx = score()->transactionManager()->currentOrDummyTransaction();
-        EditParentheses::addParenthesesToNotes(tx, { cueNote });
     }
     m_cueNoteChord->setTrack(track());
     m_cueNoteChord->setOwnershipParent(parentChord->segment());
     m_cueNoteChord->setStaffMove(parentChord->staffMove());
+    cueNote->setTrack(track());
     cueNote->updateLine();
     cueNote->setIsTrillCueNote(true);
+    if (!cueNote->elementParenthesisGroup() && !cueNote->hideGeneratedParens()) {
+        if (Measure* m = m_cueNoteChord->findMeasure()) {
+            EditParentheses::addParenthesisGroup(m, { cueNote }, /*addToLinked*/ false, /*generated*/ true);
+        }
+    }
 }
 
 SymId Ornament::fromTrillType(TrillType trillType)

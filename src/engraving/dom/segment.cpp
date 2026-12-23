@@ -52,6 +52,7 @@
 #include "rest.h"
 #include "score.h"
 #include "staff.h"
+#include "stafflines.h"
 #include "staffstate.h"
 #include "system.h"
 #include "systemlockindicator.h"
@@ -813,6 +814,20 @@ void Segment::add(EngravingItem* el)
     case ElementType::MMREST:
         assert(m_segmentType == SegmentType::ChordRest);
         {
+            if (el->isChord()) {
+                auto promoteChordAccidentals = [](Chord* c) {
+                    for (Note* n : c->notes()) {
+                        if (Accidental* acc = n->accidental()) {
+                            acc->promoteDirectParenthesesToMeasure();
+                        }
+                    }
+                };
+                Chord* ch = toChord(el);
+                promoteChordAccidentals(ch);
+                for (Chord* gc : ch->graceNotes()) {
+                    promoteChordAccidentals(gc);
+                }
+            }
             if (track % VOICES) {
                 bool v;
                 if (el->isChord()) {
@@ -2664,6 +2679,63 @@ void Segment::createShape(staff_idx_t staffIdx)
             // Non-standard trills display a cue note that we must add to shape here
             if (e->isChord()) {
                 addArticulationsToShape(toChord(e), s);
+            }
+        }
+    }
+
+    if (isChordRestType()) {
+        if (const Measure* m = measure(); m && m->parenthesisGroups() && !m->parenthesisGroups()->empty()) {
+            const double staffYInMeasure = m->staffLines(staffIdx)->y()
+                                           + (m->system() && staffIdx < m->system()->staves().size()
+                                              ? m->system()->staff(staffIdx)->y() : 0.0);
+            const PointF staffOriginInMeasure(pos().x(), staffYInMeasure);
+
+            for (const ParenthesisGroup* group : *m->parenthesisGroups()) {
+                if (!group || group->empty()) {
+                    continue;
+                }
+                bool matchesSegment = false;
+                bool touchesStaff = false;
+                bool isCrossStaff = false;
+                double minY = DBL_MAX;
+                double maxY = -DBL_MAX;
+                for (const EngravingItem* groupEl : group->elements()) {
+                    if (!groupEl || groupEl->ldata()->isSkipDraw()) {
+                        continue;
+                    }
+                    if (groupEl->tick() != tick()) {
+                        continue;
+                    }
+                    matchesSegment = true;
+                    const staff_idx_t elStaff = groupEl->vStaffIdx();
+                    if (elStaff == staffIdx) {
+                        touchesStaff = true;
+                        const RectF elBbox = groupEl->ldata()->bbox().translated(groupEl->pos());
+                        if (elBbox.isValid()) {
+                            minY = std::min(minY, elBbox.top());
+                            maxY = std::max(maxY, elBbox.bottom());
+                        }
+                    } else if (elStaff != muse::nidx) {
+                        isCrossStaff = true;
+                    }
+                }
+                if (!matchesSegment || !touchesStaff) {
+                    continue;
+                }
+
+                for (Parenthesis* p : { group->leftParen(), group->rightParen() }) {
+                    if (!p || !p->addToSkyline() || p->ldata()->isSkipDraw() || p->shape().empty()) {
+                        continue;
+                    }
+                    if (!isCrossStaff) {
+                        s.add(p->shape().translated(p->pos() - staffOriginInMeasure));
+                    } else {
+                        const RectF pBbox = p->ldata()->bbox().translated(p->pos() - staffOriginInMeasure);
+                        const double yTop = (minY < maxY) ? minY : 0.0;
+                        const double yHeight = (minY < maxY) ? std::max(maxY - minY, spatium()) : 4.0 * spatium();
+                        s.add(RectF(pBbox.left(), yTop, pBbox.width(), yHeight), p);
+                    }
+                }
             }
         }
     }

@@ -95,9 +95,6 @@ enum class CommandType : signed char {
     // ChordRest
     ChangeChordStaffMove,
     SwapCR,
-    AddNoteParenthesesInfo,
-    RemoveNoteParenthesesInfo,
-    RemoveSingleNoteParentheses,
 
     // Parentheses
     AddParenthesisGroup,

@@ -81,6 +81,7 @@
 #include "lyricslayout.h"
 #include "measurelayout.h"
 #include "mmrestlayout.h"
+#include "parenthesislayout.h"
 #include "tupletlayout.h"
 #include "restlayout.h"
 #include "slurtielayout.h"
@@ -1291,6 +1292,10 @@ void SystemLayout::layoutSystemElements(System* system, LayoutContext& ctx)
     RestLayout::alignRests(elementsToLayout.system, ctx);
     RestLayout::checkFullMeasureRestCollisions(elementsToLayout.system, ctx);
 
+    for (Measure* m : elementsToLayout.measures) {
+        ParenthesisLayout::layoutMeasureParenthesisGroups(m, ctx);
+    }
+
     for (BarLine* bl : elementsToLayout.barlines) {
         TLayout::updateBarlineShape(bl, bl->mutldata(), ctx);
     }
@@ -1822,6 +1827,31 @@ void SystemLayout::createSkylines(const ElementsToLayout& elementsToLayout, Layo
                                 b->addSkyline(skyline);
                             }
                         }
+                    }
+                }
+            }
+
+            if (const ParenthesisGroupList* parenGroups = m->parenthesisGroups()) {
+                for (const ParenthesisGroup* group : *parenGroups) {
+                    if (!group || group->empty()) {
+                        continue;
+                    }
+                    bool sameStaffOnThis = true;
+                    for (const EngravingItem* groupEl : group->elements()) {
+                        if (!groupEl || groupEl->vStaffIdx() != staffIdx) {
+                            sameStaffOnThis = false;
+                            break;
+                        }
+                    }
+                    if (!sameStaffOnThis) {
+                        continue;
+                    }
+                    const PointF toSkyline(m->pos().x(), -ss->y());
+                    if (Parenthesis* lp = group->leftParen(); lp && lp->addToSkyline() && !lp->ldata()->isSkipDraw()) {
+                        skyline.add(lp->shape().translated(lp->pos() + toSkyline));
+                    }
+                    if (Parenthesis* rp = group->rightParen(); rp && rp->addToSkyline() && !rp->ldata()->isSkipDraw()) {
+                        skyline.add(rp->shape().translated(rp->pos() + toSkyline));
                     }
                 }
             }

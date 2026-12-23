@@ -26,19 +26,28 @@
 #include <cfloat>
 #include <cmath>
 #include <optional>
+#include <set>
 
+#include "dom/accidental.h"
 #include "dom/articulation.h"
+#include "dom/beam.h"
 #include "dom/chord.h"
 #include "dom/harmony.h"
+#include "dom/hook.h"
 #include "dom/ledgerline.h"
 #include "dom/measure.h"
 #include "dom/note.h"
+#include "dom/notedot.h"
 #include "dom/parenthesis.h"
+#include "dom/rest.h"
 #include "dom/score.h"
 #include "dom/segment.h"
 #include "dom/slurtie.h"
 #include "dom/staff.h"
+#include "dom/stafflines.h"
+#include "dom/stem.h"
 #include "dom/timesig.h"
+#include "dom/tremolotwochord.h"
 #include "horizontalspacing.h"
 
 using namespace mu::engraving;
@@ -52,13 +61,71 @@ struct BracketMetrics {
     double hookLen = 0.0;
 };
 
-PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem* owner)
+staff_idx_t groupMinVStaffIdx(const ParenthesisGroup* group)
 {
+    staff_idx_t minIdx = muse::nidx;
+    if (!group) {
+        return minIdx;
+    }
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        const staff_idx_t idx = el->vStaffIdx();
+        if (idx != muse::nidx && (minIdx == muse::nidx || idx < minIdx)) {
+            minIdx = idx;
+        }
+    }
+    return minIdx;
+}
+
+PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem* owner, staff_idx_t preSpacingAnchorStaff = muse::nidx)
+{
+    if (owner && owner->isMeasure()) {
+        const Measure* measure = toMeasure(owner);
+        if (measure->system()) {
+            return item->pagePos() - measure->pagePos();
+        }
+        // Pre-spacing pass (before System exists): walk local pos up to Measure and add staff Y
+        PointF pos;
+        for (const EngravingItem* cur = item; cur && cur != owner; cur = cur->layoutParent()) {
+            pos += cur->pos();
+        }
+        const staff_idx_t vIdx = item->vStaffIdx();
+        if (vIdx != muse::nidx && vIdx < measure->mstaves().size()) {
+            pos.ry() += measure->staffLines(vIdx)->y();
+            if (preSpacingAnchorStaff != muse::nidx && vIdx > preSpacingAnchorStaff) {
+                pos.ry() += static_cast<double>(vIdx - preSpacingAnchorStaff) * 8.0 * measure->spatium();
+            }
+        }
+        return pos;
+    }
+
     PointF pos;
     for (const EngravingItem* cur = item; cur && cur != owner; cur = cur->layoutParent()) {
         pos += cur->pos();
     }
     return pos;
+}
+
+bool isNoteRestGroup(const ParenthesisGroup* group)
+{
+    if (!group || group->empty()) {
+        return false;
+    }
+    return std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+        return el && (el->isNote() || el->isRest());
+    });
+}
+
+bool isAccidentalGroup(const ParenthesisGroup* group)
+{
+    if (!group || group->empty()) {
+        return false;
+    }
+    return std::all_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+        return el && el->isAccidental();
+    });
 }
 
 std::optional<double> validMinHorizontalDistance(const Shape& f, const Shape& s, double spatium)
@@ -131,11 +198,36 @@ void appendRoundParenthesisPath(PainterPath& path, double xTip, double height, d
     path.cubicTo(bezier1back, bezier2back, topPt);
 }
 
-void appendBracketPath(PainterPath& path, double xTip, double height, double lineWidth, double hookLen, bool leftSide)
+void appendBracketPath(PainterPath& path, double xTip, double height, double lineWidth, double hookLen, bool leftSide,
+                       DirectionV hookPos = DirectionV::AUTO)
 {
     const double direction = leftSide ? -1.0 : 1.0;
     const double outerX = xTip + direction * hookLen;
     const double innerX = xTip + direction * (hookLen - lineWidth);
+
+    if (hookPos == DirectionV::UP) {
+        // Above hook only (Gamma shape)
+        path.moveTo(PointF(xTip, 0.0));
+        path.lineTo(PointF(outerX, 0.0));
+        path.lineTo(PointF(outerX, height));
+        path.lineTo(PointF(innerX, height));
+        path.lineTo(PointF(innerX, lineWidth));
+        path.lineTo(PointF(xTip, lineWidth));
+        path.closeSubpath();
+        return;
+    }
+
+    if (hookPos == DirectionV::DOWN) {
+        // Below hook only (L shape)
+        path.moveTo(PointF(outerX, 0.0));
+        path.lineTo(PointF(outerX, height));
+        path.lineTo(PointF(xTip, height));
+        path.lineTo(PointF(xTip, height - lineWidth));
+        path.lineTo(PointF(innerX, height - lineWidth));
+        path.lineTo(PointF(innerX, 0.0));
+        path.closeSubpath();
+        return;
+    }
 
     path.moveTo(PointF(xTip, 0.0));
     path.lineTo(PointF(outerX, 0.0));
@@ -146,6 +238,60 @@ void appendBracketPath(PainterPath& path, double xTip, double height, double lin
     path.lineTo(PointF(innerX, lineWidth));
     path.lineTo(PointF(xTip, lineWidth));
     path.closeSubpath();
+}
+
+std::optional<double> innerBeamEdgeYInStemCoords(const Stem* stem, const Chord* chord, const LayoutContext& ctx)
+{
+    if (!stem || !chord || !chord->measure() || !chord->measure()->system()) {
+        return std::nullopt;
+    }
+
+    const bool stemUp = stem->up();
+    const PointF stemPagePos = stem->pagePos();
+    const double halfStemW = 0.5 * stem->lineWidthMag();
+    std::optional<double> innerEdgeY;
+
+    auto accumulateSegments = [&](const std::vector<BeamSegment*>& segments, const PointF& containerPagePos, double beamWidth) {
+        const double stemCenterX = stemPagePos.x() - containerPagePos.x();
+        for (const BeamSegment* bs : segments) {
+            if (!bs) {
+                continue;
+            }
+            const double x1 = bs->line.x1();
+            const double x2 = bs->line.x2();
+            const double minX = std::min(x1, x2);
+            const double maxX = std::max(x1, x2);
+            if (stemCenterX < minX - halfStemW - 1.0 || stemCenterX > maxX + halfStemW + 1.0) {
+                continue;
+            }
+            const double dx = x2 - x1;
+            const double clampedX = std::clamp(stemCenterX, minX, maxX);
+            const double t = muse::RealIsNull(dx) ? 0.0 : (clampedX - x1) / dx;
+            const double yInContainer = bs->line.y1() + t * (bs->line.y2() - bs->line.y1());
+            const double slope = muse::RealIsNull(dx) ? 0.0 : std::abs((bs->line.y2() - bs->line.y1()) / dx);
+            const double halfThick = (0.5 * beamWidth) / std::cos(std::atan(slope));
+            const double edgeInContainer = stemUp ? (yInContainer + halfThick) : (yInContainer - halfThick);
+            const double edgeInStem = (containerPagePos.y() + edgeInContainer) - stemPagePos.y();
+            if (!innerEdgeY.has_value()) {
+                innerEdgeY = edgeInStem;
+            } else if (stemUp) {
+                // Up-stem: beam is above notehead; innermost beam edge has the largest Y (closest to notehead)
+                innerEdgeY = std::max(*innerEdgeY, edgeInStem);
+            } else {
+                // Down-stem: beam is below notehead; innermost beam edge has the smallest Y (closest to notehead)
+                innerEdgeY = std::min(*innerEdgeY, edgeInStem);
+            }
+        }
+    };
+
+    if (const Beam* beam = chord->beam(); beam && !beam->beamSegments().empty()) {
+        accumulateSegments(beam->beamSegments(), beam->pagePos(), beam->beamWidth());
+    }
+    if (const TremoloTwoChord* trem = chord->tremoloTwoChord(); trem && !trem->beamSegments().empty()) {
+        accumulateSegments(trem->beamSegments(), trem->pagePos(), ctx.conf().styleAbsolute(Sid::beamWidth));
+    }
+
+    return innerEdgeY;
 }
 } // namespace
 
@@ -174,7 +320,7 @@ void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const Lay
         layoutParentheses(leftParen, rightParen, dummyItemShape, itemAddToSkyline, ctx);
     }
 
-    if (!parent->isChord() && parent->parenthesisGroups()) {
+    if (!parent->isChord() && !parent->isMeasure() && parent->parenthesisGroups()) {
         layoutElementParenthesisGroups(parent, ctx);
     }
 }
@@ -194,6 +340,90 @@ void ParenthesisLayout::layoutElementParenthesisGroups(const EngravingItem* owne
     }
 }
 
+void ParenthesisLayout::layoutMeasureAccidentalParenthesisGroups(const Measure* measure, const LayoutContext& ctx)
+{
+    if (!measure) {
+        return;
+    }
+    const ParenthesisGroupList* groups = measure->parenthesisGroups();
+    if (!groups || groups->empty()) {
+        return;
+    }
+
+    for (const ParenthesisGroup* group : *groups) {
+        if (isAccidentalGroup(group)) {
+            layoutParenthesisGroup(measure, group, ctx);
+        }
+    }
+}
+
+void ParenthesisLayout::expandAccidentalShapeForParentheses(Accidental* acc)
+{
+    if (!acc || acc->ldata()->isSkipDraw()) {
+        return;
+    }
+
+    const RectF bareBbox = acc->ldata()->bbox();
+    Shape shape = acc->ldata()->shape();
+
+    if (const ParenthesisGroup* group = acc->elementParenthesisGroup()) {
+        const Measure* m = acc->findMeasure();
+        if (!m) {
+            return;
+        }
+        const PointF accOrigin = posRelativeToOwner(acc, m, groupMinVStaffIdx(group));
+        const bool isMultiGroup = group->size() > 1;
+        for (const Parenthesis* p : { group->leftParen(), group->rightParen() }) {
+            if (!p || !p->addToSkyline() || p->ldata()->isSkipDraw() || p->shape().empty()) {
+                continue;
+            }
+            RectF pRect = p->ldata()->bbox().translated(p->pos() - accOrigin);
+            if (isMultiGroup && bareBbox.isValid()) {
+                // Multi-accidental group: reserve horizontal width per member without forcing stacked members apart vertically
+                pRect.setTop(bareBbox.top());
+                pRect.setBottom(bareBbox.bottom());
+            }
+            // Tag with `acc` because AccidentalsLayout assumes every ShapeElement in accidental shapes points to an Accidental
+            shape.add(pRect, acc);
+        }
+        acc->mutldata()->setShape(shape);
+        return;
+    }
+
+    if (acc->leftParen() || acc->rightParen()) {
+        for (const Parenthesis* p : { acc->leftParen(), acc->rightParen() }) {
+            if (!p || !p->addToSkyline() || p->ldata()->isSkipDraw() || p->shape().empty()) {
+                continue;
+            }
+            shape.add(p->ldata()->bbox().translated(p->pos()), acc);
+        }
+        acc->mutldata()->setShape(shape);
+    }
+}
+
+void ParenthesisLayout::layoutMeasureParenthesisGroups(const Measure* measure, const LayoutContext& ctx)
+{
+    if (!measure) {
+        return;
+    }
+    const ParenthesisGroupList* groups = measure->parenthesisGroups();
+    if (!groups || groups->empty()) {
+        return;
+    }
+
+    // Lay out Accidental groups first so enclosing Note/Rest groups see final accidental parenthesis shapes
+    for (const ParenthesisGroup* group : *groups) {
+        if (isAccidentalGroup(group)) {
+            layoutParenthesisGroup(measure, group, ctx);
+        }
+    }
+    for (const ParenthesisGroup* group : *groups) {
+        if (!isAccidentalGroup(group)) {
+            layoutParenthesisGroup(measure, group, ctx);
+        }
+    }
+}
+
 void ParenthesisLayout::layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx)
 {
     if (!owner || !group) {
@@ -206,8 +436,8 @@ void ParenthesisLayout::layoutParenthesisGroup(const EngravingItem* owner, const
         return;
     }
 
-    Shape groupShape = getGroupShape(owner, group);
-    if (groupShape.empty()) {
+    Shape collisionShape = getGroupCollisionShape(owner, group);
+    if (collisionShape.empty()) {
         if (leftParen) {
             leftParen->mutldata()->reset();
             leftParen->mutldata()->setPos(PointF());
@@ -238,32 +468,11 @@ void ParenthesisLayout::layoutParenthesisGroup(const EngravingItem* owner, const
         }
     }
 
-    layoutParentheses(leftParen, rightParen, groupShape, itemAddToSkyline, ctx);
+    layoutParentheses(leftParen, rightParen, collisionShape, itemAddToSkyline, ctx);
 }
 
 void ParenthesisLayout::layoutChordParentheses(const Chord* chord, const LayoutContext& ctx)
 {
-    for (const NoteParenthesisInfo* parenNotesInfo : chord->noteParentheses()) {
-        Parenthesis* leftParen = parenNotesInfo->leftParen();
-        Parenthesis* rightParen = parenNotesInfo->rightParen();
-
-        if (!(leftParen || rightParen)) {
-            continue;
-        }
-        if (leftParen) {
-            layoutParenthesis(leftParen, leftParen->mutldata(), ctx);
-        }
-
-        if (rightParen) {
-            layoutParenthesis(rightParen, rightParen->mutldata(), ctx);
-        }
-
-        bool itemAddToSkyline = chord->autoplace() && !chord->ldata()->isSkipDraw();
-        Shape dummyItemShape = getParentShape(chord);
-
-        layoutParentheses(leftParen, rightParen, dummyItemShape, itemAddToSkyline, ctx);
-    }
-
     // Handle non-articulation parenthesis groups (articulation groups are laid out in ChordLayout::layoutArticulations)
     if (const ParenthesisGroupList* groups = chord->parenthesisGroups()) {
         for (const ParenthesisGroup* group : *groups) {
@@ -329,7 +538,12 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
             padding = 0.3 * spatium;
         }
         break;
+    case ElementType::REST:
+        padding = 0.3 * spatium;
+        break;
     case ElementType::ARTICULATION:
+    case ElementType::ORNAMENT:
+    case ElementType::TAPPING:
         if ((group && group->contains(other)) || owner == other) {
             padding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
         } else {
@@ -337,16 +551,32 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
         }
         break;
     case ElementType::ACCIDENTAL:
+        if (paren && ((group && group->contains(other)) || owner == other)) {
+            if (paren->useSmuflSymbol()) {
+                padding = item1->style().styleS(Sid::bracketedAccidentalPadding).val() * spatium;
+            } else {
+                padding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
+            }
+        } else {
+            padding = 0.3 * spatium;
+        }
+        break;
     case ElementType::STEM:
-        padding = 0.3 * spatium;
+    case ElementType::HOOK:
+        if (owner && owner->isStem()) {
+            padding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
+        } else {
+            padding = 0.3 * spatium;
+        }
         break;
     case ElementType::NOTEDOT:
-        padding = 0.15 * spatium;
+        if (owner == other) {
+            padding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
+        } else {
+            padding = 0.15 * spatium;
+        }
         break;
     case ElementType::LEDGER_LINE:
-        padding = 0.3 * spatium;
-        break;
-    case ElementType::HOOK:
         padding = 0.3 * spatium;
         break;
     case ElementType::KEYSIG:
@@ -364,8 +594,10 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
     case ElementType::PARENTHESIS: {
         // Scale minimum pair distance with height so narrow symbols avoid a fixed 1sp gap
         const bool samePair = paren && (other == paren || other == paren->matchingParenthesis());
-        const bool scaleWithHeight = group != nullptr
-                                     || (owner && !owner->isChord() && !owner->isClef() && !owner->isKeySig() && !owner->isTimeSig());
+        const bool isNoteRestOwner = group != nullptr && isNoteRestGroup(group);
+        const bool scaleWithHeight = (group != nullptr && !isNoteRestOwner)
+                                     || (owner && !owner->isChord() && !owner->isMeasure()
+                                         && !owner->isClef() && !owner->isKeySig() && !owner->isTimeSig());
         const Parenthesis* otherParen = toParenthesis(other);
         const bool hasBracket = (paren && paren->parenthesisStyle() == ParenthesisStyle::BRACKET)
                                 || (otherParen && otherParen->parenthesisStyle() == ParenthesisStyle::BRACKET);
@@ -378,8 +610,9 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
                                       otherParen->ldata()->height.value());
             const double unscaledH = !muse::RealIsNull(scaling) ? h / scaling : h;
             padding = std::clamp(0.5 * unscaledH, 0.35 * spatium, spatium);
-        } else if (group != nullptr && !samePair) {
-            padding = 0.25 * spatium;
+        } else if (!samePair) {
+            // Nested parentheses (e.g. outer chord paren enclosing an accidental or dot paren)
+            padding = 0.2 * spatium;
         } else {
             padding = spatium;
         }
@@ -474,9 +707,11 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
 void ParenthesisLayout::createSmuflShape(Parenthesis* item, Parenthesis::LayoutData* ldata)
 {
     Shape bbox = Shape(item->symBbox(ldata->symId), item);
-    double scale = item->ldata()->symScale;
+    const double scale = ldata->symScale;
     bbox.scale(SizeF(scale, scale));
     ldata->setShape(bbox);
+    // Align top of glyph bbox to startY regardless of whether the SMuFL glyph is centered or baseline-anchored
+    ldata->setPosY(ldata->startY - bbox.bbox().top());
 }
 
 void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
@@ -560,6 +795,7 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
         const BracketMetrics metrics = computeBracketMetrics(item, height, spatium);
         const double lineWidth = metrics.lineWidth;
         const double hookLen = metrics.hookLen;
+        const DirectionV hookPos = item->bracketHookPos();
         ldata->midPointThickness.set_value(lineWidth);
 
         if (!muse::RealIsNull(lineWidth)) {
@@ -577,12 +813,12 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
 
             if (drawLeft) {
                 const double xTip = needsHorizontalOffset ? -halfGap : 0.0;
-                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ true);
+                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ true, hookPos);
                 uniteBbox(RectF(PointF(xTip - hookLen, 0.0), PointF(xTip, height)).normalized());
             }
             if (drawRight) {
                 const double xTip = needsHorizontalOffset ? halfGap : 0.0;
-                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ false);
+                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ false, hookPos);
                 uniteBbox(RectF(PointF(xTip, 0.0), PointF(xTip + hookLen, height)).normalized());
             }
         }
@@ -658,11 +894,18 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
 
     // Set ldata values based on parent
     switch (owner->type()) {
-    case ElementType::CHORD:
-        setChordValues(item, ldata);
+    case ElementType::ACCIDENTAL: {
+        Shape accShape = getParentShape(owner);
+        if (accShape.empty() && owner->ldata()->bbox().isValid()) {
+            accShape.add(owner->ldata()->bbox(), owner);
+        }
+        setAccidentalValues(item, ldata, accShape, owner->mag(), computeIntrinsicMag(owner), /*isMultiGroup*/ false, ctx);
+        break;
+    }
+    case ElementType::STEM:
+        setStemValues(item, ldata, ctx);
         break;
     // height & startY are set in MeasureLayout for clef, timesig and keysig
-    // TODO: create generic way of matching height & startY between parentheses on different items
     case ElementType::CLEF:
         setClefValues(item, ldata);
         finalizeMeasureParenthesisValues(item, ldata);
@@ -686,6 +929,11 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
 void ParenthesisLayout::setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
                                        const ParenthesisGroup* group, const LayoutContext& ctx)
 {
+    if (isNoteRestGroup(group)) {
+        setNoteRestGroupValues(item, ldata, owner, group, ctx);
+        return;
+    }
+
     Shape groupShape = getGroupShape(owner, group);
     if (groupShape.empty()) {
         ldata->setIsSkipDraw(true);
@@ -709,7 +957,267 @@ void ParenthesisLayout::setGroupValues(Parenthesis* item, Parenthesis::LayoutDat
         }
     }
 
+    if (isAccidentalGroup(group)) {
+        setAccidentalValues(item, ldata, groupShape, maxMag, maxIntrinsicMag, /*isMultiGroup*/ group->size() > 1, ctx);
+        return;
+    }
+
     applyShapeToLayoutValues(item, ldata, groupShape, maxMag, maxIntrinsicMag, ctx);
+}
+
+void ParenthesisLayout::setNoteRestGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
+                                               const ParenthesisGroup* group, const LayoutContext& ctx)
+{
+    bool hasVisibleNonSkipped = false;
+    for (const EngravingItem* el : group->elements()) {
+        if (el && el->visible() && !el->ldata()->isSkipDraw()) {
+            hasVisibleNonSkipped = true;
+            break;
+        }
+    }
+
+    const staff_idx_t anchorStaff = groupMinVStaffIdx(group);
+    Shape verticalShape(Shape::Type::Composite);
+    double maxMag = 1.0;
+    double maxIntrinsicMag = 1.0;
+    bool foundActive = false;
+    bool allTab = true;
+    bool hasRest = false;
+
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        if (hasVisibleNonSkipped && !el->visible()) {
+            continue;
+        }
+
+        const PointF relPos = posRelativeToOwner(el, owner, anchorStaff);
+        if (el->isNote()) {
+            const Note* note = toNote(el);
+            const Chord* chord = note->chord();
+            const double elMag = chord ? chord->mag() : note->mag();
+            const double elIntrinsicMag = chord ? chord->intrinsicMag() : computeIntrinsicMag(note);
+            if (!foundActive) {
+                maxMag = elMag;
+                maxIntrinsicMag = elIntrinsicMag;
+                foundActive = true;
+            } else {
+                maxMag = std::max(maxMag, elMag);
+                maxIntrinsicMag = std::max(maxIntrinsicMag, elIntrinsicMag);
+            }
+            const StaffType* st = chord ? chord->staffType() : note->staffType();
+            if (!st || !st->isTabStaff()) {
+                allTab = false;
+            }
+            verticalShape.add(getNoteShape(note, item).translated(relPos));
+        } else if (el->isRest()) {
+            const Rest* rest = toRest(el);
+            hasRest = true;
+            allTab = false;
+            const double elMag = rest->mag();
+            const double elIntrinsicMag = rest->intrinsicMag();
+            if (!foundActive) {
+                maxMag = elMag;
+                maxIntrinsicMag = elIntrinsicMag;
+                foundActive = true;
+            } else {
+                maxMag = std::max(maxMag, elMag);
+                maxIntrinsicMag = std::max(maxIntrinsicMag, elIntrinsicMag);
+            }
+            const RectF restRect = (rest->ldata()->sym != SymId::noSym) ? rest->symBbox(rest->ldata()->sym) : rest->ldata()->bbox();
+            if (restRect.isValid()) {
+                verticalShape.add(restRect.translated(relPos), rest);
+            }
+        }
+    }
+
+    if (!foundActive || verticalShape.empty()) {
+        ldata->setIsSkipDraw(true);
+        return;
+    }
+
+    const double sp = item->spatium();
+    ldata->setMag(maxMag);
+    ldata->intrinsicMag = maxIntrinsicMag;
+
+    if (allTab) {
+        ldata->startY = verticalShape.top();
+        ldata->height = verticalShape.bbox().height();
+    } else if (!hasRest) {
+        ldata->startY = verticalShape.top() - 0.25 * sp * maxIntrinsicMag;
+        ldata->height = verticalShape.bbox().height() + 0.5 * sp * maxIntrinsicMag;
+    } else {
+        const double ext = std::max(0.25, ctx.conf().styleS(Sid::parenthesisVerticalExtension).val()) * sp * maxIntrinsicMag;
+        double top = verticalShape.top() - ext;
+        double bottom = verticalShape.bottom() + ext;
+        const double minH = std::max(ctx.conf().styleS(Sid::parenthesisMinHeight).val(),
+                                     Parenthesis::MIN_CLAMPED_HEIGHT.val()) * sp * maxIntrinsicMag;
+        if (bottom - top < minH) {
+            const double centerY = 0.5 * (top + bottom);
+            top = centerY - 0.5 * minH;
+            bottom = centerY + 0.5 * minH;
+        }
+        ldata->startY = top;
+        ldata->height = bottom - top;
+    }
+
+    applyVerticalExtensions(item, ldata);
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasLocalGeometryOverride(item)) {
+        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
+    } else {
+        const double exponent = allTab ? 0.36 : 0.33;
+        ldata->midPointThickness.set_value(computeMidPointThickness(item, ldata->height, ldata->intrinsicMag(), exponent));
+        ldata->endPointThickness.set_value(0.05);
+    }
+
+    const RectF vBbox = verticalShape.bbox();
+    ldata->setPosX(item->direction() == DirectionH::RIGHT ? vBbox.right() : vBbox.left());
+}
+
+void ParenthesisLayout::setAccidentalValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
+                                            double intrinsicMag, bool isMultiGroup, const LayoutContext& ctx)
+{
+    if (!item->useSmuflSymbol()) {
+        applyShapeToLayoutValues(item, ldata, targetShape, mag, intrinsicMag, ctx);
+        return;
+    }
+
+    const RectF bbox = targetShape.bbox();
+    if (!bbox.isValid()) {
+        ldata->setIsSkipDraw(true);
+        return;
+    }
+
+    ldata->setMag(mag);
+    ldata->intrinsicMag = intrinsicMag;
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        ldata->symId = (item->direction() == DirectionH::LEFT) ? SymId::accidentalBracketLeft : SymId::accidentalBracketRight;
+    } else {
+        ldata->symId = (item->direction() == DirectionH::LEFT) ? SymId::accidentalParensLeft : SymId::accidentalParensRight;
+    }
+
+    const double symHeight = item->symHeight(ldata->symId);
+    const double baseHeight = isMultiGroup
+                              ? std::max(symHeight, bbox.height())
+                              : (symHeight > 0.0 ? symHeight : bbox.height());
+    const double centerY = bbox.center().y();
+
+    ldata->startY = centerY - 0.5 * baseHeight;
+    ldata->height = baseHeight;
+    applyVerticalExtensions(item, ldata);
+
+    ldata->symScale = symHeight > 0.0 ? (ldata->height / symHeight) : 1.0;
+
+    const double padding = ctx.conf().styleAbsolute(Sid::bracketedAccidentalPadding) * mag;
+    ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + padding : bbox.left() - padding);
+}
+
+void ParenthesisLayout::setStemValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
+{
+    const Stem* stem = toStem(item->ownershipParent());
+    const Chord* chord = stem ? stem->chord() : nullptr;
+    if (!stem || !chord || stem->ldata()->isSkipDraw()) {
+        ldata->setIsSkipDraw(true);
+        return;
+    }
+
+    const RectF stemBbox = stem->ldata()->bbox();
+    if (!stemBbox.isValid() || muse::RealIsNull(stemBbox.height())) {
+        ldata->setIsSkipDraw(true);
+        return;
+    }
+
+    const bool stemUp = stem->up();
+    const double sp = item->spatium();
+    const double mag = chord->mag();
+    const double intrinsicMag = chord->intrinsicMag();
+    const double clearance = 0.15 * sp * intrinsicMag;
+
+    // Protect all chord noteheads (including seconds/clusters) from stem parenthesis overlap
+    bool hasVisibleNote = false;
+    for (const Note* n : chord->notes()) {
+        if (n && n->visible() && !n->ldata()->isSkipDraw()) {
+            hasVisibleNote = true;
+            break;
+        }
+    }
+
+    double noteSideLimitY = stemUp ? stemBbox.bottom() : stemBbox.top();
+    bool hasNoteLimit = false;
+    for (const Note* note : chord->notes()) {
+        if (!note || note->ldata()->isSkipDraw() || (hasVisibleNote && !note->visible())) {
+            continue;
+        }
+        const RectF noteBbox = note->ldata()->bbox().translated(note->pos() - stem->pos());
+        if (!noteBbox.isValid()) {
+            continue;
+        }
+        if (stemUp) {
+            noteSideLimitY = hasNoteLimit ? std::min(noteSideLimitY, noteBbox.top()) : noteBbox.top();
+        } else {
+            noteSideLimitY = hasNoteLimit ? std::max(noteSideLimitY, noteBbox.bottom()) : noteBbox.bottom();
+        }
+        hasNoteLimit = true;
+    }
+    if (hasNoteLimit) {
+        noteSideLimitY += stemUp ? -clearance : clearance;
+    }
+
+    double topY = stemBbox.top();
+    double bottomY = stemBbox.bottom();
+    const std::optional<double> beamEdgeY = innerBeamEdgeYInStemCoords(stem, chord, ctx);
+
+    if (beamEdgeY.has_value()) {
+        // Case A: Beamed / two-chord tremolo stem — bracket only the free stem portion between notehead and innermost beam
+        if (stemUp) {
+            topY = *beamEdgeY + clearance;
+            bottomY = noteSideLimitY;
+        } else {
+            topY = noteSideLimitY;
+            bottomY = *beamEdgeY - clearance;
+        }
+    } else if (const Hook* hook = chord->hook(); hook&& !hook->ldata()->isSkipDraw() && hook->ldata()->bbox().isValid()) {
+        // Case B: Unbeamed stem with flag — enclose stem + flag, still respecting notehead clearance
+        const RectF hookBbox = hook->ldata()->bbox().translated(hook->pos() - stem->pos());
+        const double ext = ctx.conf().styleS(Sid::parenthesisVerticalExtension).val() * sp * intrinsicMag;
+        if (stemUp) {
+            topY = std::min(stemBbox.top(), hookBbox.top()) - ext;
+            bottomY = noteSideLimitY;
+        } else {
+            topY = noteSideLimitY;
+            bottomY = std::max(stemBbox.bottom(), hookBbox.bottom()) + ext;
+        }
+    } else {
+        // Case C: Plain unbeamed stem without flag
+        const double ext = ctx.conf().styleS(Sid::parenthesisVerticalExtension).val() * sp * intrinsicMag;
+        if (stemUp) {
+            topY = stemBbox.top() - ext;
+            bottomY = noteSideLimitY;
+        } else {
+            topY = noteSideLimitY;
+            bottomY = stemBbox.bottom() + ext;
+        }
+    }
+
+    const double minClamped = Parenthesis::MIN_CLAMPED_HEIGHT.val() * sp * intrinsicMag;
+    if (bottomY - topY < minClamped) {
+        const double centerY = 0.5 * (topY + bottomY);
+        topY = centerY - 0.5 * minClamped;
+        bottomY = centerY + 0.5 * minClamped;
+    }
+
+    ldata->setMag(mag);
+    ldata->intrinsicMag = intrinsicMag;
+    ldata->startY = topY;
+    ldata->height = bottomY - topY;
+    applyVerticalExtensions(item, ldata);
+    populateStyleLayoutValues(item, ldata, mag, intrinsicMag);
+
+    const double padding = ctx.conf().styleS(Sid::parenthesisInternalPadding).val() * sp * intrinsicMag;
+    ldata->setPosX(item->direction() == DirectionH::RIGHT ? stemBbox.right() + padding : stemBbox.left() - padding);
 }
 
 void ParenthesisLayout::setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
@@ -725,51 +1233,6 @@ void ParenthesisLayout::setDefaultValues(Parenthesis* item, Parenthesis::LayoutD
     }
 
     applyShapeToLayoutValues(item, ldata, targetShape, parent->mag(), computeIntrinsicMag(parent), ctx);
-}
-
-void ParenthesisLayout::setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
-{
-    Chord* chord = toChord(item->ownershipParent());
-
-    ldata->setMag(chord->mag());
-    ldata->intrinsicMag = chord->intrinsicMag();    // Scaling information not linked to staff size. item->spatium is NOT scaled by this
-
-    Shape notesShape;
-
-    const NoteParenthesisInfo* parenInfo = chord->findNoteParenthesisInfo(item);
-    IF_ASSERT_FAILED(parenInfo) {
-        LOGD() << "No parenthesis info found for this chord";
-        return;
-    }
-
-    const std::vector<Note*>& notes = parenInfo->notes();
-
-    assert(!notes.empty());
-
-    for (const Note* note : notes) {
-        notesShape.add(getNoteShape(note, item).translated(note->pos()));
-    }
-
-    const StaffType* st = chord->staffType();
-    const bool isTab = st->isTabStaff();
-
-    if (isTab) {
-        ldata->startY = notesShape.top();
-        ldata->height = notesShape.bbox().height();
-    } else {
-        ldata->startY = notesShape.top() - 0.25 * item->spatium() * ldata->intrinsicMag();
-        ldata->height = notesShape.bbox().height() + 0.5 * item->spatium() * ldata->intrinsicMag();
-    }
-
-    applyVerticalExtensions(item, ldata);
-
-    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasLocalGeometryOverride(item)) {
-        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
-    } else {
-        const double exponent = isTab ? 0.36 : 0.33;
-        ldata->midPointThickness.set_value(computeMidPointThickness(item, ldata->height, ldata->intrinsicMag(), exponent));
-        ldata->endPointThickness.set_value(0.05);
-    }
 }
 
 void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
@@ -982,7 +1445,8 @@ bool ParenthesisLayout::hasLocalGeometryOverride(const Parenthesis* item)
 
     if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
         return isOverridden(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, Sid::parenthesisBracketLineWidth)
-               || isOverridden(Pid::PARENTHESIS_BRACKET_HOOK_LEN, Sid::parenthesisBracketHookLen);
+               || isOverridden(Pid::PARENTHESIS_BRACKET_HOOK_LEN, Sid::parenthesisBracketHookLen)
+               || item->bracketHookPos() != DirectionV::AUTO;
     }
 
     return isOverridden(Pid::PARENTHESIS_MID_WIDTH, Sid::parenthesisMidWidth)
@@ -1026,6 +1490,7 @@ void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis
     const double height = ldata->height;
     const double xPos = ldata->pos().x();
     const double intrinsicMag = ldata->intrinsicMag();
+    const DirectionV hookPos = item->bracketHookPos();
 
     if (!std::isfinite(height) || height <= 0.0) {
         LOGE() << "Error: bracket height is invalid";
@@ -1046,7 +1511,7 @@ void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis
 
     // Place inner hook tips at x = 0 so local coordinates match round parentheses
     PainterPath path;
-    appendBracketPath(path, /*xTip*/ 0.0, height, lineWidth, hookLen, leftBracket);
+    appendBracketPath(path, /*xTip*/ 0.0, height, lineWidth, hookLen, leftBracket, hookPos);
     ldata->path = path;
 
     const double direction = leftBracket ? -1.0 : 1.0;
@@ -1054,11 +1519,15 @@ void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis
     const double innerX = direction * (hookLen - lineWidth);
     const double tipX = 0.0;
 
-    // Use three rectangles so enclosed symbols can extend into the bracket cutout
+    // Use separate rectangles so enclosed symbols can extend into the bracket cutout
     Shape shape(Shape::Type::Composite);
     shape.add(RectF(PointF(outerX, 0.0), PointF(innerX, height)).normalized(), item);
-    shape.add(RectF(PointF(outerX, 0.0), PointF(tipX, lineWidth)).normalized(), item);
-    shape.add(RectF(PointF(outerX, height - lineWidth), PointF(tipX, height)).normalized(), item);
+    if (hookPos != DirectionV::DOWN) {
+        shape.add(RectF(PointF(outerX, 0.0), PointF(tipX, lineWidth)).normalized(), item);
+    }
+    if (hookPos != DirectionV::UP) {
+        shape.add(RectF(PointF(outerX, height - lineWidth), PointF(tipX, height)).normalized(), item);
+    }
     ldata->setShape(shape);
 
     item->setPos(PointF(xPos, startY));
@@ -1167,6 +1636,25 @@ void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* r
 
 Shape ParenthesisLayout::getParentShape(const EngravingItem* parent)
 {
+    if (parent->isAccidental()) {
+        // Always measure the bare accidental glyph so repeated layout passes remain idempotent
+        // even after expandAccidentalShapeForParentheses() adds parenthesis bounds to acc->ldata()->shape.
+        const Accidental* acc = toAccidental(parent);
+        return acc->symShapeWithCutouts(acc->symId());
+    }
+
+    if (parent->isStem()) {
+        const Stem* stem = toStem(parent);
+        const Chord* chord = stem->chord();
+        Shape stemShape = stem->shape();
+        if (chord && !chord->beam()) {
+            if (const Hook* hook = chord->hook(); hook && !hook->ldata()->isSkipDraw()) {
+                stemShape.add(hook->shape().translated(hook->pos() - stem->pos()));
+            }
+        }
+        return stemShape;
+    }
+
     Shape parentShape = parent->shape();
 
     bool isChord = parent->isChord();
@@ -1197,6 +1685,7 @@ Shape ParenthesisLayout::getGroupShape(const EngravingItem* owner, const Parenth
         }
     }
 
+    const staff_idx_t anchorStaff = groupMinVStaffIdx(group);
     Shape groupShape(Shape::Type::Composite);
     for (const EngravingItem* el : group->elements()) {
         if (!el || el->ldata()->isSkipDraw()) {
@@ -1210,11 +1699,111 @@ Shape ParenthesisLayout::getGroupShape(const EngravingItem* owner, const Parenth
         if (elShape.empty() && el->ldata()->bbox().isValid()) {
             elShape.add(el->ldata()->bbox(), el);
         }
-        elShape.translate(posRelativeToOwner(el, owner));
+        elShape.translate(posRelativeToOwner(el, owner, anchorStaff));
         groupShape.add(elShape);
     }
 
     return groupShape;
+}
+
+Shape ParenthesisLayout::getGroupCollisionShape(const EngravingItem* owner, const ParenthesisGroup* group)
+{
+    if (!owner || !group || group->empty()) {
+        return Shape();
+    }
+
+    if (!isNoteRestGroup(group)) {
+        return getGroupShape(owner, group);
+    }
+
+    bool hasVisibleNonSkipped = false;
+    for (const EngravingItem* el : group->elements()) {
+        if (el && el->visible() && !el->ldata()->isSkipDraw()) {
+            hasVisibleNonSkipped = true;
+            break;
+        }
+    }
+
+    const staff_idx_t anchorStaff = groupMinVStaffIdx(group);
+    Shape collisionShape(Shape::Type::Composite);
+    std::set<const Chord*> processedChords;
+    std::set<const ParenthesisGroup*> addedAccGroups;
+
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        if (hasVisibleNonSkipped && !el->visible()) {
+            continue;
+        }
+
+        if (el->isNote()) {
+            const Chord* chord = toNote(el)->chord();
+            if (!chord || processedChords.count(chord) > 0) {
+                continue;
+            }
+            processedChords.insert(chord);
+
+            // Include noteheads, ledger lines, accidentals, dots, and independent dot parentheses; exclude stems/hooks/arpeggios/other parens
+            Shape chordShape = chord->shape();
+            chordShape.remove_if([](ShapeElement& s) {
+                const EngravingItem* item = s.item();
+                if (!item) {
+                    return true;
+                }
+                if (item->isParenthesis()) {
+                    const EngravingItem* target = toParenthesis(item)->targetItem();
+                    return !target || (!target->isNoteDot() && !target->isAccidental());
+                }
+                return item->isLaissezVibSegment()
+                       || item->isHook()
+                       || item->isStem()
+                       || item->isArpeggio()
+                       || item->isChordBracket();
+            });
+            chordShape.translate(posRelativeToOwner(chord, owner, anchorStaff));
+            collisionShape.add(chordShape);
+
+            // Include Measure-owned accidental parenthesis groups belonging to any note in this chord
+            for (const Note* note : chord->notes()) {
+                const Accidental* acc = note ? note->accidental() : nullptr;
+                if (!acc || acc->ldata()->isSkipDraw()) {
+                    continue;
+                }
+                const ParenthesisGroup* accGroup = acc->elementParenthesisGroup();
+                if (!accGroup || accGroup == group || addedAccGroups.count(accGroup) > 0) {
+                    continue;
+                }
+                addedAccGroups.insert(accGroup);
+                if (const Parenthesis* lp = accGroup->leftParen(); lp && !lp->ldata()->isSkipDraw() && !lp->shape().empty()) {
+                    collisionShape.add(lp->shape().translated(lp->pos()));
+                }
+                if (const Parenthesis* rp = accGroup->rightParen(); rp && !rp->ldata()->isSkipDraw() && !rp->shape().empty()) {
+                    collisionShape.add(rp->shape().translated(rp->pos()));
+                }
+            }
+        } else if (el->isRest()) {
+            Shape restShape = el->shape();
+            restShape.remove_if([](ShapeElement& s) {
+                const EngravingItem* item = s.item();
+                if (!item || item->isLyrics()) {
+                    return true;
+                }
+                if (item->isParenthesis()) {
+                    const EngravingItem* target = toParenthesis(item)->targetItem();
+                    return !target || !target->isNoteDot();
+                }
+                return false;
+            });
+            if (restShape.empty() && el->ldata()->bbox().isValid()) {
+                restShape.add(el->ldata()->bbox(), el);
+            }
+            restShape.translate(posRelativeToOwner(el, owner, anchorStaff));
+            collisionShape.add(restShape);
+        }
+    }
+
+    return collisionShape;
 }
 
 Shape ParenthesisLayout::getNoteShape(const Note* note, Parenthesis* paren)
@@ -1224,8 +1813,8 @@ Shape ParenthesisLayout::getNoteShape(const Note* note, Parenthesis* paren)
     }
     Shape noteShape = note->shape();
     noteShape.remove_if([paren](ShapeElement& s) {
-        return s.item() == paren || s.item()->isBend() || s.item()->isParenthesis() || s.item()->isAccidental() || s.item()->isNoteDot()
-               || s.item()->isLaissezVibSegment();
+        return !s.item() || s.item() == paren || s.item()->isBend() || s.item()->isParenthesis() || s.item()->isAccidental()
+               || s.item()->isNoteDot() || s.item()->isLaissezVibSegment();
     });
 
     return noteShape;
@@ -1238,12 +1827,67 @@ bool ParenthesisLayout::isInternalParenPadding(const EngravingItem* item1, const
     const EngravingObject* parent1 = item1->ownershipParent();
     const EngravingObject* parent2 = item2->ownershipParent();
 
-    bool internalPadding = (item1->isParenthesis() && parent1 == item2)
-                           || (item2->isParenthesis() && parent2 == item1)
-                           || parent1 == parent2
-                           || (chord1 && chord2 && chord1 == chord2);
+    if ((item1->isParenthesis() && parent1 == item2)
+        || (item2->isParenthesis() && parent2 == item1)
+        || (parent1 && parent1 == parent2 && !parent1->isMeasure())
+        || (chord1 && chord2 && chord1 == chord2)) {
+        return true;
+    }
 
-    return internalPadding;
+    // Check Stem parenthesis against Hook on the same chord
+    auto stemParenMatchesHook = [](const EngravingItem* maybeParen, const EngravingItem* maybeHook) {
+        if (!maybeParen->isParenthesis() || !maybeHook->isHook()) {
+            return false;
+        }
+        const EngravingItem* owner = toParenthesis(maybeParen)->ownershipParentItem();
+        return owner && owner->isStem() && toStem(owner)->chord() == toHook(maybeHook)->chord();
+    };
+    if (stemParenMatchesHook(item1, item2) || stemParenMatchesHook(item2, item1)) {
+        return true;
+    }
+
+    // Check Measure-owned ParenthesisGroup relationships (same pair, enclosed elements, enclosed chords, or nested inner parens)
+    auto groupParenMatchesOther = [](const EngravingItem* maybeParen, const EngravingItem* other) {
+        if (!maybeParen->isParenthesis() || !other) {
+            return false;
+        }
+        const Parenthesis* paren = toParenthesis(maybeParen);
+        if (other == paren || other == paren->matchingParenthesis()) {
+            return true;
+        }
+        const ParenthesisGroup* group = paren->enclosingGroup();
+        if (!group) {
+            return false;
+        }
+        if (group->contains(other)) {
+            return true;
+        }
+        // Check if `other` (or its target if `other` is an inner paren) lives on a Chord or Rest contained in `group`
+        const EngravingItem* resolvedOther = other->isParenthesis() ? toParenthesis(other)->targetItem() : other;
+        if (!resolvedOther) {
+            return false;
+        }
+        if (group->contains(resolvedOther)) {
+            return true;
+        }
+        const Chord* otherChord = toChord(resolvedOther->findAncestor(ElementType::CHORD));
+        const Rest* otherRest = resolvedOther->isRest() ? toRest(resolvedOther)
+                                : toRest(resolvedOther->findAncestor(ElementType::REST));
+        for (const EngravingItem* groupEl : group->elements()) {
+            if (!groupEl) {
+                continue;
+            }
+            if (otherChord && groupEl->isNote() && toNote(groupEl)->chord() == otherChord) {
+                return true;
+            }
+            if (otherRest && groupEl == otherRest) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    return groupParenMatchesOther(item1, item2) || groupParenMatchesOther(item2, item1);
 }
 
 double ParenthesisLayout::computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2)
@@ -1298,10 +1942,10 @@ double ParenthesisLayout::computeIntrinsicMag(const EngravingItem* parent)
         return toChordRest(parent)->intrinsicMag();
     }
 
-    const Staff* staff = parent->staff();
-    const double staffMag = staff ? staff->staffMag(parent) : 1.0;
-    if (muse::RealIsNull(staffMag)) {
+    const double sp = parent->spatium();
+    const double sp0 = parent->defaultSpatium();
+    if (muse::RealIsNull(sp) || muse::RealIsNull(sp0)) {
         return 1.0;
     }
-    return parent->mag() / staffMag;
+    return parent->magS() * (sp0 / sp);
 }

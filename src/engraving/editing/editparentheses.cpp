@@ -26,17 +26,19 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <tuple>
 #include <utility>
-
-#include "editchord.h"
 
 #include "../dom/accidental.h"
 #include "../dom/articulation.h"
 #include "../dom/chord.h"
 #include "../dom/engravingitem.h"
 #include "../dom/factory.h"
+#include "../dom/measure.h"
 #include "../dom/note.h"
 #include "../dom/parenthesis.h"
+#include "../dom/part.h"
+#include "../dom/rest.h"
 #include "../dom/score.h"
 #include "../dom/segment.h"
 #include "../dom/select.h"
@@ -50,55 +52,134 @@
 using namespace mu::engraving;
 
 namespace {
-struct NoteComparator {
-    bool operator()(const Note* n1, const Note* n2) const
+struct MeasureGroupKey {
+    Measure* measure = nullptr;
+    Fraction tick;
+    Part* part = nullptr;
+    const Chord* graceChord = nullptr;
+
+    bool operator<(const MeasureGroupKey& o) const
     {
-        if (noteIsBefore(n1, n2)) {
-            return true;
-        }
-        if (noteIsBefore(n2, n1)) {
-            return false;
-        }
-        // tiebreak by pointer address so we can have unison notes in the set
-        return n1 < n2;
+        return std::tie(measure, tick, part, graceChord) < std::tie(o.measure, o.tick, o.part, o.graceChord);
     }
 };
 
-std::map<Chord*, std::set<Note*, NoteComparator> > getNotesByChord(const std::vector<Note*>& notes)
+const Chord* graceChordKeyForElement(const EngravingItem* el)
 {
-    // Return map of notes by chord
-    // Include all notes between highest and lowest in each chord
-    std::map<Chord*, std::set<Note*, NoteComparator> > notesByChord;
-    for (Note* noteToAdd : notes) {
-        Chord* chord = noteToAdd->chord();
-        auto notesByChordIt = notesByChord.find(chord);
+    if (!el) {
+        return nullptr;
+    }
+    if (el->isNote()) {
+        const Note* n = toNote(el);
+        return ((n->isGrace() || n->isTrillCueNote()) && n->chord()) ? n->chord() : nullptr;
+    }
+    if (el->isAccidental() && el->ownershipParent() && el->ownershipParent()->isNote()) {
+        const Note* n = toNote(el->ownershipParent());
+        return (n->isGrace() && n->chord()) ? n->chord() : nullptr;
+    }
+    return nullptr;
+}
 
-        if (notesByChordIt == notesByChord.end()) {
-            notesByChord.emplace(chord, std::set<Note*, NoteComparator> { noteToAdd });
+bool isNoteOwnedAccidental(const EngravingItem* el)
+{
+    return el && el->isAccidental() && el->ownershipParent() && el->ownershipParent()->isNote();
+}
+
+std::map<MeasureGroupKey, std::vector<EngravingItem*> > getNoteRestGroups(const std::vector<EngravingItem*>& items,
+                                                                          bool expandBetweenChordNotes)
+{
+    std::map<MeasureGroupKey, std::vector<EngravingItem*> > groups;
+
+    for (EngravingItem* el : items) {
+        if (!el || (!el->isNote() && !el->isRest())) {
             continue;
         }
-
-        // Add all notes between last note and this one
-        const Note* prevNote = *notesByChordIt->second.rbegin();
-
-        const Note* firstNote = noteIsBefore(noteToAdd, prevNote) ? noteToAdd : prevNote;
-        const Note* secondNote = firstNote == noteToAdd ? prevNote : noteToAdd;
-
-        const std::vector<Note*>& chordNotes = chord->notes();
-
-        std::vector<Note*>::const_iterator firstNoteIt = std::find(chordNotes.begin(), chordNotes.end(), firstNote);
-        std::vector<Note*>::const_iterator secondNoteIt = std::find(chordNotes.begin(), chordNotes.end(), secondNote);
-
-        assert(firstNoteIt != chordNotes.end() && secondNoteIt != chordNotes.end());
-
-        for (std::vector<Note*>::const_iterator chordNoteIt = firstNoteIt; chordNoteIt != std::next(secondNoteIt);
-             chordNoteIt = std::next(chordNoteIt)) {
-            Note* note = *chordNoteIt;
-            notesByChordIt->second.insert(note);
+        if (el->isRest() && (toRest(el)->isMMRest() || toRest(el)->isGap())) {
+            continue;
+        }
+        Measure* m = el->findMeasure();
+        if (!m) {
+            continue;
+        }
+        MeasureGroupKey key { m, el->tick(), el->part(), graceChordKeyForElement(el) };
+        auto& vec = groups[key];
+        if (!muse::contains(vec, el)) {
+            vec.push_back(el);
         }
     }
 
-    return notesByChord;
+    for (auto& [key, vec] : groups) {
+        if (expandBetweenChordNotes) {
+            // Preserve intra-chord span rule: selecting two notes in the same chord includes intermediate notes
+            std::map<Chord*, std::pair<size_t, size_t> > chordSpans;
+            for (EngravingItem* el : vec) {
+                if (!el->isNote()) {
+                    continue;
+                }
+                Chord* chord = toNote(el)->chord();
+                if (!chord) {
+                    continue;
+                }
+                const std::vector<Note*>& chordNotes = chord->notes();
+                auto it = std::find(chordNotes.begin(), chordNotes.end(), toNote(el));
+                if (it == chordNotes.end()) {
+                    continue;
+                }
+                const size_t idx = static_cast<size_t>(std::distance(chordNotes.begin(), it));
+                auto spanIt = chordSpans.find(chord);
+                if (spanIt == chordSpans.end()) {
+                    chordSpans.emplace(chord, std::make_pair(idx, idx));
+                } else {
+                    spanIt->second.first = std::min(spanIt->second.first, idx);
+                    spanIt->second.second = std::max(spanIt->second.second, idx);
+                }
+            }
+            for (const auto& [chord, span] : chordSpans) {
+                if (span.first >= span.second) {
+                    continue;
+                }
+                const std::vector<Note*>& chordNotes = chord->notes();
+                for (size_t idx = span.first; idx <= span.second && idx < chordNotes.size(); ++idx) {
+                    EngravingItem* intermediate = chordNotes[idx];
+                    if (intermediate && !muse::contains(vec, intermediate)) {
+                        vec.push_back(intermediate);
+                    }
+                }
+            }
+        }
+
+        std::sort(vec.begin(), vec.end(), ParenthesisGroup::elementIsBefore);
+        vec.erase(std::unique(vec.begin(), vec.end()), vec.end());
+    }
+
+    return groups;
+}
+
+std::map<MeasureGroupKey, std::vector<EngravingItem*> > getAccidentalGroups(const std::vector<EngravingItem*>& accidentals)
+{
+    std::map<MeasureGroupKey, std::vector<EngravingItem*> > groups;
+
+    for (EngravingItem* el : accidentals) {
+        if (!isNoteOwnedAccidental(el)) {
+            continue;
+        }
+        Measure* m = el->findMeasure();
+        if (!m) {
+            continue;
+        }
+        MeasureGroupKey key { m, el->tick(), el->part(), graceChordKeyForElement(el) };
+        auto& vec = groups[key];
+        if (!muse::contains(vec, el)) {
+            vec.push_back(el);
+        }
+    }
+
+    for (auto& [key, vec] : groups) {
+        std::sort(vec.begin(), vec.end(), ParenthesisGroup::elementIsBefore);
+        vec.erase(std::unique(vec.begin(), vec.end()), vec.end());
+    }
+
+    return groups;
 }
 
 bool isArticulationUp(const Articulation* a)
@@ -220,20 +301,6 @@ bool itemHasParenthesisPair(const EngravingItem* el, std::optional<ParenthesisSt
     if (const ParenthesisGroup* group = el->elementParenthesisGroup()) {
         return parenPairMatchesStyle(group->leftParen(), group->rightParen(), targetStyle);
     }
-    if (el->isNote()) {
-        const NoteParenthesisInfo* info = toNote(el)->parenthesisInfo();
-        return info && parenPairMatchesStyle(info->leftParen(), info->rightParen(), targetStyle);
-    }
-    if (el->isAccidental()) {
-        const AccidentalBracket bracket = toAccidental(el)->bracket();
-        if (!targetStyle.has_value()) {
-            return bracket == AccidentalBracket::PARENTHESIS || bracket == AccidentalBracket::BRACKET;
-        }
-        const AccidentalBracket expected = *targetStyle == ParenthesisStyle::BRACKET
-                                           ? AccidentalBracket::BRACKET
-                                           : AccidentalBracket::PARENTHESIS;
-        return bracket == expected;
-    }
     if (el->isTimeSig()) {
         if (targetStyle.has_value() && *targetStyle != ParenthesisStyle::PARENTHESIS) {
             return false;
@@ -309,6 +376,8 @@ bool haveSameSyncedProperties(const Parenthesis* a, const Parenthesis* b)
     }
 
     if (a->parenthesisStyle() != b->parenthesisStyle()
+        || a->useSmuflSymbol() != b->useSmuflSymbol()
+        || a->propertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL) != b->propertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL)
         || a->topExtension() != b->topExtension()
         || a->bottomExtension() != b->bottomExtension()
         || a->visible() != b->visible()
@@ -323,7 +392,8 @@ bool haveSameSyncedProperties(const Parenthesis* a, const Parenthesis* b)
         return a->bracketLineWidth() == b->bracketLineWidth()
                && a->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH) == b->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH)
                && a->bracketHookLen() == b->bracketHookLen()
-               && a->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN) == b->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+               && a->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN) == b->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN)
+               && a->bracketHookPos() == b->bracketHookPos();
     }
 
     return a->midWidth() == b->midWidth()
@@ -342,6 +412,10 @@ void applyPrototypeToParenthesis(Parenthesis* target, const Parenthesis* prototy
 
     applyStyleToParenthesis(target, prototype->parenthesisStyle());
 
+    if (target->supportsSmuflSymbol() && !prototype->isStyled(Pid::PARENTHESIS_USE_SMUFL_SYMBOL)) {
+        target->undoChangeProperty(Pid::PARENTHESIS_USE_SMUFL_SYMBOL, prototype->useSmuflSymbol(), PropertyFlags::UNSTYLED);
+    }
+
     if (prototype->topExtension() != 0.0_sp) {
         target->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, prototype->topExtension());
     }
@@ -355,6 +429,9 @@ void applyPrototypeToParenthesis(Parenthesis* target, const Parenthesis* prototy
         }
         if (!prototype->isStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN)) {
             target->undoChangeProperty(Pid::PARENTHESIS_BRACKET_HOOK_LEN, prototype->bracketHookLen(), PropertyFlags::UNSTYLED);
+        }
+        if (prototype->bracketHookPos() != DirectionV::AUTO) {
+            target->undoChangeProperty(Pid::BRACKET_HOOK_POS, prototype->bracketHookPos());
         }
     } else {
         if (!prototype->isStyled(Pid::PARENTHESIS_MID_WIDTH)) {
@@ -409,6 +486,15 @@ Parenthesis* primaryParenForSelection(Parenthesis* leftParen, Parenthesis* right
     return leftParen ? leftParen : rightParen;
 }
 
+void markNotesHideGeneratedParens(const std::vector<EngravingItem*>& elements)
+{
+    for (EngravingItem* el : elements) {
+        if (el && el->isNote() && !toNote(el)->hideGeneratedParens()) {
+            el->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
+        }
+    }
+}
+
 using ParenPair = std::pair<Parenthesis*, Parenthesis*>;
 
 struct ParenthesisTargetOps {
@@ -417,54 +503,6 @@ struct ParenthesisTargetOps {
     std::function<Parenthesis* (DirectionH side)> createSingleSide;
     std::function<ParenPair(DirectionH missingSide, const EditParentheses::ParenthesisState& keptState)> completePair;
 };
-
-ParenthesisTargetOps makeNoteGroupTargetOps(Chord* chord, const std::vector<Note*>& noteVec)
-{
-    ParenthesisTargetOps ops;
-
-    ops.existingUserPair = [&noteVec]() -> ParenPair {
-        const NoteParenthesisInfo* existing = noteVec.front()->parenthesisInfo();
-        const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
-        if (existing && existing->notes() == noteVec && anyExisting && !anyExisting->generated()) {
-            return { existing->leftParen(), existing->rightParen() };
-        }
-        return { nullptr, nullptr };
-    };
-
-    ops.createPair = [chord, &noteVec]() -> ParenPair {
-        for (Note* note : noteVec) {
-            // User has overridden generated parentheses
-            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
-        }
-        EditChord::removeChordParentheses(chord, noteVec);
-        EditChord::addChordParentheses(chord, noteVec);
-        const NoteParenthesisInfo* created = noteVec.front()->parenthesisInfo();
-        return created ? ParenPair { created->leftParen(), created->rightParen() } : ParenPair { nullptr, nullptr };
-    };
-
-    ops.createSingleSide = [chord, createPair = ops.createPair](DirectionH side) -> Parenthesis* {
-        auto [left, right] = createPair();
-        Parenthesis* keepParen = (side == DirectionH::LEFT) ? left : right;
-        Parenthesis* dropParen = (side == DirectionH::LEFT) ? right : left;
-        if (dropParen) {
-            EditChord::removeSingleChordParenthesis(chord, dropParen);
-        }
-        return keepParen;
-    };
-
-    ops.completePair = [createPair = ops.createPair](DirectionH missingSide,
-                                                     const EditParentheses::ParenthesisState& keptState) -> ParenPair {
-        auto [left, right] = createPair();
-        Parenthesis* keptParen = (missingSide == DirectionH::LEFT) ? right : left;
-        if (keptParen) {
-            keptState.applyPropertiesTo(keptParen, /*applySyncPair*/ false);
-        }
-        return { left, right };
-    };
-
-    return ops;
-}
 
 ParenthesisTargetOps makeGroupTargetOps(EngravingItem* owner, const std::vector<EngravingItem*>& groupItems)
 {
@@ -480,6 +518,7 @@ ParenthesisTargetOps makeGroupTargetOps(EngravingItem* owner, const std::vector<
     };
 
     ops.createPair = [owner, &groupItems]() -> ParenPair {
+        markNotesHideGeneratedParens(groupItems);
         for (EngravingItem* item : groupItems) {
             if (item->leftParen() || item->rightParen()) {
                 item->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
@@ -705,6 +744,120 @@ EngravingItem* applyPrototypeToTarget(const ParenthesisTargetOps& ops, const Par
     }
     return created;
 }
+
+struct LinkedGroupTarget {
+    EngravingItem* owner = nullptr;
+    std::vector<EngravingItem*> elements;
+};
+
+// Resolve linked target groups for both Chord-owned (1:1 per linked chord) and Measure-owned groups
+// (handling same-score linked staves sharing one Measure as well as cross-staff groups in Excerpts)
+std::vector<LinkedGroupTarget> resolveLinkedGroupTargets(EngravingItem* owner, const std::vector<EngravingItem*>& elements)
+{
+    std::vector<LinkedGroupTarget> targets;
+    if (!owner || elements.empty()) {
+        return targets;
+    }
+
+    if (!owner->isMeasure()) {
+        for (EngravingObject* linkedObj : owner->linkList()) {
+            if (linkedObj == owner) {
+                continue;
+            }
+            EngravingItem* linkedOwner = toEngravingItem(linkedObj);
+            if (!linkedOwner || !linkedOwner->parenthesisGroups()) {
+                continue;
+            }
+            Staff* linkedStaff = linkedOwner->staff();
+            std::vector<EngravingItem*> linkedElements;
+            linkedElements.reserve(elements.size());
+            for (EngravingItem* el : elements) {
+                EngravingItem* linkedEl = el ? el->findLinkedInStaff(linkedStaff) : nullptr;
+                if (linkedEl) {
+                    linkedElements.push_back(linkedEl);
+                }
+            }
+            if (!linkedElements.empty()) {
+                targets.push_back({ linkedOwner, std::move(linkedElements) });
+            }
+        }
+        return targets;
+    }
+
+    const Measure* ownerMeasure = toMeasure(owner);
+    Staff* srcStaff = elements.front()->staff();
+    if (!srcStaff) {
+        return targets;
+    }
+
+    for (Staff* targetAnchorStaff : srcStaff->staffList()) {
+        if (!targetAnchorStaff || targetAnchorStaff == srcStaff) {
+            continue;
+        }
+        Score* targetScore = targetAnchorStaff->score();
+        Part* targetPart = targetAnchorStaff->part();
+        Measure* targetMeasure = targetScore ? targetScore->tick2measure(ownerMeasure->tick()) : nullptr;
+        if (!targetMeasure || !targetPart) {
+            continue;
+        }
+
+        std::vector<EngravingItem*> linkedElements;
+        linkedElements.reserve(elements.size());
+        for (EngravingItem* el : elements) {
+            if (!el) {
+                continue;
+            }
+            EngravingItem* linkedEl = nullptr;
+            if (el->staff() == srcStaff) {
+                linkedEl = el->findLinkedInStaff(targetAnchorStaff);
+            } else if (el->staff()) {
+                // Cross-staff group member: match its linked counterpart within targetPart on targetScore
+                for (EngravingObject* candObj : el->linkList()) {
+                    EngravingItem* cand = toEngravingItem(candObj);
+                    if (cand && cand != el && cand->score() == targetScore && cand->part() == targetPart
+                        && cand->staff() != targetAnchorStaff) {
+                        linkedEl = cand;
+                        break;
+                    }
+                }
+            }
+            if (linkedEl && !muse::contains(elements, linkedEl) && !muse::contains(linkedElements, linkedEl)) {
+                linkedElements.push_back(linkedEl);
+            }
+        }
+
+        if (linkedElements.empty()) {
+            continue;
+        }
+        std::sort(linkedElements.begin(), linkedElements.end(), ParenthesisGroup::elementIsBefore);
+        bool duplicate = false;
+        for (const LinkedGroupTarget& existing : targets) {
+            if (existing.owner == targetMeasure && existing.elements == linkedElements) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) {
+            targets.push_back({ targetMeasure, std::move(linkedElements) });
+        }
+    }
+
+    return targets;
+}
+
+std::vector<Parenthesis*> snapshotLinkedParens(Parenthesis* paren)
+{
+    std::vector<Parenthesis*> result;
+    if (!paren) {
+        return result;
+    }
+    for (EngravingObject* obj : paren->linkList()) {
+        if (obj && obj->isParenthesis()) {
+            result.push_back(toParenthesis(obj));
+        }
+    }
+    return result;
+}
 } // namespace
 
 EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(const Parenthesis* paren)
@@ -735,6 +888,9 @@ EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(con
     state.bracketLineWidthFlags = paren->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
     state.bracketHookLen = paren->bracketHookLen();
     state.bracketHookLenFlags = paren->propertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+    state.bracketHookPos = paren->bracketHookPos();
+    state.useSmuflSymbol = paren->useSmuflSymbol();
+    state.useSmuflSymbolFlags = paren->propertyFlags(Pid::PARENTHESIS_USE_SMUFL_SYMBOL);
     state.syncPair = paren->syncPair();
     return state;
 }
@@ -747,6 +903,7 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
 
     auto applyAllStyled = [this](Parenthesis* target) {
         applyStyledProperty(target, Pid::PARENTHESIS_STYLE, style, styleFlags);
+        applyStyledProperty(target, Pid::PARENTHESIS_USE_SMUFL_SYMBOL, useSmuflSymbol, useSmuflSymbolFlags);
         applyStyledProperty(target, Pid::PARENTHESIS_MID_WIDTH, midWidth, midWidthFlags);
         applyStyledProperty(target, Pid::PARENTHESIS_END_WIDTH, endWidth, endWidthFlags);
         applyStyledProperty(target, Pid::PARENTHESIS_CURVATURE, curvature, curvatureFlags);
@@ -768,6 +925,7 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
             }
             linkedParen->setTopExtension(topExtension);
             linkedParen->setBottomExtension(bottomExtension);
+            linkedParen->setBracketHookPos(bracketHookPos);
             if (applySyncPair) {
                 linkedParen->setSyncPair(syncPair);
             }
@@ -783,6 +941,7 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren, bo
         paren->undoChangeProperty(Pid::PARENTHESIS_SYNC_PAIR, syncPair);
     }
     applyCommonPropertiesTo(paren);
+    paren->undoChangeProperty(Pid::BRACKET_HOOK_POS, bracketHookPos);
     applyAllStyled(paren);
 }
 
@@ -804,6 +963,7 @@ void EditParentheses::ParenthesisState::applyCommonPropertiesTo(Parenthesis* par
     }
     paren->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, topExtension);
     paren->undoChangeProperty(Pid::PARENTHESIS_BOTTOM_EXTENSION, bottomExtension);
+    applyStyledProperty(paren, Pid::PARENTHESIS_USE_SMUFL_SYMBOL, useSmuflSymbol, useSmuflSymbolFlags);
 }
 
 void EditParentheses::ParenthesisState::applyStyleSpecificPropertiesTo(Parenthesis* paren) const
@@ -816,6 +976,7 @@ void EditParentheses::ParenthesisState::applyStyleSpecificPropertiesTo(Parenthes
     if (paren->parenthesisStyle() == ParenthesisStyle::BRACKET) {
         applyStyledProperty(paren, Pid::PARENTHESIS_BRACKET_LINE_WIDTH, bracketLineWidth, bracketLineWidthFlags);
         applyStyledProperty(paren, Pid::PARENTHESIS_BRACKET_HOOK_LEN, bracketHookLen, bracketHookLenFlags);
+        paren->undoChangeProperty(Pid::BRACKET_HOOK_POS, bracketHookPos);
     } else {
         applyStyledProperty(paren, Pid::PARENTHESIS_MID_WIDTH, midWidth, midWidthFlags);
         applyStyledProperty(paren, Pid::PARENTHESIS_END_WIDTH, endWidth, endWidthFlags);
@@ -837,20 +998,6 @@ EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::cap
     return state;
 }
 
-EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::capture(const NoteParenthesisInfo* info)
-{
-    ParenthesisPairState state;
-    if (!info) {
-        return state;
-    }
-    if (const Parenthesis* anyParen = info->anyParen()) {
-        state.generated = anyParen->generated();
-    }
-    state.left = ParenthesisState::capture(info->leftParen());
-    state.right = ParenthesisState::capture(info->rightParen());
-    return state;
-}
-
 bool EditParentheses::canHaveParentheses(const EngravingItem* item)
 {
     if (!item) {
@@ -861,9 +1008,13 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
     case ElementType::PARENTHESIS:
     case ElementType::NOTE:
     case ElementType::ACCIDENTAL:
+    case ElementType::STEM:
+    case ElementType::NOTEDOT:
     case ElementType::HARMONY:
     case ElementType::TIMESIG:
         return true;
+    case ElementType::REST:
+        return !toRest(item)->isMMRest() && !toRest(item)->isGap();
     case ElementType::ARTICULATION:
     case ElementType::ORNAMENT:
     case ElementType::TAPPING:
@@ -887,10 +1038,6 @@ bool EditParentheses::canAcceptParenthesisPrototype(const EngravingItem* item, c
 
     if (!matchesPaletteTargetType(item, prototype->paletteTargetType())) {
         return false;
-    }
-
-    if (item->isAccidental()) {
-        return resolvedMode == ParenthesesMode::BOTH;
     }
 
     if (item->isTimeSig()) {
@@ -1041,29 +1188,6 @@ void EditParentheses::applyPairStateToParenthesisGroup(EngravingItem* owner, con
     }
 }
 
-void EditParentheses::applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state)
-{
-    if (!chord || !info) {
-        return;
-    }
-
-    if (Parenthesis* leftParen = info->leftParen()) {
-        if (state.left.exists) {
-            state.left.applyPropertiesTo(leftParen);
-        } else {
-            EditChord::removeSingleChordParenthesis(chord, leftParen);
-        }
-    }
-
-    if (Parenthesis* rightParen = info->rightParen()) {
-        if (state.right.exists) {
-            state.right.applyPropertiesTo(rightParen);
-        } else {
-            EditChord::removeSingleChordParenthesis(chord, rightParen);
-        }
-    }
-}
-
 void EditParentheses::syncParenthesisToPartner(Parenthesis* target, const Parenthesis* source)
 {
     if (!target || !source || target == source) {
@@ -1133,7 +1257,8 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
 
     const ElementType paletteTargetType = prototype->paletteTargetType();
     const bool applyAsPair = resolvedMode == ParenthesesMode::BOTH;
-    std::vector<Note*> notes;
+    std::vector<EngravingItem*> noteRestItems;
+    std::vector<EngravingItem*> accidentals;
     std::vector<Articulation*> articulations;
     std::set<const Parenthesis*> handledParens;
 
@@ -1164,19 +1289,12 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
             result.push_back(targetParen);
             continue;
         }
-        if (el->isNote()) {
-            notes.push_back(toNote(el));
+        if (el->isNote() || el->isRest()) {
+            noteRestItems.push_back(el);
+        } else if (el->isAccidental()) {
+            accidentals.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (el->isAccidental()) {
-            if (!applyAsPair) {
-                continue;
-            }
-            const AccidentalBracket target = prototype->parenthesisStyle() == ParenthesisStyle::BRACKET
-                                             ? AccidentalBracket::BRACKET
-                                             : AccidentalBracket::PARENTHESIS;
-            toAccidental(el)->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, static_cast<int>(target));
-            result.push_back(el);
         } else if (el->isTimeSig()) {
             if (!applyAsPair || prototype->parenthesisStyle() != ParenthesisStyle::PARENTHESIS) {
                 continue;
@@ -1192,8 +1310,12 @@ std::vector<EngravingItem*> EditParentheses::applyParenthesisToItems(Transaction
         }
     }
 
-    if (!notes.empty()) {
-        std::vector<EngravingItem*> applied = applyParenthesisToNotes(notes, prototype, resolvedMode);
+    if (!noteRestItems.empty()) {
+        std::vector<EngravingItem*> applied = applyParenthesisToNoteRestItems(noteRestItems, prototype, resolvedMode);
+        result.insert(result.end(), applied.begin(), applied.end());
+    }
+    if (!accidentals.empty()) {
+        std::vector<EngravingItem*> applied = applyParenthesisToAccidentals(accidentals, prototype, resolvedMode);
         result.insert(result.end(), applied.begin(), applied.end());
     }
     if (!articulations.empty()) {
@@ -1248,7 +1370,8 @@ void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::opti
 void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
                                             std::optional<ParenthesisStyle> style)
 {
-    std::vector<Note*> notes;
+    std::vector<EngravingItem*> noteRestItems;
+    std::vector<EngravingItem*> accidentals;
     std::vector<Articulation*> articulations;
 
     for (EngravingItem* el : items) {
@@ -1261,15 +1384,12 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
             }
             continue;
         }
-        if (el->isNote()) {
-            notes.push_back(toNote(el));
+        if (el->isNote() || el->isRest()) {
+            noteRestItems.push_back(el);
+        } else if (el->isAccidental()) {
+            accidentals.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (el->isAccidental()) {
-            const AccidentalBracket target = (style.has_value() && *style == ParenthesisStyle::BRACKET)
-                                             ? AccidentalBracket::BRACKET
-                                             : AccidentalBracket::PARENTHESIS;
-            toAccidental(el)->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, static_cast<int>(target));
         } else if (el->isTimeSig()) {
             if (!style.has_value() || *style == ParenthesisStyle::PARENTHESIS) {
                 TimeSig* ts = toTimeSig(el);
@@ -1283,9 +1403,29 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
         }
     }
 
-    if (!notes.empty()) {
-        addParenthesesToNotes(tx, notes, style);
+    if (!noteRestItems.empty()) {
+        auto groups = getNoteRestGroups(noteRestItems, /*expandBetweenChordNotes*/ true);
+        for (auto& [key, groupItems] : groups) {
+            if (key.measure && !groupItems.empty()) {
+                addParenthesesToTarget(makeGroupTargetOps(key.measure, groupItems), style);
+            }
+        }
     }
+
+    if (!accidentals.empty()) {
+        auto accGroups = getAccidentalGroups(accidentals);
+        for (auto& [key, groupItems] : accGroups) {
+            if (key.measure && !groupItems.empty()) {
+                addParenthesesToTarget(makeGroupTargetOps(key.measure, groupItems), style);
+            }
+        }
+        for (EngravingItem* acc : accidentals) {
+            if (!isNoteOwnedAccidental(acc)) {
+                addParenthesesToTarget(makeItemTargetOps(acc), style);
+            }
+        }
+    }
+
     if (!articulations.empty()) {
         addParenthesesToArticulations(tx, articulations, style);
     }
@@ -1293,19 +1433,20 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
 
 void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vector<EngravingItem*>& items)
 {
-    std::vector<Note*> notes;
+    std::vector<EngravingItem*> noteRestItems;
+    std::vector<EngravingItem*> accidentals;
     std::vector<Articulation*> articulations;
 
     for (EngravingItem* el : items) {
         if (!el || el->isParenthesis()) {
             continue;
         }
-        if (el->isNote()) {
-            notes.push_back(toNote(el));
+        if (el->isNote() || el->isRest()) {
+            noteRestItems.push_back(el);
+        } else if (el->isAccidental()) {
+            accidentals.push_back(el);
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
-        } else if (el->isAccidental()) {
-            toAccidental(el)->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, static_cast<int>(AccidentalBracket::NONE));
         } else if (el->isTimeSig()) {
             TimeSig* ts = toTimeSig(el);
             if (ts->largeParentheses()) {
@@ -1320,9 +1461,37 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
         }
     }
 
-    if (!notes.empty()) {
-        removeParenthesesFromNotes(tx, notes);
+    if (!noteRestItems.empty()) {
+        auto groups = getNoteRestGroups(noteRestItems, /*expandBetweenChordNotes*/ false);
+        for (auto& [key, groupItems] : groups) {
+            markNotesHideGeneratedParens(groupItems);
+            bool anyGenerated = false;
+            for (const EngravingItem* el : groupItems) {
+                if (const ParenthesisGroup* g = key.measure->findParenthesisGroupForItem(el);
+                    g && g->anyParen() && g->anyParen()->generated()) {
+                    anyGenerated = true;
+                    break;
+                }
+            }
+            removeElementsFromParenthesisGroup(key.measure, std::move(groupItems), /*removeFromLinked*/ true, anyGenerated);
+        }
     }
+
+    if (!accidentals.empty()) {
+        auto accGroups = getAccidentalGroups(accidentals);
+        for (auto& [key, groupItems] : accGroups) {
+            removeElementsFromParenthesisGroup(key.measure, std::move(groupItems));
+        }
+        for (EngravingItem* acc : accidentals) {
+            if (!isNoteOwnedAccidental(acc)) {
+                clearGeneratedDirectParens(acc);
+                if ((acc->leftParen() && !acc->leftParen()->generated()) || (acc->rightParen() && !acc->rightParen()->generated())) {
+                    acc->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
+                }
+            }
+        }
+    }
+
     if (!articulations.empty()) {
         removeParenthesesFromArticulations(tx, articulations);
     }
@@ -1342,7 +1511,9 @@ bool EditParentheses::removeManagedParenthesis(Parenthesis* paren, bool removeLi
     }
 
     if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
-        if (paren->syncPair() && paren->matchingParenthesis()) {
+        const bool dissolveGroup = (paren->syncPair() && paren->matchingParenthesis()) || !paren->matchingParenthesis();
+        if (dissolveGroup) {
+            markNotesHideGeneratedParens(group->elements());
             removeElementsFromParenthesisGroup(owner, group->elements(), removeLinked, paren->generated());
         } else {
             removeSingleGroupParenthesis(owner, paren, removeLinked);
@@ -1350,31 +1521,17 @@ bool EditParentheses::removeManagedParenthesis(Parenthesis* paren, bool removeLi
         return true;
     }
 
-    if (owner->isChord()) {
-        if (const NoteParenthesisInfo* info = toChord(owner)->findNoteParenthesisInfo(paren)) {
-            if (paren->syncPair() && paren->matchingParenthesis()) {
-                for (Note* note : info->notes()) {
-                    note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-                    note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
-                }
-                EditChord::removeChordParentheses(toChord(owner), info->notes(), removeLinked, paren->generated());
-            } else {
-                EditChord::removeSingleChordParenthesis(toChord(owner), paren, removeLinked);
-            }
-            return true;
-        }
-    }
-
     return false;
 }
 
 void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note*>& notes, std::optional<ParenthesisStyle> style)
 {
-    std::map<Chord*, std::set<Note*, NoteComparator> > notesByChord = getNotesByChord(notes);
-
-    for (auto& [chord, noteSet] : notesByChord) {
-        std::vector<Note*> noteVec(noteSet.begin(), noteSet.end());
-        addParenthesesToTarget(makeNoteGroupTargetOps(chord, noteVec), style);
+    std::vector<EngravingItem*> items(notes.begin(), notes.end());
+    auto groups = getNoteRestGroups(items, /*expandBetweenChordNotes*/ true);
+    for (auto& [key, groupItems] : groups) {
+        if (key.measure && !groupItems.empty()) {
+            addParenthesesToTarget(makeGroupTargetOps(key.measure, groupItems), style);
+        }
     }
 }
 
@@ -1383,22 +1540,10 @@ void EditParentheses::addParenthesesToNotes(Transaction& tx, Score* score, std::
     addParenthesesToNotes(tx, score->selection().uniqueNotes(muse::nidx, false), style);
 }
 
-void EditParentheses::removeParenthesesFromNotes(Transaction&, const std::vector<Note*>& notes)
+void EditParentheses::removeParenthesesFromNotes(Transaction& tx, const std::vector<Note*>& notes)
 {
-    std::map<Chord*, std::set<Note*, NoteComparator> > notesByChord = getNotesByChord(notes);
-
-    for (auto& [chord, noteSet] : notesByChord) {
-        std::vector<Note*> noteVec(noteSet.begin(), noteSet.end());
-
-        for (Note* note : noteVec) {
-            note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
-
-            // User has overriden generated parentheses
-            note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
-        }
-
-        EditChord::removeChordParentheses(chord, std::move(noteVec));
-    }
+    std::vector<EngravingItem*> items(notes.begin(), notes.end());
+    removeParenthesesFromItems(tx, items);
 }
 
 void EditParentheses::removeParenthesesFromNotes(Transaction& tx, Score* score)
@@ -1501,6 +1646,69 @@ void EditParentheses::addParenthesisGroup(EngravingItem* owner, std::vector<Engr
     undoAddParenthesisGroup(owner, std::move(elements), addToLinked, generated);
 }
 
+void EditParentheses::undoAddParenthesisGroup(EngravingItem* owner, Parenthesis* leftParen, Parenthesis* rightParen,
+                                              std::vector<EngravingItem*> elements, bool addToLinked)
+{
+    if (!owner || elements.empty() || !owner->parenthesisGroups() || (!leftParen && !rightParen)) {
+        delete leftParen;
+        delete rightParen;
+        return;
+    }
+
+    std::sort(elements.begin(), elements.end(), ParenthesisGroup::elementIsBefore);
+    elements.erase(std::unique(elements.begin(), elements.end()), elements.end());
+
+    const bool generated = (leftParen && leftParen->generated()) || (rightParen && rightParen->generated());
+    if (leftParen) {
+        leftParen->setOwnershipParent(owner);
+    }
+    if (rightParen) {
+        rightParen->setOwnershipParent(owner);
+    }
+
+    doAddParenthesisGroup(owner, elements, leftParen, rightParen);
+    if (!addToLinked) {
+        return;
+    }
+
+    auto cloneLinkedParen = [generated](Parenthesis* src) -> Parenthesis* {
+        if (!src) {
+            return nullptr;
+        }
+        if (generated) {
+            Parenthesis* copy = src->clone();
+            copy->linkTo(src);
+            return copy;
+        }
+        return toParenthesis(src->linkedClone());
+    };
+
+    for (LinkedGroupTarget& target : resolveLinkedGroupTargets(owner, elements)) {
+        const track_idx_t linkedTrack = target.owner->isMeasure() ? target.elements.front()->track() : target.owner->track();
+        const bool linkedAnyVisible = std::any_of(target.elements.begin(), target.elements.end(), [](const EngravingItem* el) {
+            return el && el->visible();
+        });
+
+        Parenthesis* linkedLeft = cloneLinkedParen(leftParen);
+        if (linkedLeft) {
+            linkedLeft->setScore(target.owner->score());
+            linkedLeft->setOwnershipParent(target.owner);
+            linkedLeft->setTrack(linkedTrack);
+            linkedLeft->setVisible(linkedAnyVisible);
+        }
+
+        Parenthesis* linkedRight = cloneLinkedParen(rightParen);
+        if (linkedRight) {
+            linkedRight->setScore(target.owner->score());
+            linkedRight->setOwnershipParent(target.owner);
+            linkedRight->setTrack(linkedTrack);
+            linkedRight->setVisible(linkedAnyVisible);
+        }
+
+        doAddParenthesisGroup(target.owner, std::move(target.elements), linkedLeft, linkedRight);
+    }
+}
+
 void EditParentheses::removeElementsFromParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool removeFromLinked,
                                                          bool generated)
 {
@@ -1580,6 +1788,7 @@ void EditParentheses::removeSingleGroupParenthesis(EngravingItem* owner, Parenth
 
     Parenthesis* otherParen = (paren == group->leftParen()) ? group->rightParen() : group->leftParen();
     if (!otherParen) {
+        markNotesHideGeneratedParens(group->elements());
         removeElementsFromParenthesisGroup(owner, group->elements(), removeFromLinked, paren->generated());
         return;
     }
@@ -1607,19 +1816,11 @@ void EditParentheses::removeSingleGroupParenthesis(EngravingItem* owner, Parenth
         return;
     }
 
-    for (EngravingObject* linkedObj : owner->linkList()) {
-        if (linkedObj == owner) {
-            removeOne(owner, group, paren);
+    for (Parenthesis* linkedParen : snapshotLinkedParens(paren)) {
+        EngravingItem* linkedOwner = linkedParen->ownershipParentItem();
+        if (!linkedOwner) {
             continue;
         }
-
-        EngravingItem* linkedOwner = toEngravingItem(linkedObj);
-        Staff* linkedStaff = linkedOwner->staff();
-        Parenthesis* linkedParen = toParenthesis(paren->findLinkedInStaff(linkedStaff));
-        if (!linkedParen) {
-            continue;
-        }
-
         ParenthesisGroup* linkedGroup = linkedOwner->findParenthesisGroup(linkedParen);
         if (!linkedGroup) {
             continue;
@@ -1634,15 +1835,156 @@ void EditParentheses::removeSingleGroupParenthesis(EngravingItem* owner, Parenth
     }
 }
 
-std::vector<EngravingItem*> EditParentheses::applyParenthesisToNotes(const std::vector<Note*>& notes, const Parenthesis* prototype,
-                                                                     ParenthesesMode mode)
+void EditParentheses::validateAndSplitParenthesisGroups(Measure* measure)
+{
+    if (!measure || !measure->parenthesisGroups() || measure->parenthesisGroups()->empty()) {
+        return;
+    }
+
+    Score* score = measure->score();
+    if (!score) {
+        return;
+    }
+    const DummyParent* dummy = score->dummy();
+    const ParenthesisGroupList groupsSnapshot = *measure->parenthesisGroups();
+
+    for (ParenthesisGroup* group : groupsSnapshot) {
+        // Re-check membership because splitting/removing a group may also remove its linked twin on the same Measure
+        if (!group || !muse::contains(*measure->parenthesisGroups(), group)) {
+            continue;
+        }
+        const Parenthesis* anyParen = group->anyParen();
+        if (!anyParen || anyParen->generated()) {
+            continue;
+        }
+
+        auto isLiveNote = [dummy](const Note* note) -> bool {
+            if (!note) {
+                return false;
+            }
+            const Chord* ch = note->chord();
+            if (!ch || !ch->ownershipParent() || ch->ownershipParent() == dummy
+                || !muse::contains(ch->notes(), const_cast<Note*>(note))) {
+                return false;
+            }
+            if (ch->isGrace()) {
+                const EngravingItem* parentChord = ch->ownershipParentItem();
+                if (!parentChord || !parentChord->isChord()
+                    || !muse::contains(toChord(parentChord)->graceNotes(), const_cast<Chord*>(ch))) {
+                    return false;
+                }
+                ch = toChord(parentChord);
+            }
+            const Segment* seg = ch->segment();
+            return seg && seg->measure() && seg->element(ch->track()) == ch;
+        };
+
+        std::vector<EngravingItem*> liveElements;
+        liveElements.reserve(group->size());
+        for (EngravingItem* el : group->elements()) {
+            if (!el || !el->ownershipParent() || el->ownershipParent() == dummy || !el->findMeasure()) {
+                continue;
+            }
+            if (el->isNote() && !isLiveNote(toNote(el))) {
+                continue;
+            }
+            if (el->isRest()) {
+                const Segment* seg = toRest(el)->segment();
+                if (!seg || !seg->measure() || seg->element(el->track()) != el) {
+                    continue;
+                }
+            }
+            if (el->isAccidental()) {
+                const Note* note = toAccidental(el)->note();
+                if (!note || note->accidental() != el || !isLiveNote(note)) {
+                    continue;
+                }
+            }
+            liveElements.push_back(el);
+        }
+
+        if (liveElements.empty()) {
+            undoRemoveParenthesisGroup(measure, group->leftParen(), group->rightParen(), /*removeFromLinked*/ true);
+            continue;
+        }
+
+        const bool isTickGrouped = std::all_of(liveElements.begin(), liveElements.end(), [](const EngravingItem* el) {
+            return el->isNote() || el->isRest() || el->isAccidental();
+        });
+        if (!isTickGrouped) {
+            continue;
+        }
+
+        std::map<MeasureGroupKey, std::vector<EngravingItem*> > buckets;
+        for (EngravingItem* el : liveElements) {
+            MeasureGroupKey key { el->findMeasure(), el->tick(), el->part(), graceChordKeyForElement(el) };
+            buckets[key].push_back(el);
+        }
+
+        if (buckets.size() == 1 && buckets.begin()->first.measure == measure && liveElements.size() == group->size()) {
+            continue;
+        }
+
+        const ParenthesisPairState state = ParenthesisPairState::capture(group);
+        undoRemoveParenthesisGroup(measure, group->leftParen(), group->rightParen(), /*removeFromLinked*/ true);
+
+        for (auto& [key, bucketElements] : buckets) {
+            Measure* dstMeasure = key.measure;
+            if (!dstMeasure) {
+                continue;
+            }
+            bucketElements.erase(std::remove_if(bucketElements.begin(), bucketElements.end(), [dstMeasure](const EngravingItem* el) {
+                return !el || dstMeasure->findParenthesisGroupForItem(el) != nullptr;
+            }), bucketElements.end());
+            if (bucketElements.empty()) {
+                continue;
+            }
+
+            addParenthesisGroup(dstMeasure, bucketElements, /*addToLinked*/ true, state.generated);
+            applyPairStateToParenthesisGroup(dstMeasure, dstMeasure->findParenthesisGroupForItem(bucketElements.front()), state,
+                                             /*syncLinked*/ true);
+        }
+    }
+}
+
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToNoteRestItems(const std::vector<EngravingItem*>& items,
+                                                                             const Parenthesis* prototype, ParenthesesMode mode)
 {
     std::vector<EngravingItem*> result;
-    std::map<Chord*, std::set<Note*, NoteComparator> > notesByChord = getNotesByChord(notes);
+    auto groups = getNoteRestGroups(items, /*expandBetweenChordNotes*/ true);
 
-    for (auto& [chord, noteSet] : notesByChord) {
-        std::vector<Note*> noteVec(noteSet.begin(), noteSet.end());
-        if (EngravingItem* applied = applyPrototypeToTarget(makeNoteGroupTargetOps(chord, noteVec), prototype, mode)) {
+    for (auto& [key, groupItems] : groups) {
+        if (!key.measure || groupItems.empty()) {
+            continue;
+        }
+        if (EngravingItem* applied = applyPrototypeToTarget(makeGroupTargetOps(key.measure, groupItems), prototype, mode)) {
+            result.push_back(applied);
+        }
+    }
+
+    return result;
+}
+
+std::vector<EngravingItem*> EditParentheses::applyParenthesisToAccidentals(const std::vector<EngravingItem*>& accidentals,
+                                                                           const Parenthesis* prototype, ParenthesesMode mode)
+{
+    std::vector<EngravingItem*> result;
+    auto accGroups = getAccidentalGroups(accidentals);
+
+    for (auto& [key, groupItems] : accGroups) {
+        if (!key.measure || groupItems.empty()) {
+            continue;
+        }
+        if (EngravingItem* applied = applyPrototypeToTarget(makeGroupTargetOps(key.measure, groupItems), prototype, mode)) {
+            result.push_back(applied);
+        }
+    }
+
+    for (EngravingItem* acc : accidentals) {
+        if (!acc || isNoteOwnedAccidental(acc)) {
+            continue;
+        }
+        if (EngravingItem* applied = applyPrototypeToTarget(makeItemTargetOps(acc), prototype, mode)) {
             result.push_back(applied);
         }
     }
@@ -1686,7 +2028,7 @@ void EditParentheses::undoAddParenthesisGroup(EngravingItem* owner, std::vector<
         return el && el->visible();
     });
 
-    const track_idx_t track = owner->track();
+    const track_idx_t track = owner->isMeasure() ? elements.front()->track() : owner->track();
     Parenthesis* leftParen = Factory::createParenthesis(owner);
     leftParen->setTrack(track);
     leftParen->setDirection(DirectionH::LEFT);
@@ -1699,64 +2041,7 @@ void EditParentheses::undoAddParenthesisGroup(EngravingItem* owner, std::vector<
     rightParen->setGenerated(generated);
     rightParen->setVisible(anyVisible);
 
-    if (!addToLinked) {
-        doAddParenthesisGroup(owner, std::move(elements), leftParen, rightParen);
-        return;
-    }
-
-    // Link directly without pushing a Link undo command when parentheses are layout-generated
-    auto cloneLinkedParen = [generated](Parenthesis* src) -> Parenthesis* {
-        if (generated) {
-            Parenthesis* copy = src->clone();
-            copy->linkTo(src);
-            return copy;
-        }
-        return toParenthesis(src->linkedClone());
-    };
-
-    for (EngravingObject* linkedObj : owner->linkList()) {
-        if (linkedObj == owner) {
-            doAddParenthesisGroup(owner, elements, leftParen, rightParen);
-            continue;
-        }
-
-        EngravingItem* linkedOwner = toEngravingItem(linkedObj);
-        if (!linkedOwner->parenthesisGroups()) {
-            continue;
-        }
-        Score* linkedScore = linkedOwner->score();
-        Staff* linkedStaff = linkedOwner->staff();
-
-        std::vector<EngravingItem*> linkedElements;
-        linkedElements.reserve(elements.size());
-        for (EngravingItem* el : elements) {
-            EngravingItem* linkedEl = el ? el->findLinkedInStaff(linkedStaff) : nullptr;
-            if (linkedEl) {
-                linkedElements.push_back(linkedEl);
-            }
-        }
-        if (linkedElements.empty()) {
-            continue;
-        }
-
-        const bool linkedAnyVisible = std::any_of(linkedElements.begin(), linkedElements.end(), [](const EngravingItem* el) {
-            return el && el->visible();
-        });
-
-        Parenthesis* linkedLeft = cloneLinkedParen(leftParen);
-        linkedLeft->setScore(linkedScore);
-        linkedLeft->setOwnershipParent(linkedOwner);
-        linkedLeft->setTrack(linkedOwner->track());
-        linkedLeft->setVisible(linkedAnyVisible);
-
-        Parenthesis* linkedRight = cloneLinkedParen(rightParen);
-        linkedRight->setScore(linkedScore);
-        linkedRight->setOwnershipParent(linkedOwner);
-        linkedRight->setTrack(linkedOwner->track());
-        linkedRight->setVisible(linkedAnyVisible);
-
-        doAddParenthesisGroup(linkedOwner, std::move(linkedElements), linkedLeft, linkedRight);
-    }
+    undoAddParenthesisGroup(owner, leftParen, rightParen, std::move(elements), addToLinked);
 }
 
 void EditParentheses::undoRemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* parenKey,
@@ -1771,22 +2056,29 @@ void EditParentheses::undoRemoveElementFromParenthesisGroup(EngravingItem* owner
         return;
     }
 
-    for (EngravingObject* linkedObj : owner->linkList()) {
-        if (linkedObj == owner) {
+    for (Parenthesis* linkedParen : snapshotLinkedParens(parenKey)) {
+        EngravingItem* linkedOwner = linkedParen->ownershipParentItem();
+        if (!linkedOwner) {
+            continue;
+        }
+        if (linkedParen == parenKey && linkedOwner == owner) {
             doRemoveElementFromParenthesisGroup(owner, element, parenKey);
             continue;
         }
 
-        EngravingItem* linkedOwner = toEngravingItem(linkedObj);
-        Staff* linkedStaff = linkedOwner->staff();
-        Parenthesis* linkedParenKey = toParenthesis(parenKey->findLinkedInStaff(linkedStaff));
-        EngravingItem* linkedElement = element ? element->findLinkedInStaff(linkedStaff) : nullptr;
-        if (!linkedParenKey || !linkedElement) {
+        const ParenthesisGroup* linkedGroup = linkedOwner->findParenthesisGroup(linkedParen);
+        if (!linkedGroup) {
             continue;
         }
-
-        if (linkedOwner->findParenthesisGroupForItem(linkedElement)) {
-            doRemoveElementFromParenthesisGroup(linkedOwner, linkedElement, linkedParenKey);
+        EngravingItem* linkedElement = nullptr;
+        for (EngravingItem* cand : linkedGroup->elements()) {
+            if (cand && element && (cand == element || element->isLinked(cand))) {
+                linkedElement = cand;
+                break;
+            }
+        }
+        if (linkedElement) {
+            doRemoveElementFromParenthesisGroup(linkedOwner, linkedElement, linkedParen);
         }
     }
 }
@@ -1804,22 +2096,12 @@ void EditParentheses::undoRemoveParenthesisGroup(EngravingItem* owner, Parenthes
         return;
     }
 
-    for (EngravingObject* linkedObj : owner->linkList()) {
-        if (linkedObj == owner) {
-            doRemoveParenthesisGroup(owner, parenKey);
+    for (Parenthesis* linkedParen : snapshotLinkedParens(parenKey)) {
+        EngravingItem* linkedOwner = linkedParen->ownershipParentItem();
+        if (!linkedOwner) {
             continue;
         }
-
-        EngravingItem* linkedOwner = toEngravingItem(linkedObj);
-        Staff* linkedStaff = linkedOwner->staff();
-        Parenthesis* linkedLeft = leftParen ? toParenthesis(leftParen->findLinkedInStaff(linkedStaff)) : nullptr;
-        Parenthesis* linkedRight = rightParen ? toParenthesis(rightParen->findLinkedInStaff(linkedStaff)) : nullptr;
-        Parenthesis* linkedParenKey = linkedLeft ? linkedLeft : linkedRight;
-        if (!linkedParenKey) {
-            continue;
-        }
-
-        doRemoveParenthesisGroup(linkedOwner, linkedParenKey);
+        doRemoveParenthesisGroup(linkedOwner, linkedParen);
     }
 }
 

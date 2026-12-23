@@ -33,6 +33,7 @@
 
 #include "beamtremololayout.h"
 #include "chordlayout.h"
+#include "parenthesislayout.h"
 #include "stemlayout.h"
 
 using namespace mu::engraving;
@@ -407,6 +408,14 @@ void TremoloLayout::createBeamSegments(TremoloTwoChord* item, const LayoutContex
             }
             // calling extendStem with addition 0.0 still sizes the stem to the manually adjusted height of the trem.
             BeamTremoloLayout::extendStem(item->ldata(), chord, addition);
+        }
+    }
+
+    for (Chord* chord : { item->chord1(), item->chord2() }) {
+        if (chord) {
+            if (Stem* stem = chord->stem(); stem && (stem->leftParen() || stem->rightParen())) {
+                ParenthesisLayout::layoutParentheses(stem, ctx);
+            }
         }
     }
 }

@@ -24,6 +24,7 @@
 
 #include "accidentalslayout.h"
 #include "layoutcontext.h"
+#include "parenthesislayout.h"
 #include "../paddingtable.h"
 #include "shape.h"
 #include "tlayout.h"
@@ -31,7 +32,9 @@
 #include "dom/accidental.h"
 #include "dom/chord.h"
 #include "dom/ledgerline.h"
+#include "dom/measure.h"
 #include "dom/note.h"
+#include "dom/parenthesis.h"
 #include "dom/score.h"
 
 using namespace mu::engraving;
@@ -97,14 +100,47 @@ void AccidentalsLayout::layoutAccidentals(const std::vector<Chord*>& chords, Lay
         acc->setbbox(RectF());
     }
 
+    std::vector<std::pair<Measure*, const ParenthesisGroup*> > accidentalGroups;
     for (Accidental* acc : allAccidentals) {
         acc->setPos(0.0, 0.0);
         acc->computeMag();
         TLayout::layoutAccidental(acc, acc->mutldata(), ctx.conf());
+        if (const ParenthesisGroup* group = acc->elementParenthesisGroup()) {
+            if (Measure* m = acc->findMeasure()) {
+                std::pair<Measure*, const ParenthesisGroup*> entry { m, group };
+                if (!muse::contains(accidentalGroups, entry)) {
+                    accidentalGroups.push_back(entry);
+                }
+            }
+        } else if (acc->leftParen() || acc->rightParen()) {
+            ParenthesisLayout::layoutParentheses(acc, ctx);
+        }
+    }
+
+    // Pre-layout accidental parenthesis groups and temporarily expand accidental shapes for column placement,
+    // then restore bare glyph shapes so accidental hit-testing/selection stays independent of its parentheses.
+    for (const auto& [m, group] : accidentalGroups) {
+        ParenthesisLayout::layoutParenthesisGroup(m, group, ctx);
+    }
+    std::vector<std::pair<Accidental*, Shape> > savedBareShapes;
+    for (Accidental* acc : allAccidentals) {
+        if (acc->hasParentheses()) {
+            savedBareShapes.emplace_back(acc, acc->ldata()->shape());
+            ParenthesisLayout::expandAccidentalShapeForParentheses(acc);
+        }
     }
 
     AccidentalsLayoutContext accidentalsLayoutContext(std::move(allAccidentals), chords);
     doAccidentalPlacement(accidentalsLayoutContext);
+
+    for (auto& [acc, bareShape] : savedBareShapes) {
+        acc->mutldata()->setShape(bareShape);
+    }
+
+    // Snap accidental parenthesis groups to final placed accidental coordinates
+    for (const auto& [m, group] : accidentalGroups) {
+        ParenthesisLayout::layoutParenthesisGroup(m, group, ctx);
+    }
 }
 
 void AccidentalsLayout::collectAccidentals(const std::vector<Chord*> chords, std::vector<Accidental*>& allAccidentals,
@@ -738,7 +774,8 @@ void AccidentalsLayout::applyOrderingOffsets(std::vector<Accidental*>& accidenta
     std::sort(accidentals.begin(), accidentals.end(), [](const Accidental* acc1, const Accidental* acc2) {
         int stackingOrder1 = acc1->stackingOrder();
         int stackingOrder2 = acc2->stackingOrder();
-        return stackingOrder1 == stackingOrder2 ? acc1->stackingOrderOffset() < acc2->stackingOrderOffset() : stackingOrder1 < stackingOrder2;
+        return stackingOrder1 == stackingOrder2 ? acc1->stackingOrderOffset() < acc2->stackingOrderOffset() : stackingOrder1
+               < stackingOrder2;
     });
 }
 
@@ -880,7 +917,7 @@ bool AccidentalsLayout::isExceptionOfFourth(const Accidental* acc1, const Accide
         return false;
     }
 
-    if ((acc1->bracket() == AccidentalBracket::BRACKET || acc2->bracket() == AccidentalBracket::BRACKET)
+    if ((acc1->parenthesisStyle() == ParenthesisStyle::BRACKET || acc2->parenthesisStyle() == ParenthesisStyle::BRACKET)
         && acc1->mag() == 1 && acc2->mag() == 1) {
         return false;
     }
@@ -930,7 +967,7 @@ double AccidentalsLayout::kerningOfFourth(const Shape& accShape, const ShapeElem
 double AccidentalsLayout::additionalPaddingForVerticals(const Accidental* acc, const EngravingItem* item,
                                                         const AccidentalsLayoutContext& ctx)
 {
-    if (acc->accidentalType() != AccidentalType::NATURAL || acc->bracket() != AccidentalBracket::NONE
+    if (acc->accidentalType() != AccidentalType::NATURAL || acc->hasParentheses()
         || (!item->isAccidental() && !item->isStem())) {
         return 0.0;
     }

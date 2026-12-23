@@ -230,7 +230,6 @@ enum class AccidentalBracket {
     NONE        = int(mu::engraving::AccidentalBracket::NONE),
     PARENTHESIS = int(mu::engraving::AccidentalBracket::PARENTHESIS),
     BRACKET     = int(mu::engraving::AccidentalBracket::BRACKET),
-    BRACE       = int(mu::engraving::AccidentalBracket::BRACE),
 };
 Q_ENUM_NS(AccidentalBracket);
 

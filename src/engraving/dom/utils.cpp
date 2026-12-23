@@ -1289,6 +1289,14 @@ std::unordered_set<EngravingItem*> collectElementsAnchoredToChordRest(const Chor
             }
         }
     }
+    if (const ParenthesisGroup* crGroup = cr->elementParenthesisGroup()) {
+        if (crGroup->leftParen()) {
+            elems.emplace(crGroup->leftParen());
+        }
+        if (crGroup->rightParen()) {
+            elems.emplace(crGroup->rightParen());
+        }
+    }
     if (!cr->isChord()) {
         return elems;
     }
@@ -1367,13 +1375,12 @@ std::unordered_set<EngravingItem*> collectElementsAnchoredToNote(const Note* not
             elems.emplace(sp);
         }
     }
-    const NoteParenthesisInfo* noteParenInfo = note->parenthesisInfo();
-    if (noteParenInfo && noteParenInfo->notes().size()) {
-        if (noteParenInfo->leftParen()) {
-            elems.emplace(noteParenInfo->leftParen());
+    if (const ParenthesisGroup* parenGroup = note->elementParenthesisGroup(); parenGroup && !parenGroup->empty()) {
+        if (parenGroup->leftParen()) {
+            elems.emplace(parenGroup->leftParen());
         }
-        if (noteParenInfo->rightParen()) {
-            elems.emplace(noteParenInfo->rightParen());
+        if (parenGroup->rightParen()) {
+            elems.emplace(parenGroup->rightParen());
         }
     }
     return elems;

@@ -25,6 +25,7 @@
 #include "layoutcontext.h"
 
 namespace mu::engraving {
+class Measure;
 class Segment;
 class System;
 struct ParenPaddingTable;
@@ -36,6 +37,9 @@ class ParenthesisLayout
 public:
     static void layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx);
     static void layoutElementParenthesisGroups(const EngravingItem* owner, const LayoutContext& ctx);
+    static void layoutMeasureAccidentalParenthesisGroups(const Measure* measure, const LayoutContext& ctx);
+    static void expandAccidentalShapeForParentheses(Accidental* acc);
+    static void layoutMeasureParenthesisGroups(const Measure* measure, const LayoutContext& ctx);
     static void layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx);
     static void layoutChordParentheses(const Chord* chord, const LayoutContext& ctx);
     static void layoutParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
@@ -51,7 +55,11 @@ private:
     static void setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner, const ParenthesisGroup* group,
                                const LayoutContext& ctx);
     static void setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static void setNoteRestGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
+                                       const ParenthesisGroup* group, const LayoutContext& ctx);
+    static void setAccidentalValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
+                                    double intrinsicMag, bool isMultiGroup, const LayoutContext& ctx);
+    static void setStemValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setClefValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
@@ -67,6 +75,7 @@ private:
                                   const LayoutContext& ctx);
     static Shape getParentShape(const EngravingItem* parent);
     static Shape getGroupShape(const EngravingItem* owner, const ParenthesisGroup* group);
+    static Shape getGroupCollisionShape(const EngravingItem* owner, const ParenthesisGroup* group);
     static Shape getNoteShape(const Note* note, Parenthesis* paren);
     static bool isInternalParenPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);

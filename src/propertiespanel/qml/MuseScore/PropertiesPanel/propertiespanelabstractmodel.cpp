@@ -412,24 +412,6 @@ static std::optional<ParenthesisTypes::Style> itemParenthesesStyle(const Engravi
     if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
         return parenPairStyle(group->leftParen(), group->rightParen(), hasAny);
     }
-    if (item->isNote()) {
-        const NoteParenthesisInfo* info = toNote(item)->parenthesisInfo();
-        return parenPairStyle(info ? info->leftParen() : nullptr, info ? info->rightParen() : nullptr, hasAny);
-    }
-    if (item->isAccidental()) {
-        const AccidentalBracket bracket = toAccidental(item)->bracket();
-        hasAny = bracket != AccidentalBracket::NONE;
-        if (bracket == AccidentalBracket::NONE) {
-            return ParenthesisTypes::Style::STYLE_NONE;
-        }
-        if (bracket == AccidentalBracket::PARENTHESIS) {
-            return ParenthesisTypes::Style::STYLE_PARENTHESIS;
-        }
-        if (bracket == AccidentalBracket::BRACKET) {
-            return ParenthesisTypes::Style::STYLE_BRACKET;
-        }
-        return std::nullopt;
-    }
     if (item->isTimeSig()) {
         hasAny = toTimeSig(item)->largeParentheses();
         return hasAny ? ParenthesisTypes::Style::STYLE_PARENTHESIS : ParenthesisTypes::Style::STYLE_NONE;

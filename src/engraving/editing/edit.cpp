@@ -2773,6 +2773,29 @@ void Score::removeChordRest(ChordRest* cr, bool clearSegment)
 {
     std::set<Segment*> segments;
     for (EngravingObject* e : cr->linkList()) {
+        EngravingItem* linkedItem = static_cast<EngravingItem*>(e);
+        if (Measure* m = linkedItem->findMeasure()) {
+            std::vector<EngravingItem*> groupedMembers;
+            if (linkedItem->isChord()) {
+                for (Note* n : toChord(linkedItem)->notes()) {
+                    if (!n) {
+                        continue;
+                    }
+                    if (m->findParenthesisGroupForItem(n)) {
+                        groupedMembers.push_back(n);
+                    }
+                    if (Accidental* acc = n->accidental(); acc && m->findParenthesisGroupForItem(acc)) {
+                        groupedMembers.push_back(acc);
+                    }
+                }
+            } else if (linkedItem->isRest() && m->findParenthesisGroupForItem(linkedItem)) {
+                groupedMembers.push_back(linkedItem);
+            }
+            if (!groupedMembers.empty()) {
+                EditParentheses::removeElementsFromParenthesisGroup(m, std::move(groupedMembers),
+                                                                    /*removeFromLinked*/ false, /*generated*/ false);
+            }
+        }
         if (cr->isChord()) {
             std::set<Spanner*> startingSpanners = toChord(e)->startingSpanners();
             for (Spanner* spanner : startingSpanners) {
@@ -2781,7 +2804,7 @@ void Score::removeChordRest(ChordRest* cr, bool clearSegment)
                 }
             }
         }
-        doUndoRemoveElement(static_cast<EngravingItem*>(e));
+        doUndoRemoveElement(linkedItem);
         if (clearSegment) {
             Segment* s = toChordRest(e)->segment();
             if (segments.find(s) == segments.end()) {
@@ -4925,10 +4948,27 @@ void Score::undoRemoveElement(EngravingItem* element, bool removeLinked)
                 pairedPartnerToRemove = partner;
             }
         }
-    } else if (const ParenthesisGroup* group = element->elementParenthesisGroup()) {
-        if (EngravingItem* owner = element->ownershipParentItem()) {
-            const Parenthesis* paren = group->anyParen();
-            EditParentheses::removeElementsFromParenthesisGroup(owner, { element }, removeLinked, paren && paren->generated());
+    } else {
+        auto detachFromParenGroup = [removeLinked](EngravingItem* item) {
+            if (!item) {
+                return;
+            }
+            if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
+                const Parenthesis* paren = group->anyParen();
+                if (EngravingItem* owner = paren ? paren->ownershipParentItem() : item->ownershipParentItem()) {
+                    EditParentheses::removeElementsFromParenthesisGroup(owner, { item }, removeLinked, paren && paren->generated());
+                }
+            }
+        };
+
+        detachFromParenGroup(element);
+        if (element->isNote()) {
+            detachFromParenGroup(toNote(element)->accidental());
+        } else if (element->isChord()) {
+            for (Note* note : toChord(element)->notes()) {
+                detachFromParenGroup(note);
+                detachFromParenGroup(note->accidental());
+            }
         }
     }
     std::vector<Segment*> segments;

@@ -391,7 +391,7 @@ void TLayout::layoutItem(EngravingItem* item, LayoutContext& ctx)
         layoutNoteLineSegment(item_cast<NoteLineSegment*>(item), ctx);
         break;
     case ElementType::ORNAMENT:
-        layoutOrnament(item_cast<const Ornament*>(item), static_cast<Ornament::LayoutData*>(ldata), ctx.conf());
+        layoutOrnament(item_cast<const Ornament*>(item), static_cast<Ornament::LayoutData*>(ldata), ctx);
         break;
     case ElementType::OTTAVA:           layoutOttava(item_cast<Ottava*>(item), ctx);
         break;
@@ -553,85 +553,14 @@ void TLayout::layoutAccidental(const Accidental* item, Accidental::LayoutData* l
         return;
     }
 
+    UNUSED(conf);
     ldata->column = 0;
 
-    auto accidentalSingleSym = [](const Accidental* item) -> SymId
-    {
-        // if the accidental is standard (doubleflat, flat, natural, sharp or double sharp)
-        // and it has either no bracket or parentheses, then we have glyphs straight from smufl.
-
-        if (item->bracket() == AccidentalBracket::PARENTHESIS && !item->parentNoteHasParentheses()) {
-            switch (item->accidentalType()) {
-            case AccidentalType::FLAT:      return SymId::accidentalFlatParens;
-            case AccidentalType::FLAT2:     return SymId::accidentalDoubleFlatParens;
-            case AccidentalType::NATURAL:   return SymId::accidentalNaturalParens;
-            case AccidentalType::SHARP:     return SymId::accidentalSharpParens;
-            case AccidentalType::SHARP2:    return SymId::accidentalDoubleSharpParens;
-            default:
-                break;
-            }
-        }
-        return SymId::noSym;
-    };
-
-    auto accidentalBracketSyms = [](AccidentalBracket type) -> std::pair<SymId, SymId>
-    {
-        switch (type) {
-        case AccidentalBracket::PARENTHESIS: return { SymId::accidentalParensLeft, SymId::accidentalParensRight };
-        case AccidentalBracket::BRACKET: return { SymId::accidentalBracketLeft, SymId::accidentalBracketRight };
-        case AccidentalBracket::BRACE: return { SymId::accidentalCombiningOpenCurlyBrace, SymId::accidentalCombiningCloseCurlyBrace };
-        case AccidentalBracket::NONE: return { SymId::noSym, SymId::noSym };
-        }
-        return { SymId::noSym, SymId::noSym };
-    };
-
     Shape shape;
-
-    // Single?
-    SymId singleSym = accidentalSingleSym(item);
-    if (singleSym != SymId::noSym && conf.engravingFont()->isValid(singleSym)) {
-        Accidental::LayoutData::Sym s(singleSym, 0.0, 0.0);
-        ldata->syms.push_back(s);
-
-        shape.add(item->symShapeWithCutouts(singleSym));
-    }
-    // Multi
-    else {
-        double margin = conf.styleAbsolute(Sid::bracketedAccidentalPadding);
-        double x = 0.0;
-
-        std::pair<SymId, SymId> bracketSyms;
-        bool isNeedBracket = item->bracket() != AccidentalBracket::NONE && !item->parentNoteHasParentheses();
-        if (isNeedBracket) {
-            bracketSyms = accidentalBracketSyms(item->bracket());
-        }
-
-        // Left
-        if (bracketSyms.first != SymId::noSym) {
-            Accidental::LayoutData::Sym ls(bracketSyms.first, 0.0,
-                                           item->bracket() == AccidentalBracket::BRACE ? item->spatium() * 0.4 : 0.0);
-            ldata->syms.push_back(ls);
-            shape.add(item->symBbox(bracketSyms.first), item);
-
-            x += item->symAdvance(bracketSyms.first) + margin;
-        }
-
-        // Main
-        SymId mainSym = item->symId();
-        Accidental::LayoutData::Sym ms(mainSym, x, 0.0);
-        ldata->syms.push_back(ms);
-        shape.add(item->symShapeWithCutouts(mainSym).translated(PointF(x, 0.0)));
-
-        // Right
-        if (bracketSyms.second != SymId::noSym) {
-            x += item->symAdvance(mainSym) + margin;
-
-            Accidental::LayoutData::Sym rs(bracketSyms.second, x,
-                                           item->bracket() == AccidentalBracket::BRACE ? item->spatium() * 0.4 : 0.0);
-            ldata->syms.push_back(rs);
-            shape.add(item->symBbox(bracketSyms.second).translated(x, 0.0), item);
-        }
-    }
+    SymId mainSym = item->symId();
+    Accidental::LayoutData::Sym ms(mainSym, 0.0, 0.0);
+    ldata->syms.push_back(ms);
+    shape.add(item->symShapeWithCutouts(mainSym));
 
     ldata->setShape(shape);
 }
@@ -4256,11 +4185,51 @@ void TLayout::fillNoteShape(const Note* item, Note::LayoutData* ldata)
             continue;
         }
         shape.add(item->symBbox(SymId::augmentationDot).translated(dot->pos()), dot);
+        if (const Parenthesis* lp = dot->leftParen(); lp && lp->addToSkyline()) {
+            shape.add(lp->shape().translated(lp->pos() + dot->pos()));
+        }
+        if (const Parenthesis* rp = dot->rightParen(); rp && rp->addToSkyline()) {
+            shape.add(rp->shape().translated(rp->pos() + dot->pos()));
+        }
     }
 
     Accidental* acc = item->accidental();
     if (acc && acc->addToSkyline()) {
         shape.add(acc->ldata()->shape().translated(acc->pos()));
+        if (const ParenthesisGroup* accGrp = acc->elementParenthesisGroup()) {
+            const Chord* ch = item->chord();
+            const Segment* seg = ch ? ch->segment() : nullptr;
+            if (ch && seg) {
+                const Measure* m = seg->measure();
+                const staff_idx_t anchorStaff = (!accGrp->empty() && accGrp->elements().front())
+                                                ? accGrp->elements().front()->vStaffIdx()
+                                                : item->vStaffIdx();
+                double staffDeltaY = 0.0;
+                if (m && m->system() && anchorStaff != item->vStaffIdx()) {
+                    const StaffLines* anchorLines = m->staffLines(anchorStaff);
+                    const StaffLines* itemLines = m->staffLines(item->vStaffIdx());
+                    if (anchorLines && itemLines) {
+                        staffDeltaY = itemLines->y() - anchorLines->y();
+                    }
+                }
+                const PointF noteInAnchor = item->pos() + ch->pos() + seg->pos() + PointF(0.0, staffDeltaY);
+                const RectF accInNote = acc->ldata()->bbox().translated(acc->pos());
+                const bool isMulti = accGrp->size() > 1;
+                for (const Parenthesis* p : { accGrp->leftParen(), accGrp->rightParen() }) {
+                    if (!p || !p->addToSkyline() || p->ldata()->isSkipDraw() || p->shape().empty()) {
+                        continue;
+                    }
+                    if (isMulti && accInNote.isValid()) {
+                        RectF pRect = p->ldata()->bbox().translated(p->pos() - noteInAnchor);
+                        pRect.setTop(accInNote.top());
+                        pRect.setBottom(accInNote.bottom());
+                        shape.add(pRect, p);
+                    } else {
+                        shape.add(p->shape().translated(p->pos() - noteInAnchor));
+                    }
+                }
+            }
+        }
     }
     const LaissezVib* lv = item->laissezVib();
     const LaissezVibSegment* lvSeg = lv && !lv->segmentsEmpty() ? lv->frontSegment() : nullptr;
@@ -4330,7 +4299,7 @@ void TLayout::layoutJianpuOctaveDot(JianpuOctaveDot* item, LayoutContext& ctx)
     ldata->setBbox(0, -ldata->radius, ldata->len, diameter);
 }
 
-void TLayout::layoutOrnament(const Ornament* item, Ornament::LayoutData* ldata, const LayoutConfiguration& conf)
+void TLayout::layoutOrnament(const Ornament* item, Ornament::LayoutData* ldata, const LayoutContext& ctx)
 {
     LAYOUT_CALL_ITEM(item);
     LD_CONDITION(ldata->symId.has_value());
@@ -4357,7 +4326,11 @@ void TLayout::layoutOrnament(const Ornament* item, Ornament::LayoutData* ldata, 
 
         accLData->setMag(accLData->mag() * ornamentAccidentalMag);
         accLData->syms.clear(); // Invalidate
-        layoutAccidental(accidental, accLData, conf);
+        layoutAccidental(accidental, accLData, ctx.conf());
+        if (accidental->leftParen() || accidental->rightParen()) {
+            ParenthesisLayout::layoutParentheses(accidental, ctx);
+            ParenthesisLayout::expandAccidentalShapeForParentheses(accidental);
+        }
         Shape accidentalShape = accidental->shape();
         double minVertDist = above
                              ? accidentalShape.minVerticalDistance(Shape(ldata->bbox()))
@@ -6651,7 +6624,7 @@ void TLayout::layoutTrillSegment(TrillSegment* item, LayoutContext& ctx)
     Ornament* ornament = trill->ornament();
     if (ornament) {
         if (item->isSingleBeginType()) {
-            TLayout::layoutOrnament(ornament, ornament->mutldata(), ctx.conf());
+            TLayout::layoutOrnament(ornament, ornament->mutldata(), ctx);
         }
         trill->setAccidental(accidentalGoesBelow ? ornament->accidentalBelow() : ornament->accidentalAbove());
         trill->setCueNoteChord(ornament->cueNoteChord());
