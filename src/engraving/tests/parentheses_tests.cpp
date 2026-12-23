@@ -26,26 +26,39 @@
 
 #include "global/io/file.h"
 
+#include <set>
+
 #include "engraving/dom/accidental.h"
 #include "engraving/dom/arpeggio.h"
 #include "engraving/dom/articulation.h"
+#include "engraving/dom/beam.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/clef.h"
 #include "engraving/dom/dynamic.h"
 #include "engraving/dom/factory.h"
 #include "engraving/dom/harmony.h"
+#include "engraving/dom/hook.h"
 #include "engraving/dom/keysig.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/mmrest.h"
 #include "engraving/dom/note.h"
+#include "engraving/dom/notedot.h"
+#include "engraving/dom/ornament.h"
 #include "engraving/dom/parenthesis.h"
+#include "engraving/dom/part.h"
+#include "engraving/dom/rest.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/sig.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftext.h"
+#include "engraving/dom/stem.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/timesig.h"
+#include "engraving/dom/tremolotwochord.h"
 
+#include "engraving/editing/addremoveelement.h"
+#include "engraving/editing/editdata.h"
 #include "engraving/editing/editparentheses.h"
 #include "engraving/editing/editvoice.h"
 #include "engraving/editing/paste.h"
@@ -91,27 +104,49 @@ protected:
         return chord;
     }
 
+    static MasterScore* readXmlScore(const std::string& xml, const String& fileName)
+    {
+        muse::ByteArray data(xml.data(), xml.size());
+        if (!muse::io::File::writeFile(fileName, data)) {
+            return nullptr;
+        }
+        MasterScore* score = ScoreRW::readScore(fileName, /*isAbsolutePath*/ true);
+        muse::io::File::remove(fileName);
+        return score;
+    }
+
+    static size_t countChordNoteParenGroups(const Chord* chord)
+    {
+        std::set<const ParenthesisGroup*> groups;
+        for (const Note* note : chord->notes()) {
+            if (const ParenthesisGroup* group = note->elementParenthesisGroup()) {
+                groups.insert(group);
+            }
+        }
+        return groups.size();
+    }
+
     static void checkChordHasNoParens(Chord* chord)
     {
-        EXPECT_TRUE(chord->noteParentheses().empty());
+        EXPECT_EQ(countChordNoteParenGroups(chord), 0u);
     }
 
     static void checkChordHasParens(Chord* chord, size_t count)
     {
-        EXPECT_EQ(chord->noteParentheses().size(), count);
+        EXPECT_EQ(countChordNoteParenGroups(chord), count);
     }
 
     static void checkAllNotesHaveParenInfo(const std::vector<Note*>& notes)
     {
         for (const Note* note : notes) {
-            EXPECT_TRUE(note->parenthesisInfo());
+            EXPECT_TRUE(note->elementParenthesisGroup());
         }
     }
 
     static void checkNoNotesHaveParenInfo(const std::vector<Note*>& notes)
     {
         for (const Note* note : notes) {
-            EXPECT_FALSE(note->parenthesisInfo());
+            EXPECT_FALSE(note->elementParenthesisGroup());
         }
     }
 
@@ -135,9 +170,9 @@ protected:
         Note* n3 = chord->notes().at(3);
         Note* n4 = chord->notes().at(4);
 
-        EXPECT_TRUE(n0->parenthesisInfo() == n1->parenthesisInfo());
-        EXPECT_TRUE(n3->parenthesisInfo() == n4->parenthesisInfo());
-        EXPECT_FALSE(n0->parenthesisInfo() == n4->parenthesisInfo());
+        EXPECT_TRUE(n0->elementParenthesisGroup() == n1->elementParenthesisGroup());
+        EXPECT_TRUE(n3->elementParenthesisGroup() == n4->elementParenthesisGroup());
+        EXPECT_FALSE(n0->elementParenthesisGroup() == n4->elementParenthesisGroup());
     }
 };
 
@@ -161,13 +196,13 @@ TEST_F(Engraving_ParenthesesTests, addParen)
 
     checkChordHasParens(singleNoteChord, 1);
 
-    // Check that paren info has been created
-    ASSERT_TRUE(note->parenthesisInfo());
+    // Check that paren group has been created
+    ASSERT_TRUE(note->elementParenthesisGroup());
 
     undoAndCheckRemoved(score, singleNoteChord);
 
-    // Check that paren info has been removed
-    EXPECT_FALSE(note->parenthesisInfo());
+    // Check that paren group has been removed
+    EXPECT_FALSE(note->elementParenthesisGroup());
 }
 
 TEST_F(Engraving_ParenthesesTests, addParenLinkedStaff)
@@ -194,17 +229,17 @@ TEST_F(Engraving_ParenthesesTests, addParenLinkedStaff)
     checkChordHasParens(singleNoteChordStd, 1);
     checkChordHasParens(singleNoteChordTab, 1);
 
-    ASSERT_TRUE(noteStd->parenthesisInfo());
-    ASSERT_TRUE(noteTab->parenthesisInfo());
+    ASSERT_TRUE(noteStd->elementParenthesisGroup());
+    ASSERT_TRUE(noteTab->elementParenthesisGroup());
 
-    EXPECT_TRUE(noteStd->parenthesisInfo()->leftParen()->isLinked(noteTab->parenthesisInfo()->leftParen()));
-    EXPECT_TRUE(noteStd->parenthesisInfo()->rightParen()->isLinked(noteTab->parenthesisInfo()->rightParen()));
+    EXPECT_TRUE(noteStd->elementParenthesisGroup()->leftParen()->isLinked(noteTab->elementParenthesisGroup()->leftParen()));
+    EXPECT_TRUE(noteStd->elementParenthesisGroup()->rightParen()->isLinked(noteTab->elementParenthesisGroup()->rightParen()));
 
     undoAndCheckRemovedLinked(score, singleNoteChordStd, singleNoteChordTab);
 
-    // Check that paren info has been removed
-    EXPECT_FALSE(noteStd->parenthesisInfo());
-    EXPECT_FALSE(noteTab->parenthesisInfo());
+    // Check that paren group has been removed
+    EXPECT_FALSE(noteStd->elementParenthesisGroup());
+    EXPECT_FALSE(noteTab->elementParenthesisGroup());
 }
 
 TEST_F(Engraving_ParenthesesTests, addParensManyNotes)
@@ -257,9 +292,9 @@ TEST_F(Engraving_ParenthesesTests, removeParensBottomNotes)
         EditParentheses::removeParenthesesFromNotes(tx, score);
     });
 
-    // Assert that these 2 notes have no paren info
-    EXPECT_FALSE(notes.at(notes.size() - 2)->parenthesisInfo());
-    EXPECT_FALSE(notes.at(notes.size() - 1)->parenthesisInfo());
+    // Assert that these 2 notes have no paren group
+    EXPECT_FALSE(notes.at(notes.size() - 2)->elementParenthesisGroup());
+    EXPECT_FALSE(notes.at(notes.size() - 1)->elementParenthesisGroup());
 }
 
 TEST_F(Engraving_ParenthesesTests, addParensManyNotesLinkedStaff)
@@ -315,16 +350,16 @@ TEST_F(Engraving_ParenthesesTests, breakParenGroup)
     toggleSingleNoteParen(score, middleNote);
 
     checkChordHasParens(chord, 2);
-    EXPECT_FALSE(middleNote->parenthesisInfo());
+    EXPECT_FALSE(middleNote->elementParenthesisGroup());
 
     Note* n0 = chord->notes().at(0);
     Note* n1 = chord->notes().at(1);
     Note* n3 = chord->notes().at(3);
     Note* n4 = chord->notes().at(4);
 
-    EXPECT_TRUE(n0->parenthesisInfo() == n1->parenthesisInfo());
-    EXPECT_TRUE(n3->parenthesisInfo() == n4->parenthesisInfo());
-    EXPECT_FALSE(n0->parenthesisInfo() == n4->parenthesisInfo());
+    EXPECT_TRUE(n0->elementParenthesisGroup() == n1->elementParenthesisGroup());
+    EXPECT_TRUE(n3->elementParenthesisGroup() == n4->elementParenthesisGroup());
+    EXPECT_FALSE(n0->elementParenthesisGroup() == n4->elementParenthesisGroup());
 
     // Undo, should have 1 parenthesis group again
     score->undoRedo(true, 0);
@@ -364,10 +399,10 @@ TEST_F(Engraving_ParenthesesTests, breakParenGroupLinkedStaff)
 
     checkChordHasParens(chordStd, 2);
     checkChordHasParens(chordTab, 2);
-    EXPECT_FALSE(middleNoteStd->parenthesisInfo());
+    EXPECT_FALSE(middleNoteStd->elementParenthesisGroup());
 
     Note* middleNoteTab = chordTab->notes().at(2);
-    EXPECT_FALSE(middleNoteTab->parenthesisInfo());
+    EXPECT_FALSE(middleNoteTab->elementParenthesisGroup());
 
     checkParenGroupsSplit(chordStd);
     checkParenGroupsSplit(chordTab);
@@ -392,7 +427,7 @@ TEST_F(Engraving_ParenthesesTests, chordParenthesisExtensionsStyleAndOverrides)
     toggleSingleNoteParen(score, chord->notes().front());
     score->doLayout();
 
-    const NoteParenthesisInfo* info = chord->notes().front()->parenthesisInfo();
+    const ParenthesisGroup* info = chord->notes().front()->elementParenthesisGroup();
     ASSERT_TRUE(info && info->leftParen() && info->rightParen());
     Parenthesis* left = info->leftParen();
     Parenthesis* right = info->rightParen();
@@ -742,23 +777,23 @@ TEST_F(Engraving_ParenthesesTests, undoRemoveElementManagedParenthesesSyncedAndI
     ASSERT_TRUE(chord && !chord->notes().empty());
     Note* note = chord->notes().front();
 
-    // 1) NoteParenthesisInfo: direct Score::undoRemoveElement (synced pair vs isolated single side)
+    // 1) Measure-owned note ParenthesisGroup: direct Score::undoRemoveElement (synced pair vs isolated single side)
     toggleSingleNoteParen(score, note);
-    ASSERT_EQ(chord->noteParentheses().size(), 1u);
-    const NoteParenthesisInfo* noteInfo = note->parenthesisInfo();
+    ASSERT_EQ(countChordNoteParenGroups(chord), 1u);
+    const ParenthesisGroup* noteInfo = note->elementParenthesisGroup();
     ASSERT_TRUE(noteInfo && noteInfo->leftParen() && noteInfo->rightParen());
     EXPECT_EQ(noteInfo->leftParen()->targetItem(), note);
 
     score->transactionManager()->transaction(TranslatableString::untranslatable("Remove synced note paren"), [&](Transaction&) {
         score->undoRemoveElement(noteInfo->leftParen());
     });
-    EXPECT_TRUE(chord->noteParentheses().empty());
-    EXPECT_FALSE(note->parenthesisInfo());
+    EXPECT_EQ(countChordNoteParenGroups(chord), 0u);
+    EXPECT_FALSE(note->elementParenthesisGroup());
 
     // Undo restores full pair
     score->undoRedo(true, nullptr);
-    ASSERT_EQ(chord->noteParentheses().size(), 1u);
-    noteInfo = note->parenthesisInfo();
+    ASSERT_EQ(countChordNoteParenGroups(chord), 1u);
+    noteInfo = note->elementParenthesisGroup();
     ASSERT_TRUE(noteInfo && noteInfo->leftParen() && noteInfo->rightParen());
     EXPECT_TRUE(noteInfo->leftParen()->syncPair());
 
@@ -769,8 +804,8 @@ TEST_F(Engraving_ParenthesesTests, undoRemoveElementManagedParenthesesSyncedAndI
     score->transactionManager()->transaction(TranslatableString::untranslatable("Remove isolated note paren"), [&](Transaction&) {
         score->undoRemoveElement(isolatedNoteLeft);
     });
-    ASSERT_EQ(chord->noteParentheses().size(), 1u);
-    noteInfo = note->parenthesisInfo();
+    ASSERT_EQ(countChordNoteParenGroups(chord), 1u);
+    noteInfo = note->elementParenthesisGroup();
     ASSERT_TRUE(noteInfo);
     EXPECT_FALSE(noteInfo->leftParen());
     ASSERT_TRUE(noteInfo->rightParen());
@@ -778,7 +813,7 @@ TEST_F(Engraving_ParenthesesTests, undoRemoveElementManagedParenthesesSyncedAndI
 
     // Undo restores both sides and syncPair == true
     score->undoRedo(true, nullptr);
-    noteInfo = note->parenthesisInfo();
+    noteInfo = note->elementParenthesisGroup();
     ASSERT_TRUE(noteInfo && noteInfo->leftParen() && noteInfo->rightParen());
     EXPECT_TRUE(noteInfo->leftParen()->syncPair());
     EXPECT_TRUE(noteInfo->rightParen()->syncPair());
@@ -847,23 +882,29 @@ TEST_F(Engraving_ParenthesesTests, chordCloneSetsNoteParenthesisTrack)
         EditParentheses::addParenthesesToItems(tx, { artic });
     });
 
-    ASSERT_EQ(chordTab->noteParentheses().size(), 1u);
+    ASSERT_EQ(countChordNoteParenGroups(chordTab), 1u);
     ASSERT_EQ(chordTab->parenthesisGroups()->size(), 1u);
 
+    // Chord::clone preserves Chord-owned ParenthesisGroup tracks (articulations)
     Chord* cloned = toChord(chordTab->clone());
     ASSERT_TRUE(cloned);
-    ASSERT_EQ(cloned->noteParentheses().size(), 1u);
-    const NoteParenthesisInfo* clonedNoteInfo = cloned->noteParentheses().front();
-    ASSERT_TRUE(clonedNoteInfo && clonedNoteInfo->leftParen() && clonedNoteInfo->rightParen());
-    EXPECT_EQ(clonedNoteInfo->leftParen()->track(), chordTab->track());
-    EXPECT_EQ(clonedNoteInfo->rightParen()->track(), chordTab->track());
-
     ASSERT_EQ(cloned->parenthesisGroups()->size(), 1u);
     const ParenthesisGroup* clonedGroup = cloned->parenthesisGroups()->front();
     ASSERT_TRUE(clonedGroup && clonedGroup->leftParen() && clonedGroup->rightParen());
     EXPECT_EQ(clonedGroup->leftParen()->track(), chordTab->track());
     EXPECT_EQ(clonedGroup->rightParen()->track(), chordTab->track());
 
+    // Measure::clone preserves Measure-owned note ParenthesisGroup tracks and remaps member pointers
+    Measure* clonedMeasure = toMeasure(m1->clone());
+    ASSERT_TRUE(clonedMeasure && clonedMeasure->parenthesisGroups());
+    Chord* clonedTabChord = findChordInMeasure(clonedMeasure, Fraction(0, 1), 4);
+    ASSERT_TRUE(clonedTabChord && !clonedTabChord->notes().empty());
+    const ParenthesisGroup* clonedNoteGroup = clonedMeasure->findParenthesisGroupForItem(clonedTabChord->notes().front());
+    ASSERT_TRUE(clonedNoteGroup && clonedNoteGroup->leftParen() && clonedNoteGroup->rightParen());
+    EXPECT_EQ(clonedNoteGroup->leftParen()->track(), chordTab->track());
+    EXPECT_EQ(clonedNoteGroup->rightParen()->track(), chordTab->track());
+
+    delete clonedMeasure;
     delete cloned;
     delete score;
 }
@@ -1045,29 +1086,29 @@ TEST_F(Engraving_ParenthesesTests, parenthesisLifecycleDeletionAndDummySafety)
     ASSERT_TRUE(harmony->rightParen());
     EXPECT_FALSE(harmony->rightParen()->syncPair());
 
-    // A3: Deleting the last remaining single-sided parenthesis dissolves both NoteParenthesisInfo and ParenthesisGroup
+    // A3: Deleting the last remaining single-sided parenthesis dissolves both Measure and Chord ParenthesisGroups
     Note* note = chord->notes().front();
     toggleSingleNoteParen(score, note);
-    ASSERT_EQ(chord->noteParentheses().size(), 1u);
-    Parenthesis* noteLeft = note->parenthesisInfo()->leftParen();
+    ASSERT_EQ(countChordNoteParenGroups(chord), 1u);
+    Parenthesis* noteLeft = note->elementParenthesisGroup()->leftParen();
     score->select(noteLeft);
     score->selection().setParenthesisIsolated(noteLeft, true);
     score->transactionManager()->transaction(TranslatableString::untranslatable("Remove isolated note left"), [&](Transaction&) {
         score->deleteItem(noteLeft);
     });
-    ASSERT_EQ(chord->noteParentheses().size(), 1u);
-    ASSERT_FALSE(note->parenthesisInfo()->leftParen());
-    ASSERT_TRUE(note->parenthesisInfo()->rightParen());
+    ASSERT_EQ(countChordNoteParenGroups(chord), 1u);
+    ASSERT_FALSE(note->elementParenthesisGroup()->leftParen());
+    ASSERT_TRUE(note->elementParenthesisGroup()->rightParen());
 
     score->transactionManager()->transaction(TranslatableString::untranslatable("Delete last note paren"), [&](Transaction&) {
-        score->deleteItem(note->parenthesisInfo()->rightParen());
+        score->deleteItem(note->elementParenthesisGroup()->rightParen());
     });
-    EXPECT_TRUE(chord->noteParentheses().empty());
-    EXPECT_FALSE(note->parenthesisInfo());
+    EXPECT_EQ(countChordNoteParenGroups(chord), 0u);
+    EXPECT_FALSE(note->elementParenthesisGroup());
 
     score->undoRedo(true, nullptr);
-    ASSERT_EQ(chord->noteParentheses().size(), 1u);
-    ASSERT_TRUE(note->parenthesisInfo() && note->parenthesisInfo()->rightParen());
+    ASSERT_EQ(countChordNoteParenGroups(chord), 1u);
+    ASSERT_TRUE(note->elementParenthesisGroup() && note->elementParenthesisGroup()->rightParen());
 
     // A3 + A4: Multi-element ParenthesisGroup shrinks on element deletion and dissolves on last element or last paren
     Articulation* a0 = Factory::createArticulation(chord);
@@ -1886,4 +1927,1175 @@ TEST_F(Engraving_ParenthesesTests, roundCurvatureZeroAndNarrowSymbolPairCenterin
     EXPECT_NEAR(symCenterX - brkLeftBox.left(), brkRightBox.right() - symCenterX, 0.1 * left->spatium());
 
     delete score;
+}
+
+// =========================================================================
+// Block 1 Lastenheft Tests (T1.1 - T1.7)
+// =========================================================================
+
+TEST_F(Engraving_ParenthesesTests, crossVoiceAndCrossStaffNoteRestGroups)
+{
+    // T1.1: Part-scoped cross-voice & cross-staff Note+Rest groups with mixed durations,
+    // separate Part isolation, visual bounds excluding stems, and MMRest/gap-rest exclusion.
+    static const char* XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Part id="2">
+      <Staff id="3"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Violin</trackName>
+      <Instrument id="violin"><trackName>Violin</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><dots>1</dots><durationType>half</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+        </voice>
+        <voice>
+          <Chord><durationType>16th</durationType><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord>
+          <Rest><durationType>16th</durationType></Rest>
+          <Rest><durationType>eighth</durationType></Rest>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>72</pitch><tpc>14</tpc></Note></Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice>
+          <Clef><concertClefType>F</concertClefType><transposingClefType>F</transposingClefType></Clef>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+    </Staff>
+    <Staff id="3">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>quarter</durationType><Note><pitch>67</pitch><tpc>15</tpc></Note></Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+      <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(XML, u"t11_cross_staff.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    ASSERT_TRUE(m1);
+
+    Chord* chV1 = m1->findChord(Fraction(0, 1), 0); // Piano staff 0, voice 1 (dotted half C5)
+    Chord* chV2 = m1->findChord(Fraction(0, 1), 1); // Piano staff 0, voice 2 (16th E4)
+    Chord* chS1 = m1->findChord(Fraction(0, 1), 4); // Piano staff 1, voice 1 (quarter C3)
+    Chord* chP2 = m1->findChord(Fraction(0, 1), 8); // Violin staff 2, voice 1 (quarter G4)
+    ASSERT_TRUE(chV1 && chV2 && chS1 && chP2);
+
+    Note* nV1 = chV1->notes().front();
+    Note* nV2 = chV2->notes().front();
+    Note* nS1 = chS1->notes().front();
+    Note* nP2 = chP2->notes().front();
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Group cross-staff & part 2"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { nV1, nV2, nS1, nP2 });
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* pianoGroup = nV1->elementParenthesisGroup();
+    const ParenthesisGroup* violinGroup = nP2->elementParenthesisGroup();
+    ASSERT_TRUE(pianoGroup && violinGroup);
+    EXPECT_EQ(nV2->elementParenthesisGroup(), pianoGroup);
+    EXPECT_EQ(nS1->elementParenthesisGroup(), pianoGroup);
+    EXPECT_NE(pianoGroup, violinGroup);
+    EXPECT_EQ(pianoGroup->size(), 3u);
+    EXPECT_EQ(violinGroup->size(), 1u);
+
+    // Full vertical span across staves (noteheads only, not stems) and horizontal clearance past rightmost dot/head
+    const Parenthesis* pLeft = pianoGroup->leftParen();
+    const Parenthesis* pRight = pianoGroup->rightParen();
+    ASSERT_TRUE(pLeft && pRight);
+    EXPECT_NEAR(pLeft->ldata()->height(), pRight->ldata()->height(), 1e-4);
+
+    const RectF pLeftPage = pLeft->ldata()->bbox().translated(pLeft->pagePos());
+    const RectF pRightPage = pRight->ldata()->bbox().translated(pRight->pagePos());
+    const RectF topHeadPage = nV1->ldata()->bbox().translated(nV1->pagePos());
+    const RectF botHeadPage = nS1->ldata()->bbox().translated(nS1->pagePos());
+
+    EXPECT_LT(pLeftPage.top(), topHeadPage.top());
+    EXPECT_GT(pLeftPage.bottom(), botHeadPage.bottom());
+    // Stems do not inflate group vertical span (expected span = head-to-head + 0.5sp padding)
+    const double expectedHeadSpan = (botHeadPage.bottom() - topHeadPage.top()) + 0.5 * pLeft->spatium();
+    EXPECT_NEAR(pLeft->ldata()->height(), expectedHeadSpan, 0.35 * pLeft->spatium());
+
+    ASSERT_FALSE(nV1->dots().empty());
+    const NoteDot* dotV1 = nV1->dots().front();
+    const RectF dotPage = dotV1->ldata()->bbox().translated(dotV1->pagePos());
+    EXPECT_GT(pRightPage.right(), dotPage.right());
+    EXPECT_FALSE(pRight->shape().translated(pRight->pagePos()).intersects(dotPage));
+    EXPECT_LT(pLeftPage.right(), std::min({ topHeadPage.left(), botHeadPage.left(),
+                                            nV2->ldata()->bbox().translated(nV2->pagePos()).left() }));
+
+    // Mixed Note + Rest group on measure 2 at tick 0 (same Part, across staves)
+    Measure* m2 = m1->nextMeasure();
+    ASSERT_TRUE(m2);
+    Chord* m2Chord = m2->findChord(m2->tick(), 0);
+    Segment* m2Seg = m2->findSegment(SegmentType::ChordRest, m2->tick());
+    ASSERT_TRUE(m2Chord && m2Seg);
+    Rest* m2Rest = toRest(m2Seg->element(4));
+    ASSERT_TRUE(m2Rest);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Group Note + Rest"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { m2Chord->notes().front(), m2Rest });
+    });
+    const ParenthesisGroup* mixedGroup = m2Chord->notes().front()->elementParenthesisGroup();
+    ASSERT_TRUE(mixedGroup);
+    EXPECT_EQ(m2Rest->elementParenthesisGroup(), mixedGroup);
+    EXPECT_EQ(mixedGroup->size(), 2u);
+
+    // Gap rests and MMRest are excluded from canHaveParentheses
+    m2Rest->setGap(true);
+    EXPECT_FALSE(EditParentheses::canHaveParentheses(m2Rest));
+    m2Rest->setGap(false);
+    EXPECT_TRUE(EditParentheses::canHaveParentheses(m2Rest));
+
+    score->style().set(Sid::createMultiMeasureRests, true);
+    score->doLayout();
+    Measure* m3 = m2->nextMeasure();
+    ASSERT_TRUE(m3);
+    Measure* mmMeasure = m3->mmRest();
+    ASSERT_TRUE(mmMeasure);
+    Segment* mmSeg = mmMeasure->first(SegmentType::ChordRest);
+    ASSERT_TRUE(mmSeg);
+    EngravingItem* mmItem = mmSeg->element(0);
+    ASSERT_TRUE(mmItem && mmItem->isMMRest());
+    EXPECT_FALSE(EditParentheses::canHaveParentheses(mmItem));
+}
+
+TEST_F(Engraving_ParenthesesTests, automaticGroupSplitOnTickDivergenceAndUndoRedo)
+{
+    // T1.2: Diverging start ticks auto-split a cross-voice group with full property preservation,
+    // atomic Undo/Redo restoration, and gradual shrinking/dissolution on member deletion.
+    static const char* XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note><pitch>72</pitch><tpc>14</tpc></Note>
+            <Note><pitch>76</pitch><tpc>18</tpc></Note>
+          </Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+        <voice>
+          <Chord><durationType>quarter</durationType><Note><pitch>60</pitch><tpc>14</tpc></Note></Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(XML, u"t12_auto_split.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* chV1 = m1->findChord(Fraction(0, 1), 0);
+    Chord* chV2 = m1->findChord(Fraction(0, 1), 1);
+    Segment* segQ = m1->findSegment(SegmentType::ChordRest, Fraction(1, 4));
+    ASSERT_TRUE(chV1 && chV2 && segQ);
+    ASSERT_EQ(chV1->notes().size(), 2u);
+    Rest* restV2 = toRest(segQ->element(1));
+    ASSERT_TRUE(restV2);
+
+    Note* nV1Low = chV1->notes().at(0);
+    Note* nV1High = chV1->notes().at(1);
+    Note* nV2 = chV2->notes().front();
+
+    // Group all 3 notes across voice 1 & voice 2 with custom bracket properties + unsynced pair
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Group cross-voice with custom bracket"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { nV1Low, nV1High, nV2 }, ParenthesisStyle::BRACKET);
+        const ParenthesisGroup* grp = nV1Low->elementParenthesisGroup();
+        ASSERT_TRUE(grp && grp->leftParen() && grp->rightParen());
+        grp->leftParen()->undoChangeProperty(Pid::PARENTHESIS_TOP_EXTENSION, 0.3_sp);
+        grp->leftParen()->undoChangeProperty(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, 0.14_sp, PropertyFlags::UNSTYLED);
+        EditParentheses::setParenthesisSyncPair({ grp->leftParen() }, false);
+    });
+
+    const ParenthesisGroup* unified = nV1Low->elementParenthesisGroup();
+    ASSERT_TRUE(unified);
+    EXPECT_EQ(nV1High->elementParenthesisGroup(), unified);
+    EXPECT_EQ(nV2->elementParenthesisGroup(), unified);
+
+    // Shift chV2 from tick 0 to tick 1/4 inside a single undoable transaction (ChangeParent preserves exact Undo/Redo)
+    Segment* seg0 = m1->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    ASSERT_TRUE(seg0);
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Shift voice 2 chord to beat 2"), [&](Transaction&) {
+        score->undo(new RemoveElement(restV2));
+        score->undo(new ChangeParent(chV2, segQ, 0));
+        Rest* newRest0 = Factory::createRest(seg0, TDuration(DurationType::V_QUARTER));
+        newRest0->setTrack(1);
+        score->undo(new AddElement(newRest0));
+        m1->triggerLayout();
+    });
+
+    const ParenthesisGroup* gV1 = nV1Low->elementParenthesisGroup();
+    const ParenthesisGroup* gV2 = nV2->elementParenthesisGroup();
+    ASSERT_TRUE(gV1 && gV2);
+    EXPECT_EQ(nV1High->elementParenthesisGroup(), gV1);
+    EXPECT_NE(gV1, gV2);
+    EXPECT_EQ(gV1->size(), 2u);
+    EXPECT_EQ(gV2->size(), 1u);
+
+    // Split groups inherit all style/geometry/sync properties
+    for (const ParenthesisGroup* grp : { gV1, gV2 }) {
+        ASSERT_TRUE(grp->leftParen() && grp->rightParen());
+        EXPECT_EQ(grp->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+        EXPECT_EQ(grp->leftParen()->topExtension(), 0.3_sp);
+        EXPECT_EQ(grp->leftParen()->bracketLineWidth(), 0.14_sp);
+        EXPECT_EQ(grp->leftParen()->propertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH), PropertyFlags::UNSTYLED);
+        EXPECT_FALSE(grp->leftParen()->syncPair());
+        EXPECT_FALSE(grp->rightParen()->syncPair());
+    }
+
+    // Undo restores the original single unified group
+    score->undoRedo(/*undo*/ true, nullptr);
+    const ParenthesisGroup* restored = nV1Low->elementParenthesisGroup();
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(nV1High->elementParenthesisGroup(), restored);
+    EXPECT_EQ(nV2->elementParenthesisGroup(), restored);
+    EXPECT_EQ(restored->size(), 3u);
+
+    // Redo splits them again
+    score->undoRedo(/*undo*/ false, nullptr);
+    ASSERT_TRUE(nV1Low->elementParenthesisGroup() && nV2->elementParenthesisGroup());
+    EXPECT_NE(nV1Low->elementParenthesisGroup(), nV2->elementParenthesisGroup());
+
+    // Undo back to unified 3-note group, then delete members one by one until dissolution
+    score->undoRedo(/*undo*/ true, nullptr);
+    ASSERT_EQ(nV1Low->elementParenthesisGroup()->size(), 3u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove nV1High"), [&](Transaction&) {
+        score->undoRemoveElement(nV1High);
+    });
+    ASSERT_TRUE(nV1Low->elementParenthesisGroup());
+    EXPECT_EQ(nV1Low->elementParenthesisGroup()->size(), 2u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove nV1Low"), [&](Transaction&) {
+        score->deleteItem(nV1Low);
+    });
+    ASSERT_TRUE(nV2->elementParenthesisGroup());
+    EXPECT_EQ(nV2->elementParenthesisGroup()->size(), 1u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Remove last member nV2"), [&](Transaction&) {
+        score->deleteItem(nV2);
+    });
+    EXPECT_TRUE(m1->parenthesisGroups()->empty());
+}
+
+TEST_F(Engraving_ParenthesesTests, accidentalParenthesesIndependenceAndGrouping)
+{
+    // T1.3: Complete separation between chord/note parens and accidental parens ((#)♩),
+    // multi-accidental grouping across chord/voices, independent deletion, and ornament accidental parens.
+    static const char* XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><subtype>accidentalSharp</subtype></Accidental>
+              <pitch>61</pitch><tpc>21</tpc>
+            </Note>
+            <Note>
+              <Accidental><subtype>accidentalSharp</subtype></Accidental>
+              <pitch>66</pitch><tpc>20</tpc>
+            </Note>
+          </Chord>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><subtype>accidentalFlat</subtype></Accidental>
+              <pitch>70</pitch><tpc>12</tpc>
+            </Note>
+          </Chord>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+        <voice>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><subtype>accidentalSharp</subtype></Accidental>
+              <pitch>56</pitch><tpc>22</tpc>
+            </Note>
+          </Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(XML, u"t13_accidentals.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* ch1 = m1->findChord(Fraction(0, 1), 0);
+    Chord* ch2 = m1->findChord(Fraction(1, 4), 0);
+    Chord* chV2 = m1->findChord(Fraction(0, 1), 1);
+    ASSERT_TRUE(ch1 && ch2 && chV2 && ch1->notes().size() == 2u);
+
+    Note* n1 = ch1->notes().at(0);
+    Note* n2 = ch1->notes().at(1);
+    Accidental* acc1 = n1->accidental();
+    Accidental* acc2 = n2->accidental();
+    Accidental* accV2 = chV2->notes().front()->accidental();
+    Note* nBeat2 = ch2->notes().front();
+    Accidental* accBeat2 = nBeat2->accidental();
+    ASSERT_TRUE(acc1 && acc2 && accV2 && accBeat2);
+
+    // 1) Parenthesizing chord encloses accidentals without marking them parenthesized
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize chord"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { n1, n2 });
+    });
+    score->doLayout();
+
+    EXPECT_FALSE(acc1->hasParentheses());
+    EXPECT_FALSE(acc1->elementParenthesisGroup());
+    EXPECT_FALSE(acc1->leftParen());
+    EXPECT_FALSE(acc1->rightParen());
+    const ParenthesisGroup* chordGrp = n1->elementParenthesisGroup();
+    ASSERT_TRUE(chordGrp && chordGrp->leftParen());
+    const RectF chordLeftBefore = chordGrp->leftParen()->ldata()->bbox().translated(chordGrp->leftParen()->pagePos());
+    const RectF acc1BoxBefore = acc1->ldata()->bbox().translated(acc1->pagePos());
+    EXPECT_LT(chordLeftBefore.right(), acc1BoxBefore.left());
+
+    // 2) Independently parenthesizing acc1 inside already-parenthesized chord keeps both non-overlapping ((#)♩)
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize acc1"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { acc1 });
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* acc1Grp = acc1->elementParenthesisGroup();
+    ASSERT_TRUE(acc1Grp && acc1Grp->leftParen() && acc1Grp->rightParen());
+    EXPECT_NE(acc1Grp, chordGrp);
+    EXPECT_TRUE(acc1->hasParentheses());
+
+    const RectF chordLeft = chordGrp->leftParen()->ldata()->bbox().translated(chordGrp->leftParen()->pagePos());
+    const RectF accLeft = acc1Grp->leftParen()->ldata()->bbox().translated(acc1Grp->leftParen()->pagePos());
+    const RectF accBox = acc1->ldata()->bbox().translated(acc1->pagePos());
+    const RectF accRight = acc1Grp->rightParen()->ldata()->bbox().translated(acc1Grp->rightParen()->pagePos());
+    const RectF noteBox = n1->ldata()->bbox().translated(n1->pagePos());
+    EXPECT_LT(chordLeft.right(), accLeft.left());
+    EXPECT_LT(accLeft.right(), accBox.left());
+    EXPECT_LT(accBox.right(), accRight.left());
+    EXPECT_LT(accRight.right(), noteBox.left());
+
+    // 3) Reverse order on beat 2: parenthesize accidental first, then parenthesize note -> both survive independently
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize accBeat2 then nBeat2"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { accBeat2 }, ParenthesisStyle::BRACKET);
+        EditParentheses::addParenthesesToItems(tx, { nBeat2 }, ParenthesisStyle::PARENTHESIS);
+    });
+    score->doLayout();
+    ASSERT_TRUE(accBeat2->elementParenthesisGroup() && nBeat2->elementParenthesisGroup());
+    EXPECT_NE(accBeat2->elementParenthesisGroup(), nBeat2->elementParenthesisGroup());
+    EXPECT_EQ(accBeat2->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_EQ(nBeat2->elementParenthesisGroup()->leftParen()->parenthesisStyle(), ParenthesisStyle::PARENTHESIS);
+
+    // 4) Multi-accidental group across chord & voices at tick 0; deleting accidental paren leaves chord paren intact
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Group acc1+acc2+accV2"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { acc1, acc2, accV2 });
+    });
+    const ParenthesisGroup* multiAccGrp = acc1->elementParenthesisGroup();
+    ASSERT_TRUE(multiAccGrp);
+    EXPECT_EQ(acc2->elementParenthesisGroup(), multiAccGrp);
+    EXPECT_EQ(accV2->elementParenthesisGroup(), multiAccGrp);
+    EXPECT_EQ(multiAccGrp->size(), 3u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Delete accidental group paren"), [&](Transaction&) {
+        score->deleteItem(multiAccGrp->leftParen());
+    });
+    EXPECT_FALSE(acc1->hasParentheses());
+    EXPECT_FALSE(acc2->hasParentheses());
+    EXPECT_FALSE(accV2->hasParentheses());
+    EXPECT_TRUE(n1->elementParenthesisGroup() && n2->elementParenthesisGroup());
+
+    // 5) Ornament-owned accidental uses direct leftParen/rightParen (not Measure group) and lays out cleanly
+    Ornament* orn = Factory::createOrnament(ch2);
+    orn->setSymId(SymId::ornamentTurn);
+    orn->setShowAccidental(OrnamentShowAccidental::ALWAYS);
+    orn->setTrack(ch2->track());
+    ch2->add(orn);
+    score->doLayout();
+    Accidental* ornAcc = orn->accidentalAbove();
+    ASSERT_TRUE(ornAcc);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize ornament accidental"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { ornAcc });
+    });
+    score->doLayout();
+    EXPECT_FALSE(ornAcc->elementParenthesisGroup());
+    ASSERT_TRUE(ornAcc->leftParen() && ornAcc->rightParen());
+    EXPECT_TRUE(ornAcc->hasParentheses());
+    EXPECT_TRUE(ornAcc->leftParen()->ldata()->bbox().isValid());
+    EXPECT_TRUE(ornAcc->rightParen()->ldata()->bbox().isValid());
+}
+
+TEST_F(Engraving_ParenthesesTests, restParenthesesFullMeasureCenteringAndLedgerLineUpdate)
+{
+    // T1.4: Full-measure rest stays centered with parens; multi-voice whole rest switching to
+    // restWholeLegerLine refreshes its shape so parentheses clear the ledger line without overlap.
+    static const char* XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Rest><durationType>whole</durationType></Rest>
+        </voice>
+        <voice>
+          <Chord><durationType>whole</durationType><Note><pitch>76</pitch><tpc>18</tpc></Note></Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(XML, u"t14_rests.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1 ? m1->nextMeasure() : nullptr;
+    ASSERT_TRUE(m1 && m2);
+
+    Segment* seg1 = m1->first(SegmentType::ChordRest);
+    Segment* seg2 = m2->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg1 && seg2);
+    Rest* fullRest = toRest(seg1->element(0));
+    Rest* shiftedRest = toRest(seg2->element(0));
+    ASSERT_TRUE(fullRest && shiftedRest);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize rests"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { fullRest });
+        EditParentheses::addParenthesesToItems(tx, { shiftedRest });
+    });
+    score->doLayout();
+
+    // 1) Full-measure rest: parens clear rest symmetrically and remain centered in measure content area
+    const ParenthesisGroup* fullGrp = fullRest->elementParenthesisGroup();
+    ASSERT_TRUE(fullGrp && fullGrp->leftParen() && fullGrp->rightParen());
+    const RectF fullRestBox = fullRest->ldata()->bbox().translated(fullRest->pagePos());
+    const RectF fullLeftBox = fullGrp->leftParen()->ldata()->bbox().translated(fullGrp->leftParen()->pagePos());
+    const RectF fullRightBox = fullGrp->rightParen()->ldata()->bbox().translated(fullGrp->rightParen()->pagePos());
+    EXPECT_LT(fullLeftBox.right(), fullRestBox.left());
+    EXPECT_GT(fullRightBox.left(), fullRestBox.right());
+    EXPECT_NEAR(fullRestBox.left() - fullLeftBox.right(), fullRightBox.left() - fullRestBox.right(), 0.25 * fullRest->spatium());
+
+    // 2) Multi-voice whole rest pushed above staff -> ledger-line glyph width cleared by parens
+    const ParenthesisGroup* shiftGrp = shiftedRest->elementParenthesisGroup();
+    ASSERT_TRUE(shiftGrp && shiftGrp->leftParen() && shiftGrp->rightParen());
+    EXPECT_EQ(shiftedRest->ldata()->sym, SymId::restWholeLegerLine);
+    const RectF shiftRestBox = shiftedRest->ldata()->bbox().translated(shiftedRest->pagePos());
+    const RectF shiftLeftBox = shiftGrp->leftParen()->ldata()->bbox().translated(shiftGrp->leftParen()->pagePos());
+    const RectF shiftRightBox = shiftGrp->rightParen()->ldata()->bbox().translated(shiftGrp->rightParen()->pagePos());
+    EXPECT_LT(shiftLeftBox.right(), shiftRestBox.left());
+    EXPECT_GT(shiftRightBox.left(), shiftRestBox.right());
+}
+
+TEST_F(Engraving_ParenthesesTests, stemAndNoteDotParenthesesLayoutAndRoundtrip)
+{
+    // T1.5: Stem parens (unbeamed up/down + seconds, beamed 16ths, 2-chord tremolo, hooked 8th)
+    // and NoteDot independent parens on notes & rests + outer ( ♩ (.) ) enclosure + XML roundtrip.
+    static const char* XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note><pitch>60</pitch><tpc>14</tpc></Note>
+            <Note><pitch>62</pitch><tpc>16</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note><pitch>74</pitch><tpc>16</tpc></Note>
+            <Note><pitch>76</pitch><tpc>18</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>16th</durationType>
+            <Note><pitch>60</pitch><tpc>14</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>16th</durationType>
+            <Note><pitch>67</pitch><tpc>15</tpc></Note>
+          </Chord>
+          <Rest><durationType>eighth</durationType></Rest>
+          <Chord>
+            <durationType>eighth</durationType>
+            <Note><pitch>64</pitch><tpc>18</tpc></Note>
+          </Chord>
+          <Rest><durationType>eighth</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord>
+            <dots>2</dots>
+            <durationType>quarter</durationType>
+            <Note><pitch>69</pitch><tpc>17</tpc></Note>
+          </Chord>
+          <Rest><durationType>16th</durationType></Rest>
+          <Rest><dots>1</dots><durationType>quarter</durationType></Rest>
+          <Rest><durationType>eighth</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Chord>
+            <durationType>half</durationType>
+            <TremoloTwoChord><subtype>c16</subtype></TremoloTwoChord>
+            <Note><pitch>60</pitch><tpc>14</tpc></Note>
+          </Chord>
+          <Chord>
+            <durationType>half</durationType>
+            <Note><pitch>64</pitch><tpc>18</tpc></Note>
+          </Chord>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(XML, u"t15_stem_dot.mscx"));
+    ASSERT_TRUE(score);
+    score->doLayout();
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();
+    Measure* m3 = m2->nextMeasure();
+    ASSERT_TRUE(m1 && m2 && m3);
+
+    Chord* chUp = m1->findChord(Fraction(0, 1), 0);          // second C4+D4 stem up
+    Chord* chDown = m1->findChord(Fraction(1, 4), 0);        // second D5+E5 stem down
+    Chord* chBeam1 = m1->findChord(Fraction(2, 4), 0);       // beamed 16th #1
+    Chord* chHook = m1->findChord(Fraction(3, 4), 0);        // unbeamed 8th with Hook
+    Chord* chDot = m2->findChord(m2->tick(), 0);             // double-dotted quarter note
+    Segment* restDotSeg = m2->findSegment(SegmentType::ChordRest, m2->tick() + Fraction(1, 2));
+    Rest* restDot = restDotSeg ? toRest(restDotSeg->element(0)) : nullptr;
+    Chord* chTrem = m3->findChord(m3->tick(), 0);            // 2-chord tremolo
+    ASSERT_TRUE(chUp && chDown && chBeam1 && chHook && chDot && restDot && chTrem);
+    ASSERT_TRUE(chUp->stem() && chDown->stem() && chBeam1->stem() && chHook->stem() && chTrem->stem());
+    ASSERT_TRUE(chBeam1->beam() && chHook->hook() && chTrem->tremoloTwoChord());
+    ASSERT_EQ(chDot->notes().front()->dots().size(), 2u);
+    ASSERT_TRUE(restDot->dot(0));
+
+    NoteDot* noteDot1 = chDot->notes().front()->dots().at(0);
+    NoteDot* restDot0 = restDot->dot(0);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Parenthesize stems & dots"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { chUp->stem(), chDown->stem(), chBeam1->stem(), chHook->stem(), chTrem->stem() });
+        EditParentheses::addParenthesesToItems(tx, { noteDot1 }, ParenthesisStyle::BRACKET);
+        EditParentheses::addParenthesesToItems(tx, { restDot0 }, ParenthesisStyle::PARENTHESIS);
+        EditParentheses::addParenthesesToItems(tx, { chDot->notes().front() });
+        EditParentheses::addParenthesesToItems(tx, { restDot });
+    });
+    score->doLayout();
+
+    const double eps = 0.05 * chUp->spatium();
+
+    // 1) Stem-up with second cluster: parens do not cut into highest notehead
+    ASSERT_TRUE(chUp->stem()->leftParen() && chUp->stem()->rightParen());
+    {
+        double minNoteTop = std::numeric_limits<double>::max();
+        for (const Note* n : chUp->notes()) {
+            minNoteTop = std::min(minNoteTop, n->ldata()->bbox().translated(n->pagePos()).top());
+        }
+        const RectF lp = chUp->stem()->leftParen()->ldata()->bbox().translated(chUp->stem()->leftParen()->pagePos());
+        EXPECT_LE(lp.bottom(), minNoteTop + eps);
+        EXPECT_GT(lp.height(), 0.0);
+    }
+
+    // 2) Stem-down with second cluster: parens do not cut into lowest notehead
+    ASSERT_TRUE(chDown->stem()->leftParen() && chDown->stem()->rightParen());
+    {
+        double maxNoteBottom = std::numeric_limits<double>::lowest();
+        for (const Note* n : chDown->notes()) {
+            maxNoteBottom = std::max(maxNoteBottom, n->ldata()->bbox().translated(n->pagePos()).bottom());
+        }
+        const RectF lp = chDown->stem()->leftParen()->ldata()->bbox().translated(chDown->stem()->leftParen()->pagePos());
+        EXPECT_GE(lp.top(), maxNoteBottom - eps);
+        EXPECT_GT(lp.height(), 0.0);
+    }
+
+    // 3) Beamed 16th stem: paren stays strictly between notehead and beam inner edge
+    ASSERT_TRUE(chBeam1->stem()->leftParen() && chBeam1->stem()->rightParen());
+    {
+        const RectF lp = chBeam1->stem()->leftParen()->ldata()->bbox().translated(chBeam1->stem()->leftParen()->pagePos());
+        const RectF beamBox = chBeam1->beam()->ldata()->bbox().translated(chBeam1->beam()->pagePos());
+        const RectF noteBox = chBeam1->notes().front()->ldata()->bbox().translated(chBeam1->notes().front()->pagePos());
+        EXPECT_GT(lp.height(), 0.0);
+        EXPECT_GE(lp.top(), beamBox.top() - eps);
+        EXPECT_LE(lp.bottom(), noteBox.top() + eps);
+    }
+
+    // 4) 2-chord tremolo stem: valid positive height clamped between notehead and tremolo strokes
+    ASSERT_TRUE(chTrem->stem()->leftParen() && chTrem->stem()->rightParen());
+    {
+        const RectF lp = chTrem->stem()->leftParen()->ldata()->bbox().translated(chTrem->stem()->leftParen()->pagePos());
+        const RectF noteBox = chTrem->notes().front()->ldata()->bbox().translated(chTrem->notes().front()->pagePos());
+        EXPECT_GT(lp.height(), 0.0);
+        EXPECT_LE(lp.bottom(), noteBox.top() + eps);
+    }
+
+    // 5) Unbeamed 8th with Hook: parens enclose both stem and flag horizontally & vertically without cutting notehead
+    ASSERT_TRUE(chHook->stem()->leftParen() && chHook->stem()->rightParen());
+    {
+        const RectF lp = chHook->stem()->leftParen()->ldata()->bbox().translated(chHook->stem()->leftParen()->pagePos());
+        const RectF rp = chHook->stem()->rightParen()->ldata()->bbox().translated(chHook->stem()->rightParen()->pagePos());
+        const RectF hookBox = chHook->hook()->ldata()->bbox().translated(chHook->hook()->pagePos());
+        const RectF noteBox = chHook->notes().front()->ldata()->bbox().translated(chHook->notes().front()->pagePos());
+        EXPECT_LT(lp.right(), hookBox.left());
+        EXPECT_GT(rp.left(), hookBox.right());
+        EXPECT_LE(lp.top(), hookBox.top() + eps);
+        EXPECT_LE(lp.bottom(), noteBox.top() + eps);
+    }
+
+    // 6) NoteDot independent parens + outer ( ♩ (.) ) enclosure on Note and Rest
+    ASSERT_TRUE(noteDot1->leftParen() && noteDot1->rightParen());
+    ASSERT_TRUE(restDot0->leftParen() && restDot0->rightParen());
+    const ParenthesisGroup* outerNoteGrp = chDot->notes().front()->elementParenthesisGroup();
+    const ParenthesisGroup* outerRestGrp = restDot->elementParenthesisGroup();
+    ASSERT_TRUE(outerNoteGrp && outerNoteGrp->rightParen() && outerRestGrp && outerRestGrp->rightParen());
+
+    const RectF dotRight = noteDot1->rightParen()->ldata()->bbox().translated(noteDot1->rightParen()->pagePos());
+    const RectF outerNoteRight = outerNoteGrp->rightParen()->ldata()->bbox().translated(outerNoteGrp->rightParen()->pagePos());
+    EXPECT_GT(outerNoteRight.left(), dotRight.right());
+
+    const RectF rDotRight = restDot0->rightParen()->ldata()->bbox().translated(restDot0->rightParen()->pagePos());
+    const RectF outerRestRight = outerRestGrp->rightParen()->ldata()->bbox().translated(outerRestGrp->rightParen()->pagePos());
+    EXPECT_GT(outerRestRight.right(), rDotRight.right());
+    EXPECT_FALSE(outerRestGrp->rightParen()->shape().translated(outerRestGrp->rightParen()->pagePos()).intersects(
+                     restDot0->rightParen()->shape().translated(restDot0->rightParen()->pagePos())));
+
+    // 7) XML roundtrip preserves Stem and NoteDot parentheses
+    const String tmpFile = u"t15_roundtrip.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+
+    Measure* rm1 = reloaded->firstMeasure();
+    Measure* rm2 = rm1 ? rm1->nextMeasure() : nullptr;
+    ASSERT_TRUE(rm1 && rm2);
+    Chord* rChUp = rm1->findChord(Fraction(0, 1), 0);
+    Chord* rChDot = rm2->findChord(rm2->tick(), 0);
+    Segment* rRestDotSeg = rm2->findSegment(SegmentType::ChordRest, rm2->tick() + Fraction(1, 2));
+    Rest* rRestDot = rRestDotSeg ? toRest(rRestDotSeg->element(0)) : nullptr;
+    ASSERT_TRUE(rChUp && rChUp->stem() && rChDot && rRestDot);
+    EXPECT_TRUE(rChUp->stem()->leftParen() && rChUp->stem()->rightParen());
+    ASSERT_FALSE(rChDot->notes().front()->dots().empty());
+    ASSERT_TRUE(rChDot->notes().front()->dots().at(0)->leftParen());
+    EXPECT_EQ(rChDot->notes().front()->dots().at(0)->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    ASSERT_TRUE(rRestDot->dot(0));
+    EXPECT_TRUE(rRestDot->dot(0)->leftParen() && rRestDot->dot(0)->rightParen());
+}
+
+TEST_F(Engraving_ParenthesesTests, bracketHookPosAndAccidentalSmuflScalingAndGrips)
+{
+    // T1.6: Pid::BRACKET_HOOK_POS (AUTO/UP/DOWN) shapes, pair sync, XML roundtrip;
+    // Accidental SMuFL mode (no silent vector fallback, x-y symmetric scaling, padding Sid, centered BBox grips).
+    static const char* XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><subtype>accidentalSharp</subtype></Accidental>
+              <pitch>61</pitch><tpc>21</tpc>
+            </Note>
+          </Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(XML, u"t16_hooks_smufl.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* chord = m1->findChord(Fraction(0, 1), 0);
+    ASSERT_TRUE(chord && !chord->notes().empty());
+    Note* note = chord->notes().front();
+    Accidental* acc = note->accidental();
+    ASSERT_TRUE(acc);
+
+    // Part A: Bracket HookPos (AUTO -> UP -> DOWN) + sync + roundtrip
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add bracket note parens"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { note }, ParenthesisStyle::BRACKET);
+    });
+    score->doLayout();
+    const ParenthesisGroup* noteGrp = note->elementParenthesisGroup();
+    ASSERT_TRUE(noteGrp && noteGrp->leftParen() && noteGrp->rightParen());
+    Parenthesis* nLeft = noteGrp->leftParen();
+    Parenthesis* nRight = noteGrp->rightParen();
+
+    EXPECT_EQ(nLeft->bracketHookPos(), DirectionV::AUTO);
+    EXPECT_EQ(nLeft->shape().elements().size(), 3u);
+    EXPECT_EQ(nRight->shape().elements().size(), 3u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Set HookPos UP"), [&](Transaction&) {
+        nLeft->undoChangeProperty(Pid::BRACKET_HOOK_POS, PropertyValue::fromValue(DirectionV::UP));
+    });
+    score->doLayout();
+    EXPECT_EQ(nLeft->bracketHookPos(), DirectionV::UP);
+    EXPECT_EQ(nRight->bracketHookPos(), DirectionV::UP);
+    EXPECT_EQ(nLeft->shape().elements().size(), 2u);
+    EXPECT_EQ(nRight->shape().elements().size(), 2u);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Set HookPos DOWN"), [&](Transaction&) {
+        nLeft->undoChangeProperty(Pid::BRACKET_HOOK_POS, PropertyValue::fromValue(DirectionV::DOWN));
+    });
+    score->doLayout();
+    EXPECT_EQ(nLeft->bracketHookPos(), DirectionV::DOWN);
+    EXPECT_EQ(nRight->bracketHookPos(), DirectionV::DOWN);
+    EXPECT_EQ(nLeft->shape().elements().size(), 2u);
+
+    const String tmpFile = u"t16_roundtrip.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+    Chord* rChord = reloaded->firstMeasure()->findChord(Fraction(0, 1), 0);
+    ASSERT_TRUE(rChord && !rChord->notes().empty());
+    const ParenthesisGroup* rNoteGrp = rChord->notes().front()->elementParenthesisGroup();
+    ASSERT_TRUE(rNoteGrp && rNoteGrp->leftParen() && rNoteGrp->rightParen());
+    EXPECT_EQ(rNoteGrp->leftParen()->bracketHookPos(), DirectionV::DOWN);
+    EXPECT_EQ(rNoteGrp->rightParen()->bracketHookPos(), DirectionV::DOWN);
+
+    // Part B: Accidental SMuFL mode (default true, PARENTHESIS & BRACKET, no silent fallback, symmetric scaling, padding, grips)
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add accidental parens"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { acc }, ParenthesisStyle::PARENTHESIS);
+    });
+    score->doLayout();
+
+    const ParenthesisGroup* accGrp = acc->elementParenthesisGroup();
+    ASSERT_TRUE(accGrp && accGrp->leftParen() && accGrp->rightParen());
+    Parenthesis* aLeft = accGrp->leftParen();
+    Parenthesis* aRight = accGrp->rightParen();
+
+    EXPECT_TRUE(aLeft->supportsSmuflSymbol());
+    EXPECT_TRUE(aLeft->useSmuflSymbol());
+    EXPECT_EQ(aLeft->ldata()->symId(), SymId::accidentalParensLeft);
+    EXPECT_EQ(aRight->ldata()->symId(), SymId::accidentalParensRight);
+    EXPECT_FALSE(aLeft->ldata()->path.has_value());
+
+    // Shape overrides MUST NOT trigger a silent fallback to vector paths while useSmuflSymbol is true
+    aLeft->setProperty(Pid::PARENTHESIS_MID_WIDTH, 0.25_sp);
+    aLeft->setPropertyFlags(Pid::PARENTHESIS_MID_WIDTH, PropertyFlags::UNSTYLED);
+    aLeft->setProperty(Pid::PARENTHESIS_CURVATURE, 0.45);
+    aLeft->setPropertyFlags(Pid::PARENTHESIS_CURVATURE, PropertyFlags::UNSTYLED);
+    score->doLayout();
+    EXPECT_EQ(aLeft->ldata()->symId(), SymId::accidentalParensLeft);
+    EXPECT_FALSE(aLeft->ldata()->path.has_value());
+
+    // Bracket style in SMuFL mode uses accidentalBracketLeft / Right
+    aLeft->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    aRight->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    score->doLayout();
+    EXPECT_EQ(aLeft->ldata()->symId(), SymId::accidentalBracketLeft);
+    EXPECT_EQ(aRight->ldata()->symId(), SymId::accidentalBracketRight);
+    EXPECT_FALSE(aLeft->ldata()->path.has_value());
+
+    // Vertical extension scales SMuFL width and height x-y symmetrically
+    const RectF baseBbox = aLeft->ldata()->bbox();
+    const double baseScale = aLeft->ldata()->symScale();
+    aLeft->setTopExtension(0.5_sp);
+    aLeft->setBottomExtension(0.5_sp);
+    score->doLayout();
+    const RectF extBbox = aLeft->ldata()->bbox();
+    EXPECT_GT(aLeft->ldata()->symScale(), baseScale);
+    EXPECT_NEAR(extBbox.width() / baseBbox.width(), extBbox.height() / baseBbox.height(), 1e-4);
+
+    // SMuFL grip positions: horizontally centered on bbox.center().x(), vertically top/bottom/center
+    EditData ed;
+    const std::vector<PointF> grips = aLeft->gripsPositions(ed);
+    ASSERT_EQ(grips.size(), 3u);
+    const PointF pp = aLeft->pagePos();
+    EXPECT_NEAR(grips[0].x(), pp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[0].y(), pp.y() + extBbox.top(), 1e-4);
+    EXPECT_NEAR(grips[1].x(), pp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[1].y(), pp.y() + extBbox.bottom(), 1e-4);
+    EXPECT_NEAR(grips[2].x(), pp.x() + extBbox.center().x(), 1e-4);
+    EXPECT_NEAR(grips[2].y(), pp.y() + extBbox.center().y(), 1e-4);
+
+    // Sid::bracketedAccidentalPadding increases horizontal inner gap
+    aLeft->setTopExtension(0.0_sp);
+    aLeft->setBottomExtension(0.0_sp);
+    score->doLayout();
+    const double gapDefault = aRight->ldata()->bbox().translated(aRight->pagePos()).left()
+                              - aLeft->ldata()->bbox().translated(aLeft->pagePos()).right();
+    score->style().set(Sid::bracketedAccidentalPadding, 0.5_sp);
+    score->doLayout();
+    const double gapWide = aRight->ldata()->bbox().translated(aRight->pagePos()).left()
+                           - aLeft->ldata()->bbox().translated(aLeft->pagePos()).right();
+    EXPECT_GT(gapWide, gapDefault + 0.3 * aLeft->spatium());
+
+    // Disabling useSmuflSymbol switches cleanly to drawn vector brackets
+    aLeft->setUseSmuflSymbol(false);
+    aRight->setUseSmuflSymbol(false);
+    score->doLayout();
+    EXPECT_EQ(aLeft->ldata()->symId(), SymId::noSym);
+    ASSERT_TRUE(aLeft->ldata()->path.has_value());
+    EXPECT_EQ(aLeft->shape().elements().size(), 3u);
+}
+
+TEST_F(Engraving_ParenthesesTests, crossStaffRoundtripPartialPasteAndLegacyReadCompat)
+{
+    // T1.7: Cross-staff .mscx roundtrip (zero duplicate <ParenGroup>), partial single-staff range
+    // copy/paste + Undo, legacy 4.6/5.0/2.06 read-compat, and stateless Pid::ACCIDENTAL_BRACKET adapter.
+    static const char* PIANO_XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="5.00">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <Staff id="2"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><subtype>accidentalSharp</subtype></Accidental>
+              <pitch>73</pitch><tpc>21</tpc>
+            </Note>
+          </Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+    <Staff id="2">
+      <Measure>
+        <voice>
+          <Clef><concertClefType>F</concertClefType><transposingClefType>F</transposingClefType></Clef>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord><durationType>quarter</durationType><Note><pitch>48</pitch><tpc>14</tpc></Note></Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+          <Rest><durationType>half</durationType></Rest>
+        </voice>
+      </Measure>
+      <Measure>
+        <voice>
+          <Rest><durationType>measure</durationType><duration>4/4</duration></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> score(readXmlScore(PIANO_XML, u"t17_piano.mscx"));
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();
+    ASSERT_TRUE(m1 && m2);
+    Chord* chS0 = m1->findChord(Fraction(0, 1), 0);
+    Chord* chS1 = m1->findChord(Fraction(0, 1), 4);
+    ASSERT_TRUE(chS0 && chS1);
+    Note* nS0 = chS0->notes().front();
+    Note* nS1 = chS1->notes().front();
+    Accidental* accS0 = nS0->accidental();
+    ASSERT_TRUE(accS0);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Create cross-staff & accidental groups"),
+                                             [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { nS0, nS1 }, ParenthesisStyle::BRACKET);
+        EditParentheses::addParenthesesToItems(tx, { accS0 }, ParenthesisStyle::PARENTHESIS);
+    });
+
+    // 1) Save & verify zero duplicate <ParenGroup> tags in saved XML, then reload
+    const String tmpFile = u"t17_cross_roundtrip.mscx";
+    ASSERT_TRUE(ScoreRW::saveScore(score.get(), tmpFile));
+    muse::ByteArray savedBytes;
+    ASSERT_TRUE(muse::io::File::readFile(tmpFile, savedBytes));
+    const std::string savedXml(reinterpret_cast<const char*>(savedBytes.constData()), savedBytes.size());
+    size_t parenGroupTagCount = 0;
+    for (size_t pos = 0; (pos = savedXml.find("<ParenGroup>", pos)) != std::string::npos; pos += 12) {
+        ++parenGroupTagCount;
+    }
+    EXPECT_EQ(parenGroupTagCount, 2u); // 1 cross-staff note group + 1 accidental group (NOT duplicated on staff 2)
+
+    std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(tmpFile, /*isAbsolutePath*/ true));
+    muse::io::File::remove(tmpFile);
+    ASSERT_TRUE(reloaded);
+    Measure* rm1 = reloaded->firstMeasure();
+    Chord* rChS0 = rm1->findChord(Fraction(0, 1), 0);
+    Chord* rChS1 = rm1->findChord(Fraction(0, 1), 4);
+    ASSERT_TRUE(rChS0 && rChS1);
+    const ParenthesisGroup* rCrossGrp = rChS0->notes().front()->elementParenthesisGroup();
+    ASSERT_TRUE(rCrossGrp);
+    EXPECT_EQ(rChS1->notes().front()->elementParenthesisGroup(), rCrossGrp);
+    EXPECT_EQ(rCrossGrp->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    ASSERT_TRUE(rChS0->notes().front()->accidental()->elementParenthesisGroup());
+
+    // 2) Partial single-staff range copy/paste of cross-staff group (staff 0 only -> measure 2 staff 0) + Undo
+    score->deselectAll();
+    score->select(m1, SelectType::RANGE, 0);
+    muse::ByteArray clipData = score->selection().mimeData();
+    ASSERT_FALSE(clipData.empty());
+
+    score->deselectAll();
+    score->select(m2, SelectType::RANGE, 0);
+    bool pasted = false;
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Paste partial cross-staff range"),
+                                             [&](Transaction& tx) {
+        pasted = Paste::pasteStaffList(tx, score.get(), clipData);
+    });
+    EXPECT_TRUE(pasted);
+    Chord* pastedCh = m2->findChord(m2->tick(), 0);
+    ASSERT_TRUE(pastedCh && !pastedCh->notes().empty());
+    const ParenthesisGroup* pastedNoteGrp = pastedCh->notes().front()->elementParenthesisGroup();
+    ASSERT_TRUE(pastedNoteGrp && pastedNoteGrp->leftParen() && pastedNoteGrp->rightParen());
+    EXPECT_EQ(pastedNoteGrp->size(), 1u);
+    EXPECT_EQ(pastedNoteGrp->leftParen()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    ASSERT_TRUE(pastedCh->notes().front()->accidental() && pastedCh->notes().front()->accidental()->elementParenthesisGroup());
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_TRUE(m2->parenthesisGroups()->empty());
+
+    // 3) Stateless Pid::ACCIDENTAL_BRACKET adapter (0 -> 1 -> 2 -> 0) + Undo/Redo symmetry
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Clear accS0 via adapter"), [&](Transaction&) {
+        accS0->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, int(AccidentalBracket::NONE));
+    });
+    EXPECT_EQ(accS0->getProperty(Pid::ACCIDENTAL_BRACKET).toInt(), int(AccidentalBracket::NONE));
+    EXPECT_FALSE(accS0->hasParentheses());
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Set BRACKET via adapter"), [&](Transaction&) {
+        accS0->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, int(AccidentalBracket::BRACKET));
+    });
+    EXPECT_EQ(accS0->getProperty(Pid::ACCIDENTAL_BRACKET).toInt(), int(AccidentalBracket::BRACKET));
+    EXPECT_EQ(accS0->parenthesisStyle(), ParenthesisStyle::BRACKET);
+
+    score->undoRedo(/*undo*/ true, nullptr);
+    EXPECT_EQ(accS0->getProperty(Pid::ACCIDENTAL_BRACKET).toInt(), int(AccidentalBracket::NONE));
+    score->undoRedo(/*undo*/ false, nullptr);
+    EXPECT_EQ(accS0->getProperty(Pid::ACCIDENTAL_BRACKET).toInt(), int(AccidentalBracket::BRACKET));
+
+    // 4) Legacy 4.60 read-compat: <NoteParenGroup><NoteIdx> and <Accidental><bracket>1/2/3 (3=BRACE ignored)
+    static const char* LEGACY_460_XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="4.60">
+  <Score>
+    <Division>480</Division>
+    <Part id="1">
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument id="piano"><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure>
+        <voice>
+          <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><bracket>1</bracket><subtype>accidentalSharp</subtype></Accidental>
+              <pitch>61</pitch><tpc>21</tpc>
+            </Note>
+            <NoteParenGroup>
+              <Parenthesis><horizontalDirection>left</horizontalDirection></Parenthesis>
+              <Parenthesis><horizontalDirection>right</horizontalDirection></Parenthesis>
+              <Notes><NoteIdx>0</NoteIdx></Notes>
+            </NoteParenGroup>
+          </Chord>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><bracket>2</bracket><subtype>accidentalFlat</subtype></Accidental>
+              <pitch>70</pitch><tpc>12</tpc>
+            </Note>
+          </Chord>
+          <Chord>
+            <durationType>quarter</durationType>
+            <Note>
+              <Accidental><bracket>3</bracket><subtype>accidentalNatural</subtype><role>1</role></Accidental>
+              <pitch>64</pitch><tpc>18</tpc>
+            </Note>
+          </Chord>
+          <Rest><durationType>quarter</durationType></Rest>
+        </voice>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> legacy460(readXmlScore(LEGACY_460_XML, u"t17_legacy460.mscx"));
+    ASSERT_TRUE(legacy460);
+    Measure* lm1 = legacy460->firstMeasure();
+    Chord* lc0 = lm1->findChord(Fraction(0, 1), 0);
+    Chord* lc1 = lm1->findChord(Fraction(1, 4), 0);
+    Chord* lc2 = lm1->findChord(Fraction(2, 4), 0);
+    ASSERT_TRUE(lc0 && lc1 && lc2);
+    ASSERT_TRUE(lc0->notes().front()->accidental() && lc1->notes().front()->accidental() && lc2->notes().front()->accidental());
+    EXPECT_TRUE(lc0->notes().front()->elementParenthesisGroup());
+    EXPECT_EQ(lc0->notes().front()->accidental()->parenthesisStyle(), ParenthesisStyle::PARENTHESIS);
+    EXPECT_EQ(lc1->notes().front()->accidental()->parenthesisStyle(), ParenthesisStyle::BRACKET);
+    EXPECT_FALSE(lc2->notes().front()->accidental()->hasParentheses()); // legacy BRACE (3) ignored
+
+    // 5) Legacy 2.06 read-compat: single-sided <Symbol>noteheadParenthesisLeft
+    static const char* LEGACY_206_XML
+        =
+            R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<museScore version="2.06">
+  <Score>
+    <Division>480</Division>
+    <Part>
+      <Staff id="1"><StaffType group="pitched"><name>stdNormal</name></StaffType></Staff>
+      <trackName>Piano</trackName>
+      <Instrument><trackName>Piano</trackName></Instrument>
+    </Part>
+    <Staff id="1">
+      <Measure number="1">
+        <TimeSig><sigN>4</sigN><sigD>4</sigD></TimeSig>
+        <Chord>
+          <durationType>whole</durationType>
+          <Note>
+            <Symbol><name>noteheadParenthesisLeft</name></Symbol>
+            <pitch>60</pitch><tpc>14</tpc>
+          </Note>
+        </Chord>
+      </Measure>
+    </Staff>
+  </Score>
+</museScore>
+)xml";
+
+    std::unique_ptr<MasterScore> legacy206(readXmlScore(LEGACY_206_XML, u"t17_legacy206.mscx"));
+    ASSERT_TRUE(legacy206);
+    Chord* l206Chord = legacy206->firstMeasure()->findChord(Fraction(0, 1), 0);
+    ASSERT_TRUE(l206Chord && !l206Chord->notes().empty());
+    EXPECT_EQ(l206Chord->notes().front()->parenthesesMode(), ParenthesesMode::LEFT);
 }

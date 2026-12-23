@@ -22,7 +22,9 @@
 #include "guitardivelayout.h"
 
 #include "dom/guitarbend.h"
+#include "dom/measure.h"
 #include "dom/note.h"
+#include "dom/parenthesis.h"
 #include "dom/staff.h"
 #include "dom/stafftype.h"
 #include "dom/system.h"
@@ -503,21 +505,23 @@ void GuitarDiveLayout::layoutScoop(GuitarBendSegment* item)
 
 RectF GuitarDiveLayout::getNoteAndParenthesesShape(const Note* note)
 {
-    const NoteParenthesisInfo* parenInfo = note->parenthesisInfo();
+    const ParenthesisGroup* parenGroup = note->elementParenthesisGroup();
     RectF noteBbox = note->ldata()->bbox();
 
-    if (!parenInfo) {
+    if (!parenGroup) {
         return noteBbox;
     }
 
-    const Parenthesis* leftParen = parenInfo->leftParen();
-    const Parenthesis* rightParen = parenInfo->rightParen();
+    const Measure* measure = note->findMeasure();
+    const bool usePagePos = measure && measure->system();
+    const PointF noteRefPos = usePagePos ? note->pagePos() : note->pos();
 
-    if (leftParen) {
-        noteBbox.unite(leftParen->ldata()->bbox().translated(leftParen->pos() - note->pos()));
-    }
-    if (rightParen) {
-        noteBbox.unite(rightParen->ldata()->bbox().translated(rightParen->pos() - note->pos()));
+    for (const Parenthesis* paren : { parenGroup->leftParen(), parenGroup->rightParen() }) {
+        if (!paren) {
+            continue;
+        }
+        const PointF parenRefPos = usePagePos ? paren->pagePos() : paren->pos();
+        noteBbox.unite(paren->ldata()->bbox().translated(parenRefPos - noteRefPos));
     }
 
     return noteBbox;

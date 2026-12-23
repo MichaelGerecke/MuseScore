@@ -69,7 +69,7 @@ static void exportAccidentalDetails(mnx::sequence::Note& mnxNote, const Note* no
 {
     if (Accidental* acc = note->accidental()) {
         bool force = acc->role() == AccidentalRole::USER;
-        const AccidentalBracket bracket = acc->bracket();
+        const AccidentalBracket bracket = static_cast<AccidentalBracket>(acc->getProperty(Pid::ACCIDENTAL_BRACKET).toInt());
         if (force || bracket != AccidentalBracket::NONE) {
             auto accDisp = mnxNote.ensure_accidentalDisplay(acc->visible());
             accDisp.set_force(force);

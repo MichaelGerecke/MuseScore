@@ -311,44 +311,6 @@ void MaskLayout::maskTABStringLinesForFrets(StaffLines* staffLines, const Layout
         }
     };
 
-    auto maskParens = [&mask, linesThrough, padding, staffLinesPos] (Chord* chord) {
-        if (linesThrough) {
-            return;
-        }
-        for (const NoteParenthesisInfo* i : chord->noteParentheses()) {
-            const Parenthesis* leftParen = i->leftParen();
-            const Parenthesis* rightParen = i->rightParen();
-            bool allHidden = false;
-            for (const Note* note : i->notes()) {
-                if (!note->shouldHideFret()) {
-                    allHidden = false;
-                    break;
-                }
-            }
-
-            if (allHidden) {
-                continue;
-            }
-
-            // HACK: Overlapping mask regions which have the same y value and height cause errors
-            // Parentheses on single fret marks have the same height as the fret marks
-            static const double PAREN_PADDING_EPSILON = 1.0;
-            if (leftParen && leftParen->visible()) {
-                Shape leftParenShape = leftParen->ldata()->bbox().translated(leftParen->pagePos());
-                leftParenShape.pad(padding);
-                leftParenShape.adjust(0, -PAREN_PADDING_EPSILON, 0, PAREN_PADDING_EPSILON);
-                mask.add(leftParenShape.translated(-staffLinesPos));
-            }
-
-            if (rightParen && rightParen->visible()) {
-                Shape rightParenShape = rightParen->ldata()->bbox().translated(rightParen->pagePos());
-                rightParenShape.pad(padding);
-                rightParenShape.adjust(0, -PAREN_PADDING_EPSILON, 0, PAREN_PADDING_EPSILON);
-                mask.add(rightParenShape.translated(-staffLinesPos));
-            }
-        }
-    };
-
     const Measure* measure = staffLines->measure();
     for (Segment* seg = measure->first(SegmentType::ChordRest); seg; seg = seg->next(SegmentType::ChordRest)) {
         for (track_idx_t track = startTrack; track < endTrack; ++track) {
@@ -357,10 +319,37 @@ void MaskLayout::maskTABStringLinesForFrets(StaffLines* staffLines, const Layout
                 continue;
             }
             maskFret(toChord(el));
-            maskParens(toChord(el));
             for (Chord* grace : toChord(el)->graceNotes()) {
                 maskFret(grace);
-                maskParens(grace);
+            }
+        }
+    }
+
+    if (!linesThrough && measure->parenthesisGroups()) {
+        // HACK: Overlapping mask regions which have the same y value and height cause errors
+        // Parentheses on single fret marks have the same height as the fret marks
+        static const double PAREN_PADDING_EPSILON = 1.0;
+
+        for (const ParenthesisGroup* group : *measure->parenthesisGroups()) {
+            if (!group || group->empty()) {
+                continue;
+            }
+            const bool touchesStaff = std::any_of(group->elements().begin(), group->elements().end(),
+                                                  [staffIdx](const EngravingItem* el) {
+                return el && el->vStaffIdx() == staffIdx;
+            });
+            if (!touchesStaff) {
+                continue;
+            }
+
+            for (const Parenthesis* paren : { group->leftParen(), group->rightParen() }) {
+                if (!paren || !paren->visible()) {
+                    continue;
+                }
+                Shape parenShape = paren->ldata()->bbox().translated(paren->pagePos());
+                parenShape.pad(padding);
+                parenShape.adjust(0, -PAREN_PADDING_EPSILON, 0, PAREN_PADDING_EPSILON);
+                mask.add(parenShape.translated(-staffLinesPos));
             }
         }
     }

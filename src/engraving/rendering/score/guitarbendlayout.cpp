@@ -29,6 +29,7 @@
 #include "../../dom/guitarbend.h"
 #include "../../dom/measure.h"
 #include "../../dom/note.h"
+#include "../../dom/parenthesis.h"
 #include "../../dom/score.h"
 #include "../../dom/segment.h"
 #include "../../dom/staff.h"
@@ -113,7 +114,7 @@ void GuitarBendLayout::layoutAngularBend(GuitarBendSegment* item, LayoutContext&
     }
 
     if ((bend->bendType() == GuitarBendType::PRE_BEND || bend->bendType() == GuitarBendType::PRE_DIVE)
-        && !startNote->parenthesisInfo()) {
+        && !startNote->elementParenthesisGroup()) {
         startNote->setGhost(true);
         startNote->mutldata()->reset();
         TLayout::layoutChord(startNote->chord(), ctx);

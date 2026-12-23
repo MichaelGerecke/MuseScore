@@ -490,9 +490,10 @@ void MnxImporter::createAccidentals(const mnx::sequence::Note& mnxNote, Note* no
     accidental->setRole(AccidentalRole::USER);
     accidental->setVisible(showAccidental);
     if (showAccidental && hasEnclosure) {
-        accidental->setBracket(enclosureSymbol == mnx::AccidentalEnclosureSymbol::Parentheses
-                               ? AccidentalBracket::PARENTHESIS
-                               : AccidentalBracket::BRACKET);
+        accidental->setProperty(Pid::ACCIDENTAL_BRACKET,
+                                int(enclosureSymbol == mnx::AccidentalEnclosureSymbol::Parentheses
+                                    ? AccidentalBracket::PARENTHESIS
+                                    : AccidentalBracket::BRACKET));
     }
     note->add(accidental);
 }
@@ -1129,7 +1130,7 @@ void MnxImporter::createDynamic(const mnx::part::DynamicGroupBase& mnxDynamic, S
     // so glyphs no longer stand in for a value MNX cannot express, but they still describe the
     // exact representation the source document uses and override the default one derived from
     // the value. Only when they are absent do we spell the dynamic out ourselves.
-    if (const auto glyphs = mnxDynamic.glyphs(); glyphs&& !glyphs->empty()) {
+    if (const auto glyphs = mnxDynamic.glyphs(); glyphs && !glyphs->empty()) {
         if (!dynamicText.empty()) {
             dynamicText += u" ";
         }

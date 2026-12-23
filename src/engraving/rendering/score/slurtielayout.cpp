@@ -2036,12 +2036,8 @@ void SlurTieLayout::calculateLaissezVibY(LaissezVibSegment* segment, SlurTiePos&
     Note* note = lv->startNote();
     Chord* chord = note->chord();
 
-    const NoteParenthesisInfo* noteParenInfo = chord->findNoteParenthesisInfo(note);
-
-    Parenthesis* paren = nullptr;
-    if (noteParenInfo) {
-        paren = noteParenInfo->leftParen();
-    }
+    const ParenthesisGroup* parenGroup = note->elementParenthesisGroup();
+    Parenthesis* paren = parenGroup ? parenGroup->anyParen() : nullptr;
 
     const bool avoidStem = chord->stem() && chord->stem()->visible() && chord->up() == lv->up();
     if (paren && (!lv->isOuterTieOfChord(Grip::START) || avoidStem)) {
