@@ -75,7 +75,7 @@ double KeySig::mag() const
 
 bool KeySig::acceptDrop(EditData& data) const
 {
-    return data.dropElement->isKeySig();
+    return data.dropElement->isKeySig() || EngravingItem::acceptDrop(data);
 }
 
 //---------------------------------------------------------
@@ -84,6 +84,9 @@ bool KeySig::acceptDrop(EditData& data) const
 
 EngravingItem* KeySig::drop(Transaction& tx, EditData& data)
 {
+    if (data.dropElement->isParenthesis()) {
+        return EngravingItem::drop(tx, data);
+    }
     KeySig* ks = toKeySig(data.dropElement);
     if (!ks->isKeySig()) {
         delete ks;

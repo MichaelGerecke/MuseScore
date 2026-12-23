@@ -2044,10 +2044,14 @@ void TDraw::draw(const Harmony* item, Painter* painter, const PaintOptions& opt)
             painter->setFont(ts->font());
             painter->drawText(ts->pos(), ts->text());
         } else if (const ChordSymbolParen* parenItem = dynamic_cast<const ChordSymbolParen*>(renderItem)) {
-            Parenthesis* p = parenItem->parenItem;
-            painter->translate(parenItem->pos());
-            draw(p, painter, opt);
-            painter->translate(-parenItem->pos());
+            // Persistent internal parens are drawn independently via Harmony::scanElements();
+            // draw only transient generated (Dual-Capo) parens inline here.
+            if (parenItem->ownsParen) {
+                Parenthesis* p = parenItem->parenItem;
+                painter->translate(parenItem->pos());
+                draw(p, painter, opt);
+                painter->translate(-parenItem->pos());
+            }
         }
     }
 
@@ -3435,13 +3439,15 @@ void TDraw::draw(const TimeSig* item, Painter* painter, const PaintOptions& opt)
 
     const TimeSig::LayoutData* ldata = item->ldata();
 
+    if (!ldata->glyphRuns.empty()) {
+        for (const TimeSig::GlyphRun& run : ldata->glyphRuns) {
+            item->drawSymbols(run.syms, painter, run.pos, item->scale());
+        }
+        return;
+    }
+
     item->drawSymbols(ldata->ns, painter, ldata->pz, item->scale());
     item->drawSymbols(ldata->ds, painter, ldata->pn, item->scale());
-
-    if (item->largeParentheses()) {
-        item->drawSymbol(SymId::timeSigParensLeft,  painter, ldata->pointLargeLeftParen,  item->scale().width());
-        item->drawSymbol(SymId::timeSigParensRight, painter, ldata->pointLargeRightParen, item->scale().width());
-    }
 }
 
 void TDraw::draw(const TimeTickAnchor* item, Painter* painter, const PaintOptions& opt)

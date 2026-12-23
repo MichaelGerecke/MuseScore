@@ -1,4 +1,4 @@
-﻿/*
+/*
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-Studio-CLA-applies
  *
@@ -31,7 +31,6 @@
 #include "engraving/dom/property.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/tempotext.h"
-#include "engraving/dom/timesig.h"
 #include "engraving/editing/editparentheses.h"
 #include "engraving/editing/transaction/transaction.h"
 
@@ -411,10 +410,6 @@ static std::optional<ParenthesisTypes::Style> itemParenthesesStyle(const Engravi
 {
     if (const ParenthesisGroup* group = item->elementParenthesisGroup()) {
         return parenPairStyle(group->leftParen(), group->rightParen(), hasAny);
-    }
-    if (item->isTimeSig()) {
-        hasAny = toTimeSig(item)->largeParentheses();
-        return hasAny ? ParenthesisTypes::Style::STYLE_PARENTHESIS : ParenthesisTypes::Style::STYLE_NONE;
     }
 
     return parenPairStyle(item->leftParen(), item->rightParen(), hasAny);

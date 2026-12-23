@@ -29,6 +29,7 @@
 #include "articulation.h"
 #include "chord.h"
 #include "editing/elementeditdata.h"
+#include "factory.h"
 #include "iengravingconfiguration.h"
 #include "note.h"
 #include "score.h"
@@ -111,6 +112,10 @@ Parenthesis* findMatchingParenthesis(const Parenthesis* self)
         return owner->leftParen();
     }
 
+    if (Parenthesis* internalMatch = owner->matchingInternalParenthesis(self)) {
+        return internalMatch;
+    }
+
     return nullptr;
 }
 
@@ -191,8 +196,9 @@ Sid parenthesisSmuflSidForOwner(const Parenthesis* paren)
         return Sid::parenthesisAccidentalUseSmuflSym;
     }
 
-    // For TimeSig and Harmony, SMuFL rendering applies exclusively to internal string parentheses.
-    if (paren->followParentCurColor()) {
+    // For TimeSig and Harmony, SMuFL rendering applies exclusively to internal string parentheses
+    // (and layout-generated Dual-Capo Harmony parentheses).
+    if (paren->isInternalParenthesis() || (paren->generated() && paren->followParentCurColor())) {
         if (target->isTimeSig()) {
             return Sid::parenthesisTimeSigUseSmuflSym;
         }
@@ -264,6 +270,16 @@ Spatium Parenthesis::minBottomExtension() const
 bool Parenthesis::supportsSmuflSymbol() const
 {
     return parenthesisSmuflSidForOwner(this) != Sid::NOSTYLE;
+}
+
+bool Parenthesis::isInternalParenthesis() const
+{
+    const EngravingItem* owner = ownershipParentItem();
+    if (!owner) {
+        return false;
+    }
+    const InternalParenthesisList* list = owner->internalParentheses();
+    return list && list->contains(this);
 }
 
 const ParenthesisGroup* Parenthesis::enclosingGroup() const
@@ -804,8 +820,11 @@ void Parenthesis::setFollowParentColor(bool val)
 
 Color Parenthesis::curColor(const rendering::PaintOptions& opt) const
 {
-    if (m_followParentColor) {
-        return layoutParent()->curColor(opt);
+    const EngravingItem* host = layoutParent();
+    // Internal parentheses follow the selected host's highlight when clicked via the host,
+    // while direct selection uses regular Parenthesis selection / partner-tint colors.
+    if (m_followParentColor && host && host->selected() && !selected()) {
+        return host->curColor(opt);
     }
 
     const bool isVisible = getProperty(Pid::VISIBLE).toBool();
@@ -821,6 +840,11 @@ Color Parenthesis::curColor(const rendering::PaintOptions& opt) const
             }
             return secondaryColor;
         }
+    }
+
+    if (m_followParentColor && host && !selected() && !flag(ElementFlag::DROP_TARGET)
+        && color() == propertyDefault(Pid::COLOR).value<Color>() && isVisible) {
+        return host->curColor(opt);
     }
 
     return EngravingItem::curColor(isVisible,
@@ -959,6 +983,17 @@ bool ParenthesisGroup::elementIsBefore(const EngravingItem* a, const EngravingIt
     if (a->tick() != b->tick()) {
         return a->tick() < b->tick();
     }
+    // Order elements at the same tick across different segments (e.g. Clef, KeySig, TimeSig, BarLine) by Measure segment order
+    const Segment* segA = toSegment(a->findAncestor(ElementType::SEGMENT));
+    const Segment* segB = toSegment(b->findAncestor(ElementType::SEGMENT));
+    if (segA && segB && segA != segB && segA->measure() && segA->measure() == segB->measure()) {
+        for (const Segment* s = segA->next(); s; s = s->next()) {
+            if (s == segB) {
+                return true;
+            }
+        }
+        return false;
+    }
     if (a->staffIdx() != b->staffIdx()) {
         return a->staffIdx() < b->staffIdx();
     }
@@ -966,4 +1001,347 @@ bool ParenthesisGroup::elementIsBefore(const EngravingItem* a, const EngravingIt
         return a->track() < b->track();
     }
     return a < b;
+}
+
+namespace {
+void copyParenthesisOverrides(Parenthesis* dst, const Parenthesis* src)
+{
+    if (!dst || !src) {
+        return;
+    }
+    auto copyStyled = [dst, src](Pid pid) {
+        dst->setPropertyFlags(pid, src->propertyFlags(pid));
+        if (!src->isStyled(pid)) {
+            dst->setProperty(pid, src->getProperty(pid));
+        }
+    };
+
+    dst->setVisible(src->visible());
+    dst->setAutoplace(src->autoplace());
+    dst->setOffset(src->offset());
+    if (src->color() != src->propertyDefault(Pid::COLOR).value<Color>()) {
+        dst->setColor(src->color());
+    }
+    if (src->z() != src->propertyDefault(Pid::Z).toInt()) {
+        dst->setZ(src->z());
+    }
+    dst->setTopExtension(src->topExtension());
+    dst->setBottomExtension(src->bottomExtension());
+    dst->setBracketHookPos(src->bracketHookPos());
+    dst->setSyncPair(src->syncPair());
+
+    copyStyled(Pid::PARENTHESIS_STYLE);
+    copyStyled(Pid::PARENTHESIS_USE_SMUFL_SYMBOL);
+    copyStyled(Pid::PARENTHESIS_MID_WIDTH);
+    copyStyled(Pid::PARENTHESIS_END_WIDTH);
+    copyStyled(Pid::PARENTHESIS_CURVATURE);
+    copyStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
+    copyStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+    dst->styleChanged();
+}
+} // namespace
+
+bool InternalParenthesisSlot::hasCustomProperties(const EngravingItem* host) const
+{
+    if (!paren) {
+        return false;
+    }
+
+    const Color expectedColor = (host && paren->followParentCurColor())
+                                ? host->color()
+                                : paren->propertyDefault(Pid::COLOR).value<Color>();
+    if (paren->topExtension() != 0.0_sp
+        || paren->bottomExtension() != 0.0_sp
+        || !paren->offset().isNull()
+        || !paren->syncPair()
+        || !paren->autoplace()
+        || paren->bracketHookPos() != DirectionV::AUTO
+        || (paren->color() != expectedColor && paren->color() != paren->propertyDefault(Pid::COLOR).value<Color>())
+        || paren->z() != paren->propertyDefault(Pid::Z).toInt()) {
+        return true;
+    }
+
+    const bool expectedVisible = host ? host->visible() : true;
+    if (paren->visible() != expectedVisible) {
+        return true;
+    }
+
+    if (defaultStyle == ParenthesisStyle::BRACKET) {
+        if (paren->parenthesisStyle() != ParenthesisStyle::BRACKET) {
+            return true;
+        }
+    } else if (!paren->isStyled(Pid::PARENTHESIS_STYLE)) {
+        return true;
+    }
+
+    return !paren->isStyled(Pid::PARENTHESIS_USE_SMUFL_SYMBOL)
+           || !paren->isStyled(Pid::PARENTHESIS_MID_WIDTH)
+           || !paren->isStyled(Pid::PARENTHESIS_END_WIDTH)
+           || !paren->isStyled(Pid::PARENTHESIS_CURVATURE)
+           || !paren->isStyled(Pid::PARENTHESIS_BRACKET_LINE_WIDTH)
+           || !paren->isStyled(Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+}
+
+InternalParenthesisList::~InternalParenthesisList()
+{
+    clear();
+}
+
+const InternalParenthesisSlot* InternalParenthesisList::findSlot(const Parenthesis* paren) const
+{
+    if (!paren) {
+        return nullptr;
+    }
+    for (const InternalParenthesisSlot& slot : m_items) {
+        if (slot.paren == paren) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+Parenthesis* InternalParenthesisList::matchingParenthesis(const Parenthesis* paren) const
+{
+    const InternalParenthesisSlot* selfSlot = findSlot(paren);
+    if (!selfSlot || selfSlot->pairId < 0) {
+        return nullptr;
+    }
+    for (const InternalParenthesisSlot& other : m_items) {
+        if (other.paren && other.paren != paren && other.section == selfSlot->section && other.pairId == selfSlot->pairId) {
+            return other.paren;
+        }
+    }
+    return nullptr;
+}
+
+void InternalParenthesisList::clear()
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        delete slot.paren;
+    }
+    m_items.clear();
+    for (auto& [idx, loadedParen] : m_pendingOverrides) {
+        delete loadedParen;
+    }
+    m_pendingOverrides.clear();
+}
+
+void InternalParenthesisList::cloneFrom(const InternalParenthesisList& other, EngravingItem* newOwner)
+{
+    clear();
+    m_items.reserve(other.m_items.size());
+    for (const InternalParenthesisSlot& src : other.m_items) {
+        if (!src.paren) {
+            continue;
+        }
+        Parenthesis* copy = src.paren->clone();
+        copy->setOwnershipParent(newOwner);
+        copy->setTrack(newOwner->track());
+        copy->setFollowParentColor(true);
+        m_items.push_back({ copy, src.defaultStyle, src.stringIndex, src.section, src.pairId });
+    }
+}
+
+// Token-stable synchronization: reuse existing persistent Parenthesis instances per (section, direction)
+// so local overrides (style, extensions, offset, SMuFL toggle) survive host re-parses and re-layouts.
+void InternalParenthesisList::sync(EngravingItem* owner, const std::vector<InternalParenthesisSpec>& specs)
+{
+    if (!owner) {
+        return;
+    }
+
+    std::vector<bool> reused(m_items.size(), false);
+    std::vector<InternalParenthesisSlot> nextItems;
+    nextItems.reserve(specs.size());
+
+    std::vector<std::pair<Parenthesis*, ParenthesisStyle> > newlyCreated;
+    std::vector<std::pair<Parenthesis*, ParenthesisStyle> > restyled;
+    for (const InternalParenthesisSpec& spec : specs) {
+        Parenthesis* paren = nullptr;
+        for (size_t i = 0; i < m_items.size(); ++i) {
+            if (!reused[i] && m_items[i].paren
+                && m_items[i].section == spec.section
+                && m_items[i].paren->direction() == spec.direction) {
+                reused[i] = true;
+                paren = m_items[i].paren;
+                if (m_items[i].defaultStyle != spec.defaultStyle) {
+                    restyled.emplace_back(paren, spec.defaultStyle);
+                }
+                break;
+            }
+        }
+
+        if (!paren) {
+            paren = Factory::createParenthesis(owner);
+            paren->setTrack(owner->track());
+            paren->setDirection(spec.direction);
+            paren->setFollowParentColor(true);
+            paren->setGenerated(false);
+            paren->setVisible(owner->visible());
+            newlyCreated.emplace_back(paren, spec.defaultStyle);
+        }
+
+        nextItems.push_back({ paren, spec.defaultStyle, spec.stringIndex, spec.section, spec.pairId });
+    }
+
+    for (size_t i = 0; i < m_items.size(); ++i) {
+        if (!reused[i] && m_items[i].paren) {
+            Parenthesis* oldParen = m_items[i].paren;
+            if (oldParen->selected() && owner->score()) {
+                owner->score()->deselect(oldParen);
+            }
+            if (owner->score() && owner->score()->dummy()) {
+                oldParen->moveToDummy();
+            } else {
+                delete oldParen;
+            }
+        }
+    }
+
+    m_items = std::move(nextItems);
+
+    // Run styleChanged() after inserting into m_items so isInternalParenthesis() resolves category SMuFL Sids.
+    for (const auto& [paren, defaultStyle] : newlyCreated) {
+        paren->styleChanged();
+        if (defaultStyle == ParenthesisStyle::BRACKET) {
+            paren->setParenthesisStyle(ParenthesisStyle::BRACKET);
+            paren->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::UNSTYLED);
+        }
+    }
+    for (const auto& [paren, defaultStyle] : restyled) {
+        if (defaultStyle == ParenthesisStyle::BRACKET) {
+            paren->setParenthesisStyle(ParenthesisStyle::BRACKET);
+            paren->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::UNSTYLED);
+        } else {
+            paren->setPropertyFlags(Pid::PARENTHESIS_STYLE, PropertyFlags::STYLED);
+            paren->styleChanged();
+        }
+    }
+
+    applyPendingOverrides();
+}
+
+void InternalParenthesisList::setSerializedOverride(size_t idx, Parenthesis* loadedParen)
+{
+    if (!loadedParen) {
+        return;
+    }
+    if (idx < m_items.size() && m_items[idx].paren) {
+        copyParenthesisOverrides(m_items[idx].paren, loadedParen);
+        delete loadedParen;
+        return;
+    }
+    m_pendingOverrides.emplace_back(idx, loadedParen);
+}
+
+void InternalParenthesisList::applyPendingOverrides()
+{
+    if (m_pendingOverrides.empty() || m_items.empty()) {
+        return;
+    }
+
+    std::vector<std::pair<size_t, Parenthesis*> > remaining;
+    for (auto& [idx, loadedParen] : m_pendingOverrides) {
+        if (idx < m_items.size() && m_items[idx].paren) {
+            copyParenthesisOverrides(m_items[idx].paren, loadedParen);
+            delete loadedParen;
+        } else {
+            remaining.emplace_back(idx, loadedParen);
+        }
+    }
+    m_pendingOverrides = std::move(remaining);
+}
+
+void InternalParenthesisList::setScore(Score* s)
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        if (slot.paren) {
+            slot.paren->setScore(s);
+        }
+    }
+}
+
+void InternalParenthesisList::setTrack(track_idx_t track)
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        if (slot.paren) {
+            slot.paren->setTrack(track);
+        }
+    }
+}
+
+void InternalParenthesisList::setColor(const Color& color)
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        if (slot.paren) {
+            slot.paren->setColor(color);
+        }
+    }
+}
+
+void InternalParenthesisList::undoUnlink()
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        if (slot.paren) {
+            slot.paren->undoUnlink();
+        }
+    }
+}
+
+void InternalParenthesisList::scanElements(std::function<void(EngravingItem*)> func)
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        if (slot.paren) {
+            slot.paren->scanElements(func);
+        }
+    }
+}
+
+void InternalParenthesisList::resetLayoutData(bool skipDraw)
+{
+    for (InternalParenthesisSlot& slot : m_items) {
+        if (!slot.paren) {
+            continue;
+        }
+        slot.paren->mutldata()->reset();
+        slot.paren->mutldata()->setPos(PointF());
+        slot.paren->mutldata()->setShape(Shape());
+        slot.paren->mutldata()->setIsSkipDraw(skipDraw);
+    }
+}
+
+void InternalParenthesisList::collectSpecsFromString(const String& str, int section,
+                                                     std::vector<InternalParenthesisSpec>& outSpecs,
+                                                     bool includeSquareBrackets)
+{
+    std::vector<size_t> openRoundIndices;
+    std::vector<size_t> openSquareIndices;
+    int nextPairId = 0;
+
+    for (size_t i = 0; i < str.size(); ++i) {
+        const Char ch = str.at(i);
+        if (ch == u'(') {
+            openRoundIndices.push_back(outSpecs.size());
+            outSpecs.push_back({ DirectionH::LEFT, ParenthesisStyle::PARENTHESIS, i, section, -1 });
+        } else if (ch == u')') {
+            int pairId = -1;
+            if (!openRoundIndices.empty()) {
+                pairId = nextPairId++;
+                outSpecs[openRoundIndices.back()].pairId = pairId;
+                openRoundIndices.pop_back();
+            }
+            outSpecs.push_back({ DirectionH::RIGHT, ParenthesisStyle::PARENTHESIS, i, section, pairId });
+        } else if (includeSquareBrackets && ch == u'[') {
+            openSquareIndices.push_back(outSpecs.size());
+            outSpecs.push_back({ DirectionH::LEFT, ParenthesisStyle::BRACKET, i, section, -1 });
+        } else if (includeSquareBrackets && ch == u']') {
+            int pairId = -1;
+            if (!openSquareIndices.empty()) {
+                pairId = nextPairId++;
+                outSpecs[openSquareIndices.back()].pairId = pairId;
+                openSquareIndices.pop_back();
+            }
+            outSpecs.push_back({ DirectionH::RIGHT, ParenthesisStyle::BRACKET, i, section, pairId });
+        }
+    }
 }

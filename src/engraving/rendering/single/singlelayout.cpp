@@ -1719,12 +1719,19 @@ void SingleLayout::layout(TextLineSegment* item, const Context& ctx)
 
 void SingleLayout::layout(TimeSig* item, const Context& ctx)
 {
+    if (!item->internalParentheses()->empty()) {
+        LayoutContext tctx(ctx.dontUseScore());
+        TLayout::layoutTimeSig(item, item->mutldata(), tctx);
+        return;
+    }
+
     TimeSig::LayoutData* ldata = item->mutldata();
 
     double spatium = item->spatium();
 
     ldata->setPos(0.0, 0.0);
     ldata->setBbox(RectF());                    // prepare for an empty time signature
+    ldata->glyphRuns.clear();
 
     constexpr double lineDist = 1.0;
     constexpr int numOfLines = 5;
@@ -1807,20 +1814,8 @@ void SingleLayout::layout(TimeSig* item, const Context& ctx)
             ldata->pn = PointF(0.0, pnY);
         }
 
-        // centering of parenthesis so the middle of the parenthesis is at the divisor marking level
-        int centerY = yoff / 2 + spatium;
-        int widestPortion = numRect.width() > denRect.width() ? numRect.width() : denRect.width();
-        ldata->pointLargeLeftParen = PointF(-spatium, centerY);
-        ldata->pointLargeRightParen = PointF(widestPortion + spatium, centerY);
-
         ldata->setBbox(numRect.translated(ldata->pz));       // translate bounding boxes to actual string positions
         ldata->addBbox(denRect.translated(ldata->pn));
-        if (item->largeParentheses()) {
-            ldata->addBbox(RectF(ldata->pointLargeLeftParen.x(), ldata->pointLargeLeftParen.y() - denRect.height(), spatium / 2,
-                                 numRect.height() + denRect.height()));
-            ldata->addBbox(RectF(ldata->pointLargeRightParen.x(), ldata->pointLargeRightParen.y() - denRect.height(),  spatium / 2,
-                                 numRect.height() + denRect.height()));
-        }
     }
 }
 

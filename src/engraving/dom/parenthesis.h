@@ -42,7 +42,6 @@ public:
     Parenthesis(const Parenthesis& p);
 
     Parenthesis* clone() const override { return new Parenthesis(*this); }
-    Segment* segment() const { return ownershipParent() && ownershipParent()->isSegment() ? toSegment(ownershipParent()) : nullptr; }
 
     DirectionH direction() const { return m_direction; }
     void setDirection(DirectionH val) { m_direction = val; }
@@ -74,6 +73,7 @@ public:
     bool useSmuflSymbol() const { return m_useSmuflSymbol; }
     void setUseSmuflSymbol(bool val) { m_useSmuflSymbol = val; }
     bool supportsSmuflSymbol() const;
+    bool isInternalParenthesis() const;
 
     bool syncPair() const { return m_syncPair; }
     void setSyncPair(bool val) { m_syncPair = val; }
@@ -157,6 +157,7 @@ public:
         ld_field<SymId> paletteGhostSymId = { "[Parenthesis] paletteGhostSymId", SymId::noSym };
         ld_field<PointF> paletteGhostPos = { "[Parenthesis] paletteGhostPos", PointF() };
         ld_field<double> paletteGhostScale = { "[Parenthesis] paletteGhostScale", 1.0 };
+        PointF anchorOriginInMeasure = PointF();
 
         // Reset derived rendering outputs only: startY, height, baseHeight, midPointThickness, and intrinsicMag
         // may be pre-populated by MeasureLayout before ParenthesisLayout::layoutParentheses() runs.
@@ -172,6 +173,7 @@ public:
             paletteGhostSymId.reset();
             paletteGhostPos.reset();
             paletteGhostScale.reset();
+            anchorOriginInMeasure = PointF();
         }
     };
     DECLARE_LAYOUTDATA_METHODS(Parenthesis);
@@ -232,4 +234,63 @@ private:
 };
 
 using ParenthesisGroupList = std::vector<ParenthesisGroup*>;
+
+struct InternalParenthesisSpec {
+    DirectionH direction = DirectionH::LEFT;
+    ParenthesisStyle defaultStyle = ParenthesisStyle::PARENTHESIS;
+    size_t stringIndex = 0;
+    int section = 0;
+    int pairId = -1;
+};
+
+struct InternalParenthesisSlot {
+    Parenthesis* paren = nullptr;
+    ParenthesisStyle defaultStyle = ParenthesisStyle::PARENTHESIS;
+    size_t stringIndex = 0;
+    int section = 0;
+    int pairId = -1;
+
+    bool hasCustomProperties(const EngravingItem* host) const;
+};
+
+class InternalParenthesisList
+{
+public:
+    InternalParenthesisList() = default;
+    ~InternalParenthesisList();
+
+    InternalParenthesisList(const InternalParenthesisList&) = delete;
+    InternalParenthesisList& operator=(const InternalParenthesisList&) = delete;
+
+    bool empty() const { return m_items.empty(); }
+    size_t size() const { return m_items.size(); }
+    const std::vector<InternalParenthesisSlot>& items() const { return m_items; }
+    std::vector<InternalParenthesisSlot>& items() { return m_items; }
+
+    const InternalParenthesisSlot* findSlot(const Parenthesis* paren) const;
+    Parenthesis* matchingParenthesis(const Parenthesis* paren) const;
+    bool contains(const Parenthesis* paren) const { return findSlot(paren) != nullptr; }
+
+    void clear();
+    void cloneFrom(const InternalParenthesisList& other, EngravingItem* newOwner);
+    void sync(EngravingItem* owner, const std::vector<InternalParenthesisSpec>& specs);
+    void setSerializedOverride(size_t idx, Parenthesis* loadedParen);
+
+    void setScore(Score* s);
+    void setTrack(track_idx_t track);
+    void setColor(const Color& color);
+    void undoUnlink();
+    void scanElements(std::function<void(EngravingItem*)> func);
+    void resetLayoutData(bool skipDraw = false);
+
+    //! Scan a string for '(' / ')' (and optionally '[' / ']') and append stack-matched specs.
+    static void collectSpecsFromString(const String& str, int section, std::vector<InternalParenthesisSpec>& outSpecs,
+                                       bool includeSquareBrackets = true);
+
+private:
+    void applyPendingOverrides();
+
+    std::vector<InternalParenthesisSlot> m_items;
+    std::vector<std::pair<size_t, Parenthesis*> > m_pendingOverrides;
+};
 } // namespace engraving

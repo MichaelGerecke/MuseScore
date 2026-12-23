@@ -2685,11 +2685,6 @@ void Segment::createShape(staff_idx_t staffIdx)
 
     if (isChordRestType()) {
         if (const Measure* m = measure(); m && m->parenthesisGroups() && !m->parenthesisGroups()->empty()) {
-            const double staffYInMeasure = m->staffLines(staffIdx)->y()
-                                           + (m->system() && staffIdx < m->system()->staves().size()
-                                              ? m->system()->staff(staffIdx)->y() : 0.0);
-            const PointF staffOriginInMeasure(pos().x(), staffYInMeasure);
-
             for (const ParenthesisGroup* group : *m->parenthesisGroups()) {
                 if (!group || group->empty()) {
                     continue;
@@ -2727,14 +2722,58 @@ void Segment::createShape(staff_idx_t staffIdx)
                     if (!p || !p->addToSkyline() || p->ldata()->isSkipDraw() || p->shape().empty()) {
                         continue;
                     }
+                    // Subtract the anchor origin recorded when ParenthesisLayout positioned p so
+                    // intermediate Segment X moves before final Measure layout never shift the shape.
+                    const PointF localPos = p->pos() - p->ldata()->anchorOriginInMeasure;
                     if (!isCrossStaff) {
-                        s.add(p->shape().translated(p->pos() - staffOriginInMeasure));
+                        s.add(p->shape().translated(localPos));
                     } else {
-                        const RectF pBbox = p->ldata()->bbox().translated(p->pos() - staffOriginInMeasure);
+                        const RectF pBbox = p->ldata()->bbox().translated(localPos);
                         const double yTop = (minY < maxY) ? minY : 0.0;
                         const double yHeight = (minY < maxY) ? std::max(maxY - minY, spatium()) : 4.0 * spatium();
                         s.add(RectF(pBbox.left(), yTop, pBbox.width(), yHeight), p);
                     }
+                }
+            }
+        }
+    } else if (const Measure* m = measure(); m&& m->parenthesisGroups() && !m->parenthesisGroups()->empty()) {
+        for (const ParenthesisGroup* group : *m->parenthesisGroups()) {
+            if (!group || group->empty()) {
+                continue;
+            }
+            const EngravingItem* firstVisible = nullptr;
+            const EngravingItem* lastVisible = nullptr;
+            for (const EngravingItem* groupEl : group->elements()) {
+                if (!groupEl || groupEl->ldata()->isSkipDraw() || !groupEl->visible()) {
+                    continue;
+                }
+                if (groupEl->isNote() || groupEl->isRest() || groupEl->isAccidental()) {
+                    firstVisible = nullptr;
+                    lastVisible = nullptr;
+                    break;
+                }
+                if (!firstVisible) {
+                    firstVisible = groupEl;
+                }
+                lastVisible = groupEl;
+            }
+            if (!firstVisible || !lastVisible) {
+                continue;
+            }
+
+            auto belongsHere = [this, staffIdx](const EngravingItem* el) {
+                return el && el->ownershipParent() == this && el->vStaffIdx() == staffIdx
+                       && (!el->isTimeSig() || toTimeSig(el)->showOnThisStaff());
+            };
+
+            if (belongsHere(firstVisible)) {
+                if (Parenthesis* p = group->leftParen(); p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                    s.add(p->shape().translated(p->pos() - p->ldata()->anchorOriginInMeasure));
+                }
+            }
+            if (belongsHere(lastVisible)) {
+                if (Parenthesis* p = group->rightParen(); p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                    s.add(p->shape().translated(p->pos() - p->ldata()->anchorOriginInMeasure));
                 }
             }
         }

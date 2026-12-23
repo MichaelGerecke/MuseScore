@@ -386,7 +386,7 @@ bool BarLine::acceptDrop(EditData& data) const
             return m->acceptDrop(data);
         }
     }
-    return false;
+    return EngravingItem::acceptDrop(data);
 }
 
 //---------------------------------------------------------
@@ -482,6 +482,8 @@ EngravingItem* BarLine::drop(Transaction& tx, EditData& data)
             }
             return m->drop(tx, data);
         }
+    } else if (e->isParenthesis()) {
+        return EngravingItem::drop(tx, data);
     }
     return nullptr;
 }

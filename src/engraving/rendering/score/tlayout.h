@@ -230,7 +230,7 @@ public:
     static void layoutTBox(const TBox* item, TBox::LayoutData* ldata, const LayoutContext& ctx);
 
     static void layoutBracket(const Bracket* item, Bracket::LayoutData* ldata, const LayoutConfiguration& conf);
-    static void layoutBreath(const Breath* item, Breath::LayoutData* ldata, const LayoutConfiguration& conf);
+    static void layoutBreath(const Breath* item, Breath::LayoutData* ldata, const LayoutContext& ctx);
 
     static void layoutChord(Chord* item, LayoutContext& ctx);
     static void layoutChordLine(const ChordLine* item, ChordLine::LayoutData* ldata, const LayoutConfiguration& conf);
@@ -243,7 +243,7 @@ public:
 
     static void layoutExpression(const Expression* item, Expression::LayoutData* ldata);
 
-    static void layoutFermata(const Fermata* item, Fermata::LayoutData* ldata);
+    static void layoutFermata(const Fermata* item, Fermata::LayoutData* ldata, const LayoutContext& ctx);
     static void layoutFiguredBass(const FiguredBass* item, FiguredBass::LayoutData* ldata, const LayoutContext& ctx);
     static void layoutFingering(const Fingering* item, Fingering::LayoutData* ldata);
     static void layoutFretDiagram(const FretDiagram* item, FretDiagram::LayoutData* ldata, const LayoutContext& ctx);

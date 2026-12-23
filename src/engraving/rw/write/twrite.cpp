@@ -713,6 +713,19 @@ void TWrite::writeItemProperties(const EngravingItem* item, XmlWriter& xml, Writ
             writeProperty(item, xml, Pid::HAS_PARENTHESES);
         }
     }
+
+    if (const InternalParenthesisList* internalParens = item->internalParentheses()) {
+        const std::vector<InternalParenthesisSlot>& entries = internalParens->items();
+        for (size_t idx = 0; idx < entries.size(); ++idx) {
+            const InternalParenthesisSlot& slot = entries[idx];
+            if (!slot.paren || slot.paren->generated() || !slot.hasCustomProperties(item)) {
+                continue;
+            }
+            xml.startElement("InternalParenthesis", { { "idx", static_cast<int>(idx) } });
+            writeParenthesis(slot.paren, xml, ctx, /*withHost*/ true, /*forceWrite*/ true);
+            xml.endElement();
+        }
+    }
 }
 
 namespace {
@@ -3934,7 +3947,13 @@ void TWrite::writeSegments(XmlWriter& xml, WriteContext& ctx, track_idx_t strack
                 continue;
             }
             if (e->generated()) {
-                continue;
+                // Keep generated signature/barline hosts (e.g. HeaderClef, EndBarLine) in XML when
+                // the user explicitly attached a non-generated ParenthesisGroup referencing their EID.
+                const ParenthesisGroup* grp = e->elementParenthesisGroup();
+                const bool hasUserParenGroup = grp && grp->anyParen() && !grp->anyParen()->generated();
+                if (!hasUserParenGroup) {
+                    continue;
+                }
             }
             if (forceTimeSig && track2voice(track) == 0 && segment->segmentType() == SegmentType::ChordRest && !timeSigWritten
                 && !crWritten) {

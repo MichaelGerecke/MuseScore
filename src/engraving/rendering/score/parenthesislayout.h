@@ -43,6 +43,8 @@ public:
     static void layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx);
     static void layoutChordParentheses(const Chord* chord, const LayoutContext& ctx);
     static void layoutParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void layoutInternalParenthesis(Parenthesis* paren, double top, double bottom, double mag, double intrinsicMag,
+                                          const LayoutContext& ctx);
 
     static double computeParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeInternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
@@ -61,9 +63,8 @@ private:
                                     double intrinsicMag, bool isMultiGroup, const LayoutContext& ctx);
     static void setStemValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void setClefValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
-    static void setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static void setSignatureGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
+                                        const std::vector<EngravingItem*>& elements, const LayoutContext& ctx);
     static void applyShapeToLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
                                          double intrinsicMag, const LayoutContext& ctx);
     static void applyVerticalExtensions(const Parenthesis* item, Parenthesis::LayoutData* ldata);

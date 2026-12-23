@@ -1080,37 +1080,26 @@ void SystemLayout::layoutDynamicExpressionAndHairpins(const ElementsToLayout& el
     AlignmentLayout::alignItemsWithTheirSnappingChain(dynamicsExprAndHairpinsToAlign, system);
 }
 
-void SystemLayout::layoutParenthesisAndBigTimeSigs(const ElementsToLayout& elementsToLayout)
+void SystemLayout::layoutBigTimeSigs(const ElementsToLayout& elementsToLayout, const LayoutContext& ctx)
 {
     System* system = elementsToLayout.system;
 
-    for (Parenthesis* e : elementsToLayout.parenthesis) {
-        Segment* s = e->segment();
-        if (!s) {
-            continue;
-        }
-        if (s->isType(SegmentType::TimeSigTypes)) {
-            EngravingItem* el = s->element(e->track());
-            TimeSig* timeSig = el ? toTimeSig(el) : nullptr;
-            if (!timeSig) {
-                continue;
-            }
-            TimeSigPlacement timeSigPlacement = timeSig->style().styleV(Sid::timeSigPlacement).value<TimeSigPlacement>();
-            if (timeSigPlacement == TimeSigPlacement::ACROSS_STAVES) {
-                if (!timeSig->showOnThisStaff()) {
-                    e->mutldata()->reset();
-                }
-                continue;
-            }
-        }
-
-        staff_idx_t si = e->staffIdx();
-        Measure* m = s->measure();
-        system->staff(si)->skyline().add(e->shape().translate(e->pos() + s->pos() + m->pos() + e->staffOffset()));
-    }
-
     for (TimeSig* timeSig : elementsToLayout.timeSigAboveStaves) {
         Autoplace::autoplaceSegmentElement(timeSig, timeSig->mutldata());
+        if (const ParenthesisGroup* group = timeSig->elementParenthesisGroup()) {
+            if (Measure* m = timeSig->measure()) {
+                ParenthesisLayout::layoutParenthesisGroup(m, group, ctx);
+                const staff_idx_t si = timeSig->staffIdx();
+                if (si < system->staves().size()) {
+                    const PointF toSkyline(m->pos().x(), -system->staff(si)->y());
+                    for (Parenthesis* p : { group->leftParen(), group->rightParen() }) {
+                        if (p && p->addToSkyline() && !p->ldata()->isSkipDraw()) {
+                            system->staff(si)->skyline().add(p->shape().translated(p->pos() + toSkyline));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1171,7 +1160,13 @@ void SystemLayout::layoutFretDiagrams(const ElementsToLayout& elements, System* 
             if (Harmony* harmony = fretDiag->harmony()) {
                 SkylineLine& skl = system->staff(fretDiag->staffIdx())->skyline().north();
                 Segment* s = fretDiag->segment();
-                Shape harmShape = harmony->ldata()->shape().translated(harmony->pos() + fretDiag->pos() + s->pos() + s->measure()->pos());
+                const PointF harmOffset = harmony->pos() + fretDiag->pos() + s->pos() + s->measure()->pos();
+                Shape harmShape = harmony->ldata()->shape().translated(harmOffset);
+                for (const Parenthesis* p : { harmony->leftParen(), harmony->rightParen() }) {
+                    if (p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                        harmShape.add(p->shape().translated(p->pos() + harmOffset));
+                    }
+                }
                 skl.add(harmShape);
             }
         }
@@ -1464,7 +1459,7 @@ void SystemLayout::layoutSystemElements(System* system, LayoutContext& ctx)
         TLayout::layoutItem(ssc, ctx);
     }
 
-    layoutParenthesisAndBigTimeSigs(elementsToLayout);
+    layoutBigTimeSigs(elementsToLayout, ctx);
 }
 
 void SystemLayout::collectElementsToLayout(Measure* measure, ElementsToLayout& elements, const LayoutContext& ctx)
@@ -1625,9 +1620,6 @@ void SystemLayout::collectElementsToLayout(Measure* measure, ElementsToLayout& e
                 break;
             case ElementType::IMAGE:
                 elements.images.push_back(toImage(item));
-                break;
-            case ElementType::PARENTHESIS:
-                elements.parenthesis.push_back(toParenthesis(item));
                 break;
             case ElementType::HARMONY:
                 elements.harmonies.push_back(toHarmony(item));
@@ -1844,6 +1836,13 @@ void SystemLayout::createSkylines(const ElementsToLayout& elementsToLayout, Layo
                         }
                     }
                     if (!sameStaffOnThis) {
+                        continue;
+                    }
+                    const bool isAboveStavesTimeSig = std::all_of(group->elements().begin(), group->elements().end(),
+                                                                  [](const EngravingItem* el) {
+                        return el && el->isTimeSig() && toTimeSig(el)->isAboveStaves();
+                    });
+                    if (isAboveStavesTimeSig) {
                         continue;
                     }
                     const PointF toSkyline(m->pos().x(), -ss->y());

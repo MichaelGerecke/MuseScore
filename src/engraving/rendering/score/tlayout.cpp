@@ -245,7 +245,7 @@ void TLayout::layoutItem(EngravingItem* item, LayoutContext& ctx)
         layoutBracket(item_cast<const Bracket*>(item), static_cast<Bracket::LayoutData*>(ldata), ctx.conf());
         break;
     case ElementType::BREATH:
-        layoutBreath(item_cast<const Breath*>(item), static_cast<Breath::LayoutData*>(ldata), ctx.conf());
+        layoutBreath(item_cast<const Breath*>(item), static_cast<Breath::LayoutData*>(ldata), ctx);
         break;
     case ElementType::CHORD:            layoutChord(item_cast<Chord*>(item), ctx);
         break;
@@ -268,7 +268,7 @@ void TLayout::layoutItem(EngravingItem* item, LayoutContext& ctx)
         layoutExpression(item_cast<const Expression*>(item), static_cast<Expression::LayoutData*>(ldata));
         break;
     case ElementType::FERMATA:
-        layoutFermata(item_cast<const Fermata*>(item), static_cast<Fermata::LayoutData*>(ldata));
+        layoutFermata(item_cast<const Fermata*>(item), static_cast<Fermata::LayoutData*>(ldata), ctx);
         break;
     case ElementType::FIGURED_BASS:
         layoutFiguredBass(item_cast<const FiguredBass*>(item), static_cast<FiguredBass::LayoutData*>(ldata), ctx);
@@ -1126,7 +1126,7 @@ void TLayout::layoutBarLine(const BarLine* item, BarLine::LayoutData* ldata, con
     }
 
     if (Fermata* fermata = toFermata(item->segment()->findAnnotation(ElementType::FERMATA, item->track(), item->track() + VOICES))) {
-        layoutFermata(fermata, fermata->mutldata());
+        layoutFermata(fermata, fermata->mutldata(), ctx);
     }
 }
 
@@ -1538,15 +1538,12 @@ void TLayout::layoutGroupBracket(const Bracket* item, Bracket::LayoutData* ldata
     ldata->setShape(shape);
 }
 
-void TLayout::layoutBreath(const Breath* item, Breath::LayoutData* ldata, const LayoutConfiguration& conf)
+void TLayout::layoutBreath(const Breath* item, Breath::LayoutData* ldata, const LayoutContext& ctx)
 {
     LAYOUT_CALL_ITEM(item);
     LD_INDEPENDENT;
 
-    // TODO review with all other instances of this
-    // if (ldata->isValid()) {
-    // return;
-    // }
+    const LayoutConfiguration& conf = ctx.conf();
 
     const double voiceOffset = item->placeBelow() ? item->staff()->staffHeight(item->tick()) : 0.0;
     if (item->isCaesura()) {
@@ -1565,6 +1562,17 @@ void TLayout::layoutBreath(const Breath* item, Breath::LayoutData* ldata, const 
     }
 
     ldata->setBbox(item->symBbox(item->symId()));
+
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+        Shape combined(ldata->bbox(), item);
+        for (const Parenthesis* p : { item->leftParen(), item->rightParen() }) {
+            if (p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                combined.add(p->shape().translated(p->pos()));
+            }
+        }
+        ldata->setShape(combined);
+    }
 
     ldata->setPosX(-ldata->bbox().right());
 }
@@ -1979,12 +1987,18 @@ void TLayout::layoutExpression(const Expression* item, Expression::LayoutData* l
     Autoplace::autoplaceSegmentElement(item, ldata);
 }
 
-void TLayout::layoutFermata(const Fermata* item, Fermata::LayoutData* ldata)
+void TLayout::layoutFermata(const Fermata* item, Fermata::LayoutData* ldata, const LayoutContext& ctx)
 {
     LAYOUT_CALL_ITEM(item);
     const StaffType* stType = item->staffType();
     if (stType && stType->isHiddenElementOnTab(Sid::fermataShowTabCommon, Sid::fermataShowTabSimple)) {
         ldata->setIsSkipDraw(true);
+        for (Parenthesis* p : { item->leftParen(), item->rightParen() }) {
+            if (p) {
+                p->mutldata()->reset();
+                p->mutldata()->setIsSkipDraw(true);
+            }
+        }
         return;
     }
     ldata->setIsSkipDraw(false);
@@ -2031,6 +2045,18 @@ void TLayout::layoutFermata(const Fermata* item, Fermata::LayoutData* ldata)
 
     PointF defaultPos = item->defaultPos();
     ldata->move(defaultPos);
+
+    // Lay out Fermata parentheses before Autoplace so fermata + brackets shift and protect the staff skyline together.
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+        Shape combined = ldata->shape();
+        for (const Parenthesis* p : { item->leftParen(), item->rightParen() }) {
+            if (p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                combined.add(p->shape().translated(p->pos()));
+            }
+        }
+        ldata->setShape(combined);
+    }
 
     if (item->autoplace()) {
         const Segment* s2 = item->segment();
@@ -2528,11 +2554,30 @@ void TLayout::layoutFretDiagram(const FretDiagram* item, FretDiagram::LayoutData
         ldata->setPos((noteheadWidth - item->mainWidth()) / 2, -(ldata->shape().bottom() + item->styleP(Sid::fretY)));
     }
 
+    // Lay out FretDiagram parentheses before embedded Harmony placement so Harmony clears the diagram brackets
+    // while keeping the embedded Harmony outside the FretDiagram parentheses.
+    if (item->leftParen() || item->rightParen()) {
+        ParenthesisLayout::layoutParentheses(item, ctx);
+        Shape combined = ldata->shape();
+        for (const Parenthesis* p : { item->leftParen(), item->rightParen() }) {
+            if (p && p->addToSkyline() && !p->ldata()->isSkipDraw() && !p->shape().empty()) {
+                combined.add(p->shape().translated(p->pos()));
+            }
+        }
+        ldata->setShape(combined);
+    }
+
     Harmony* harmony = item->harmony();
     if (harmony) {
         TLayout::layoutHarmony(harmony, harmony->mutldata(), ctx);
         if (item->visible() && harmony->autoplace()) {
-            double vertDist = ldata->bbox().top() - harmony->ldata()->bbox().translated(harmony->pos()).bottom();
+            RectF harmBbox = harmony->ldata()->bbox().translated(harmony->pos());
+            for (const Parenthesis* p : { harmony->leftParen(), harmony->rightParen() }) {
+                if (p && !p->ldata()->isSkipDraw() && p->ldata()->bbox().isValid()) {
+                    harmBbox.unite(p->ldata()->bbox().translated(p->pos() + harmony->pos()));
+                }
+            }
+            double vertDist = ldata->bbox().top() - harmBbox.bottom();
             double diff = vertDist - harmony->minDistance().val() * item->spatium();
             if (diff < 0) {
                 harmony->mutldata()->moveY(diff);
@@ -4336,7 +4381,7 @@ void TLayout::layoutOrnament(const Ornament* item, Ornament::LayoutData* ldata, 
                              ? accidentalShape.minVerticalDistance(Shape(ldata->bbox()))
                              : Shape(ldata->bbox()).minVerticalDistance(accidentalShape);
 
-        accLData->setPos(-0.5 * accLData->bbox().width() + 0.5 * ldata->bbox().width(),
+        accLData->setPos(-accLData->bbox().center().x() + ldata->bbox().center().x(),
                          above ? (-minVertDist - vertMargin) : (minVertDist + vertMargin));
     }
 
@@ -6359,6 +6404,139 @@ void TLayout::layoutTie(Tie* item, LayoutContext&)
     UNUSED(item);
 }
 
+namespace {
+struct TimeSigLineLayout {
+    std::vector<TimeSig::GlyphRun> runs;
+    std::vector<std::pair<Parenthesis*, PointF> > parens;
+    RectF bbox;
+};
+
+// Lay out a TimeSig numerator or denominator string containing internal '(' / ')' / '[' / ']' tokens
+// via shared ParenthesisLayout::layoutInternalParenthesis (honoring Sid::parenthesisTimeSigUseSmuflSym
+// and Sid::parenthesisTimeSigSmuflPadding without applying Sid::smallParens).
+TimeSigLineLayout layoutTimeSigTokenizedLine(const TimeSig* item, const String& str, int section, TimeSigStyle tsStyle,
+                                             const IEngravingFontPtr& font, const SizeF& mag, const LayoutContext& ctx)
+{
+    TimeSigLineLayout result;
+    if (str.isEmpty()) {
+        return result;
+    }
+
+    struct Token {
+        bool isParen = false;
+        SymIdList syms;
+        Parenthesis* paren = nullptr;
+    };
+
+    const auto& internalItems = item->internalParentheses()->items();
+    auto findInternalParen = [&](size_t charIdx) -> Parenthesis* {
+        for (const InternalParenthesisSlot& slot : internalItems) {
+            if (slot.section == section && slot.stringIndex == charIdx) {
+                return slot.paren;
+            }
+        }
+        return nullptr;
+    };
+
+    std::vector<Token> tokens;
+    String chunk;
+    auto flushChunk = [&]() {
+        if (chunk.isEmpty()) {
+            return;
+        }
+        SymIdList syms = timeSigSymIdsFromString(chunk, tsStyle);
+        if (!syms.empty()) {
+            tokens.push_back({ /*isParen*/ false, std::move(syms), nullptr });
+        }
+        chunk.clear();
+    };
+
+    for (size_t i = 0; i < str.size(); ++i) {
+        const Char ch = str.at(i);
+        if (ch == u'(' || ch == u')' || ch == u'[' || ch == u']') {
+            flushChunk();
+            if (Parenthesis* p = findInternalParen(i)) {
+                tokens.push_back({ /*isParen*/ true, {}, p });
+            }
+        } else {
+            chunk.append(ch);
+        }
+    }
+    flushChunk();
+
+    double lineTop = DBL_MAX;
+    double lineBottom = -DBL_MAX;
+    for (const Token& tok : tokens) {
+        if (tok.isParen) {
+            continue;
+        }
+        const RectF r = font->bbox(tok.syms, mag);
+        if (r.isValid()) {
+            lineTop = std::min(lineTop, r.top());
+            lineBottom = std::max(lineBottom, r.bottom());
+        }
+    }
+    if (lineTop >= lineBottom) {
+        const SymId refSym = tsStyle == TimeSigStyle::LARGE ? SymId::timeSig4Large
+                             : tsStyle == TimeSigStyle::NARROW ? SymId::timeSig4Narrow
+                             : SymId::timeSig4;
+        const RectF refRect = font->bbox(refSym, mag);
+        lineTop = refRect.top();
+        lineBottom = refRect.bottom();
+    }
+
+    const double parenMag = item->mag() * item->scale().height();
+    const double parenIntrinsicMag = item->scale().height();
+    for (const Token& tok : tokens) {
+        if (tok.isParen && tok.paren) {
+            ParenthesisLayout::layoutInternalParenthesis(tok.paren, lineTop, lineBottom, parenMag, parenIntrinsicMag, ctx);
+        }
+    }
+
+    const double smuflInnerPad = ctx.conf().styleAbsolute(Sid::parenthesisTimeSigSmuflPadding) * item->mag() * item->scale().width();
+    const double vectorInnerPad = ctx.conf().styleAbsolute(Sid::parenthesisInternalPadding) * item->mag() * item->scale().width();
+    const double outerPad = 0.1 * item->spatium() * item->scale().width();
+
+    auto tokenGap = [&](const Token& prev, const Token& cur) -> double {
+        if (prev.isParen && !cur.isParen && prev.paren->direction() == DirectionH::LEFT) {
+            return prev.paren->useSmuflSymbol() ? smuflInnerPad : vectorInnerPad;
+        }
+        if (!prev.isParen && cur.isParen && cur.paren->direction() == DirectionH::RIGHT) {
+            return cur.paren->useSmuflSymbol() ? smuflInnerPad : vectorInnerPad;
+        }
+        return outerPad;
+    };
+
+    double cursorX = 0.0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const Token& tok = tokens[i];
+        if (i > 0) {
+            cursorX += tokenGap(tokens[i - 1], tok);
+        }
+
+        if (tok.isParen && tok.paren) {
+            const RectF pBbox = tok.paren->ldata()->bbox();
+            const double px = cursorX - pBbox.left();
+            const double py = tok.paren->ldata()->pos().y();
+            const PointF pPos(px, py);
+            result.parens.emplace_back(tok.paren, pPos);
+            const RectF placed = pBbox.translated(pPos);
+            result.bbox = result.bbox.isValid() ? result.bbox.united(placed) : placed;
+            cursorX += pBbox.width();
+        } else {
+            const RectF r = font->bbox(tok.syms, mag);
+            const double rx = cursorX - r.left();
+            result.runs.push_back({ tok.syms, PointF(rx, 0.0) });
+            const RectF placed = r.translated(rx, 0.0);
+            result.bbox = result.bbox.isValid() ? result.bbox.united(placed) : placed;
+            cursorX += r.width();
+        }
+    }
+
+    return result;
+}
+} // namespace
+
 void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, const LayoutContext& ctx)
 {
     LAYOUT_CALL_ITEM(item);
@@ -6368,11 +6546,11 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
     double spatium = item->spatium();
 
     ldata->setBbox(RectF());                    // prepare for an empty time signature
+    ldata->glyphRuns.clear();
+    const_cast<TimeSig*>(item)->internalParentheses()->resetLayoutData(/*skipDraw*/ true);
 
-    ldata->pointLargeLeftParen = PointF();
     ldata->pz = PointF();
     ldata->pn = PointF();
-    ldata->pointLargeRightParen = PointF();
 
     const MStyle& style = item->style();
     TimeSigPlacement timeSigPlacement = style.styleV(Sid::timeSigPlacement).value<TimeSigPlacement>();
@@ -6396,10 +6574,8 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
         if (!stVisibility->genTimesig()) {
             // reset position and box sizes to 0
             // LOGD("staff: no time sig");
-            ldata->pointLargeLeftParen.rx() = 0.0;
             ldata->pn.rx() = 0.0;
             ldata->pz.rx() = 0.0;
-            ldata->pointLargeRightParen.rx() = 0.0;
             ldata->setBbox(RectF());
             // leave everything else as it is:
             // draw() will anyway skip any drawing if staff type has no time sigs
@@ -6468,6 +6644,56 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
         ldata->ns.clear();
         ldata->ns.push_back(sym);
         ldata->ds.clear();
+    } else if (!item->internalParentheses()->empty()) {
+        const String numStr = item->numeratorString().isEmpty()
+                              ? String::number(item->sig().numerator())
+                              : item->numeratorString();
+        const String denStr = (item->numeratorString().isEmpty() && item->denominatorString().isEmpty())
+                              ? String::number(item->sig().denominator())
+                              : item->denominatorString();
+
+        TimeSigLineLayout numLine = layoutTimeSigTokenizedLine(item, numStr, /*section*/ 0, timeSigStyle, font, mag, ctx);
+        TimeSigLineLayout denLine = layoutTimeSigTokenizedLine(item, denStr, /*section*/ 1, timeSigStyle, font, mag, ctx);
+
+        const RectF numRect = numLine.bbox.isValid() ? numLine.bbox : RectF();
+        const RectF denRect = denLine.bbox.isValid() ? denLine.bbox : RectF();
+
+        const double pzY = yoff - (denRect.width() < 0.01 ? 0.0 : 0.5 * (numRect.height() + numDist));
+        const double pnY = yoff + 0.5 * (denRect.height() + numDist);
+
+        if (numRect.width() >= denRect.width()) {
+            ldata->pz = PointF(-numRect.left(), pzY);
+            ldata->pn = PointF((numRect.width() - denRect.width()) * 0.5 - denRect.left(), pnY);
+        } else {
+            ldata->pz = PointF((denRect.width() - numRect.width()) * 0.5 - numRect.left(), pzY);
+            ldata->pn = PointF(-denRect.left(), pnY);
+        }
+
+        ldata->ns.clear();
+        ldata->ds.clear();
+
+        for (TimeSig::GlyphRun& run : numLine.runs) {
+            run.pos += ldata->pz;
+            ldata->glyphRuns.push_back(std::move(run));
+        }
+        for (TimeSig::GlyphRun& run : denLine.runs) {
+            run.pos += ldata->pn;
+            ldata->glyphRuns.push_back(std::move(run));
+        }
+
+        for (auto& [paren, localPos] : numLine.parens) {
+            paren->mutldata()->setPos(localPos + ldata->pz);
+        }
+        for (auto& [paren, localPos] : denLine.parens) {
+            paren->mutldata()->setPos(localPos + ldata->pn);
+        }
+
+        if (numRect.isValid()) {
+            shape.add(numRect.translated(ldata->pz), item);
+        }
+        if (denRect.isValid()) {
+            shape.add(denRect.translated(ldata->pn), item);
+        }
     } else {
         if (item->numeratorString().isEmpty()) {
             ldata->ns = timeSigSymIdsFromString(item->numeratorString().isEmpty()
@@ -6502,20 +6728,8 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
             ldata->pn = PointF(0.0, pnY);
         }
 
-        // centering of parenthesis so the middle of the parenthesis is at the divisor marking level
-        int centerY = yoff / 2 + spatium;
-        int widestPortion = numRect.width() > denRect.width() ? numRect.width() : denRect.width();
-        ldata->pointLargeLeftParen = PointF(-spatium, centerY);
-        ldata->pointLargeRightParen = PointF(widestPortion + spatium, centerY);
-
         shape.add(numRect.translated(ldata->pz), item);       // translate bounding boxes to actual string positions
         shape.add(denRect.translated(ldata->pn), item);
-        if (item->largeParentheses()) {
-            shape.add(RectF(ldata->pointLargeLeftParen.x(), ldata->pointLargeLeftParen.y() - denRect.height(), spatium / 2,
-                            numRect.height() + denRect.height()), item);
-            shape.add(RectF(ldata->pointLargeRightParen.x(), ldata->pointLargeRightParen.y() - denRect.height(),  spatium / 2,
-                            numRect.height() + denRect.height()), item);
-        }
     }
 
     ldata->setShape(shape);
@@ -6523,7 +6737,7 @@ void TLayout::layoutTimeSig(const TimeSig* item, TimeSig::LayoutData* ldata, con
     ldata->setPosX(-shape.bbox().left());
 
     if (item->isAboveStaves()) {
-        if (staff->hasSystemObjectsBelowBottomStaff()) {
+        if (staff && staff->hasSystemObjectsBelowBottomStaff()) {
             double staffHeight = spatium * (numOfLines - 1) * lineDist;
             ldata->setPosY(staffHeight - ldata->bbox().top());
         } else {
