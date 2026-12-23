@@ -2323,6 +2323,10 @@ enum class Sid : short {
     parenthesisCurvature,
     parenthesisBracketLineWidth,
     parenthesisBracketHookLen,
+    parenthesisAccidentalUseSmuflSym,
+    parenthesisTimeSigUseSmuflSym,
+    parenthesisTimeSigSmuflPadding,
+    harmonyParenSmuflPadding,
     STYLES
 };
 

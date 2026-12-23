@@ -21,6 +21,8 @@
  */
 #pragma once
 
+#include <optional>
+
 #include "../xmlwriter.h"
 #include "writecontext.h"
 
@@ -326,6 +328,10 @@ public:
     static void writeScoreSpanners(const Score* score, XmlWriter& xml, WriteContext& ctx);
     static void writeScoreSpanners(const Score* score, track_idx_t startTrack, track_idx_t endTrack, Segment* startSegment,
                                    Segment* endSegment, XmlWriter& xml, WriteContext& ctx);
+    static void writeParenGroups(const EngravingItem* item, XmlWriter& xml, WriteContext& ctx,
+                                 std::optional<staff_idx_t> staffFilter = std::nullopt);
+    static void writeMeasureParenGroups(const Score* score, staff_idx_t staffStart, staff_idx_t staffEnd, const Fraction& tickStart,
+                                        const Fraction& tickEnd, XmlWriter& xml, WriteContext& ctx);
 
     static void writeItemEid(const EngravingObject* item, XmlWriter& xml);
     static void writeItemLink(const EngravingObject* item, XmlWriter& xml, WriteContext& ctx);
@@ -338,8 +344,7 @@ private:
     static void writeStyledProperties(const EngravingItem* item, XmlWriter& xml);
 
     static void writeItemProperties(const EngravingItem* item, XmlWriter& xml, WriteContext& ctx);
-    static void writeParenGroups(const EngravingItem* item, XmlWriter& xml, WriteContext& ctx);
-    static void writeParenthesis(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx, bool withHost);
+    static void writeParenthesis(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx, bool withHost, bool forceWrite = false);
     static void writeBoxProperties(const Box* item, XmlWriter& xml, WriteContext& ctx);
     static void writeProperties(const Articulation* item, XmlWriter& xml, WriteContext& ctx);
     static void writeProperties(const Arpeggio* item, XmlWriter& xml, WriteContext& ctx);

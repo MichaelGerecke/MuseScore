@@ -143,6 +143,9 @@ void MeasureLayout::layout2(Measure* item, LayoutContext& ctx)
             }
         }
     }
+
+    // Re-layout Measure-owned parenthesis groups after final page/staff vertical justification
+    ParenthesisLayout::layoutMeasureParenthesisGroups(item, ctx);
 }
 
 void MeasureLayout::moveToNextMeasure(LayoutContext& ctx)
@@ -212,6 +215,7 @@ void MeasureLayout::layoutMeasure(MeasureBase* currentMB, LayoutContext& ctx)
     ModifyDom::createStems(measure,  ctx);
     ModifyDom::setTrackForChordGraceNotes(measure, ctx.dom());
     ModifyDom::sortMeasureSegments(measure, ctx);
+    ModifyDom::validateParenthesisGroups(measure);
     // --------------------
     //
     // calculate accidentals and note lines,
@@ -328,6 +332,9 @@ void MeasureLayout::layoutMeasure(MeasureBase* currentMB, LayoutContext& ctx)
     } else if (seg) {
         ctx.mutDom().undoRemoveElement(seg);
     }
+
+    // Pre-spacing pass for Measure-owned parenthesis groups before Segment::createShapes()
+    ParenthesisLayout::layoutMeasureParenthesisGroups(measure, ctx);
 
     for (Segment& s : measure->segments()) {
         if (s.isEndBarLineType()) {

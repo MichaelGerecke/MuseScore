@@ -2361,6 +2361,10 @@ bool EngravingItem::isUserModified() const
             return true;
         }
     }
+    if ((m_leftParenthesis && !m_leftParenthesis->generated())
+        || (m_rightParenthesis && !m_rightParenthesis->generated())) {
+        return true;
+    }
     return false;
 }
 
@@ -2957,7 +2961,7 @@ void EngravingItem::setSelected(bool f)
 void EngravingItem::setVisible(bool f)
 {
     const bool visibilityChanged = visible() != f;
-    const ParenthesisGroup* group = visibilityChanged && !isNote() ? elementParenthesisGroup() : nullptr;
+    const ParenthesisGroup* group = visibilityChanged ? elementParenthesisGroup() : nullptr;
     const bool hadOtherVisibleElements = group ? group->hasVisibleElements(this) : false;
 
     setFlag(ElementFlag::INVISIBLE, !f);

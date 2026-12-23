@@ -47,6 +47,7 @@
 #include "note.h"
 #include "ornament.h"
 #include "page.h"
+#include "parenthesis.h"
 #include "part.h"
 #include "partialtie.h"
 #include "rest.h"
@@ -884,6 +885,60 @@ static void transposeHarmony(Harmony* harmony, const Staff* srcStaff, bool score
     Transpose::doUndoTransposeHarmony(harmony, interval);
 }
 
+static void cloneMeasureParenthesisGroups(const Measure* srcMeasure, Measure* dstMeasure, Score* dstScore,
+                                          const Staff* dstStaff = nullptr)
+{
+    if (!srcMeasure || !dstMeasure || !dstScore) {
+        return;
+    }
+    const ParenthesisGroupList* srcGroups = srcMeasure->parenthesisGroups();
+    if (!srcGroups || srcGroups->empty()) {
+        return;
+    }
+
+    // Snapshot to stay safe when srcMeasure == dstMeasure (same-score linked staff)
+    const ParenthesisGroupList groupsCopy = *srcGroups;
+    for (const ParenthesisGroup* srcGroup : groupsCopy) {
+        if (!srcGroup || srcGroup->empty()) {
+            continue;
+        }
+
+        std::vector<EngravingItem*> dstElements;
+        dstElements.reserve(srcGroup->size());
+        for (const EngravingItem* srcEl : srcGroup->elements()) {
+            if (!srcEl) {
+                continue;
+            }
+            EngravingItem* dstEl = dstStaff ? srcEl->findLinkedInStaff(dstStaff) : srcEl->findLinkedInScore(dstScore);
+            if (dstEl && dstEl != srcEl && !dstMeasure->findParenthesisGroupForItem(dstEl)) {
+                dstElements.push_back(dstEl);
+            }
+        }
+        if (dstElements.empty()) {
+            continue;
+        }
+
+        const track_idx_t groupTrack = dstElements.front()->track();
+        auto cloneParen = [&](Parenthesis* srcParen) -> Parenthesis* {
+            if (!srcParen) {
+                return nullptr;
+            }
+            Parenthesis* newParen = toParenthesis(srcParen->clone());
+            newParen->setOwnershipParent(dstMeasure);
+            newParen->setScore(dstScore);
+            newParen->setTrack(groupTrack);
+            if (!srcParen->generated()) {
+                dstScore->undo(new Link(newParen, srcParen));
+            }
+            return newParen;
+        };
+
+        Parenthesis* newLeft = cloneParen(srcGroup->leftParen());
+        Parenthesis* newRight = cloneParen(srcGroup->rightParen());
+        dstMeasure->addParenthesisGroup(new ParenthesisGroup(newLeft, newRight, std::move(dstElements)));
+    }
+}
+
 static MeasureBase* cloneMeasure(MeasureBase* mb, Score* score, const Score* oscore,
                                  const std::vector<staff_idx_t>& sourceStavesIndexes,
                                  const TracksMap& trackList, TieMap& tieMap)
@@ -1099,6 +1154,10 @@ static MeasureBase* cloneMeasure(MeasureBase* mb, Score* score, const Score* osc
                 }
             }
         }
+    }
+
+    if (mb->isMeasure() && nmb->isMeasure()) {
+        cloneMeasureParenthesisGroups(toMeasure(mb), toMeasure(nmb), score);
     }
 
     score->undo(new Link(nmb, mb));
@@ -1463,6 +1522,7 @@ void Excerpt::cloneStaff(Staff* srcStaff, Staff* dstStaff, bool cloneSpanners)
                 }
             }
         }
+        cloneMeasureParenthesisGroups(m, m, score, dstStaff);
     }
 
     if (cloneSpanners) {
@@ -1731,6 +1791,7 @@ void Excerpt::cloneStaff2(Staff* srcStaff, Staff* dstStaff, const Fraction& star
         if (!nm->hasVoices(dstStaffIdx, nm->tick(), nm->ticks())) {
             promoteGapRestsToRealRests(nm, dstStaffIdx);
         }
+        cloneMeasureParenthesisGroups(m, nm, score, dstStaff);
     }
 
     for (auto i : oscore->spanner()) {

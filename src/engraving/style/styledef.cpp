@@ -2305,6 +2305,10 @@ const std::array<StyleDef::StyleValue, size_t(Sid::STYLES)> StyleDef::styleValue
     styleDef(parenthesisCurvature,                       0.20),
     styleDef(parenthesisBracketLineWidth,                0.10_sp),
     styleDef(parenthesisBracketHookLen,                  0.35_sp),
+    styleDef(parenthesisAccidentalUseSmuflSym,           true),
+    styleDef(parenthesisTimeSigUseSmuflSym,              true),
+    styleDef(parenthesisTimeSigSmuflPadding,             0.2_sp),
+    styleDef(harmonyParenSmuflPadding,                   0.2_sp),
 } };
 
 #undef styleDef

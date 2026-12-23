@@ -22,10 +22,15 @@
 
 #include "readcontext.h"
 
+#include <algorithm>
+
+#include "dom/factory.h"
 #include "dom/masterscore.h"
 #include "dom/measure.h"
 #include "dom/note.h"
+#include "dom/parenthesis.h"
 #include "dom/score.h"
+#include "editing/editparentheses.h"
 
 #include "log.h"
 
@@ -46,6 +51,11 @@ ReadContext::~ReadContext()
 
         m_incompleteNoteAnchoredSpanners.clear();
     }
+    for (PendingParenGroup& pending : m_pendingParenGroups) {
+        delete pending.leftParen;
+        delete pending.rightParen;
+    }
+    m_pendingParenGroups.clear();
 }
 
 Score* ReadContext::score() const
@@ -290,4 +300,108 @@ void ReadContext::connectNoteAnchoredSpanners()
         }
     }
     m_incompleteNoteAnchoredSpanners.clear();
+}
+
+void ReadContext::addPendingParenGroup(EngravingItem* owner, Parenthesis* leftParen, Parenthesis* rightParen,
+                                       std::vector<EID> elementEIDs, std::vector<EngravingItem*> directElements)
+{
+    PendingParenGroup pending;
+    pending.owner = owner;
+    pending.leftParen = leftParen;
+    pending.rightParen = rightParen;
+    pending.elementEIDs = std::move(elementEIDs);
+    pending.directElements = std::move(directElements);
+    m_pendingParenGroups.push_back(std::move(pending));
+}
+
+void ReadContext::resolvePendingParenGroups()
+{
+    EIDRegister* eidRegister = score()->masterScore()->eidRegister();
+    std::vector<PendingParenGroup> pendingGroups = std::move(m_pendingParenGroups);
+    m_pendingParenGroups.clear();
+
+    for (PendingParenGroup& pending : pendingGroups) {
+        std::vector<EngravingItem*> elements;
+        elements.reserve(pending.directElements.size() + pending.elementEIDs.size());
+
+        for (EngravingItem* el : pending.directElements) {
+            if (el) {
+                elements.push_back(el);
+            }
+        }
+        for (const EID& rawEid : pending.elementEIDs) {
+            EID eid = rawEid;
+            if (_pasteMode) {
+                auto it = m_pastedEIDs.find(rawEid);
+                if (it == m_pastedEIDs.end()) {
+                    continue;
+                }
+                eid = it->second;
+            }
+            EngravingObject* obj = eidRegister->itemFromEID(eid);
+            if (!obj || !obj->isEngravingItem()) {
+                LOGW() << "ParenGroup ElementEID not found or not an EngravingItem: " << eid.toStdString();
+                continue;
+            }
+            elements.push_back(toEngravingItem(obj));
+        }
+
+        EngravingItem* owner = pending.owner;
+        if (!owner && !elements.empty()) {
+            owner = elements.front()->findMeasure();
+        }
+
+        if (!owner || !owner->parenthesisGroups() || elements.empty()) {
+            delete pending.leftParen;
+            delete pending.rightParen;
+            continue;
+        }
+
+        elements.erase(std::remove_if(elements.begin(), elements.end(), [owner](const EngravingItem* el) {
+            return !el || owner->findParenthesisGroupForItem(el) != nullptr;
+        }), elements.end());
+
+        if (elements.empty()) {
+            delete pending.leftParen;
+            delete pending.rightParen;
+            continue;
+        }
+
+        const track_idx_t groupTrack = elements.front()->track();
+        Parenthesis* leftParen = pending.leftParen;
+        Parenthesis* rightParen = pending.rightParen;
+        if (!leftParen && !rightParen) {
+            leftParen = Factory::createParenthesis(owner);
+            leftParen->setTrack(groupTrack);
+            rightParen = Factory::createParenthesis(owner);
+            rightParen->setDirection(DirectionH::RIGHT);
+            rightParen->setTrack(groupTrack);
+        } else {
+            if (leftParen) {
+                leftParen->setOwnershipParent(owner);
+                if (_pasteMode || leftParen->track() == muse::nidx) {
+                    leftParen->setTrack(groupTrack);
+                }
+            }
+            if (rightParen) {
+                rightParen->setOwnershipParent(owner);
+                if (_pasteMode || rightParen->track() == muse::nidx) {
+                    rightParen->setTrack(groupTrack);
+                }
+            }
+        }
+
+        if (_pasteMode) {
+            EditParentheses::undoAddParenthesisGroup(owner, leftParen, rightParen, std::move(elements));
+        } else {
+            owner->addParenthesisGroup(new ParenthesisGroup(leftParen, rightParen, std::move(elements)));
+            // Refresh styled defaults now that targetItem() resolves through the attached group
+            if (leftParen) {
+                leftParen->styleChanged();
+            }
+            if (rightParen) {
+                rightParen->styleChanged();
+            }
+        }
+    }
 }

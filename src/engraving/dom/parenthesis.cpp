@@ -104,20 +104,6 @@ Parenthesis* findMatchingParenthesis(const Parenthesis* self)
         return nullptr;
     }
 
-    if (owner->isChord()) {
-        for (const NoteParenthesisInfo* info : toChord(owner)->noteParentheses()) {
-            if (!info) {
-                continue;
-            }
-            if (self == info->leftParen()) {
-                return info->rightParen();
-            }
-            if (self == info->rightParen()) {
-                return info->leftParen();
-            }
-        }
-    }
-
     if (self == owner->leftParen()) {
         return owner->rightParen();
     }
@@ -190,8 +176,37 @@ Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
     return Sid::parenthesisStyleOther;
 }
 
+Sid parenthesisSmuflSidForOwner(const Parenthesis* paren)
+{
+    if (!paren) {
+        return Sid::NOSTYLE;
+    }
+
+    const EngravingItem* target = paren->targetItem();
+    if (!target) {
+        return Sid::NOSTYLE;
+    }
+
+    if (target->isAccidental()) {
+        return Sid::parenthesisAccidentalUseSmuflSym;
+    }
+
+    // For TimeSig and Harmony, SMuFL rendering applies exclusively to internal string parentheses.
+    if (paren->followParentCurColor()) {
+        if (target->isTimeSig()) {
+            return Sid::parenthesisTimeSigUseSmuflSym;
+        }
+        if (target->isHarmony()) {
+            return Sid::harmonyParenUseSmuflSym;
+        }
+    }
+
+    return Sid::NOSTYLE;
+}
+
 const ElementStyle parenthesisElementStyle {
     { Sid::NOSTYLE, Pid::PARENTHESIS_STYLE },
+    { Sid::NOSTYLE, Pid::PARENTHESIS_USE_SMUFL_SYMBOL },
     { Sid::parenthesisMidWidth, Pid::PARENTHESIS_MID_WIDTH },
     { Sid::parenthesisEndWidth, Pid::PARENTHESIS_END_WIDTH },
     { Sid::parenthesisCurvature, Pid::PARENTHESIS_CURVATURE },
@@ -218,6 +233,8 @@ Parenthesis::Parenthesis(const Parenthesis& p)
     m_curvature = p.m_curvature;
     m_bracketLineWidth = p.m_bracketLineWidth;
     m_bracketHookLen = p.m_bracketHookLen;
+    m_bracketHookPos = p.m_bracketHookPos;
+    m_useSmuflSymbol = p.m_useSmuflSymbol;
     m_syncPair = p.m_syncPair;
     m_followParentColor = p.m_followParentColor;
     m_paletteMode = p.m_paletteMode;
@@ -242,6 +259,11 @@ Spatium Parenthesis::minBottomExtension() const
     }
 
     return Spatium(MIN_CLAMPED_HEIGHT.val() - baseHeightSp - m_topExtension.val());
+}
+
+bool Parenthesis::supportsSmuflSymbol() const
+{
+    return parenthesisSmuflSidForOwner(this) != Sid::NOSTYLE;
 }
 
 const ParenthesisGroup* Parenthesis::enclosingGroup() const
@@ -273,14 +295,6 @@ const EngravingItem* Parenthesis::targetItem() const
 
     if (const ParenthesisGroup* group = owner->findParenthesisGroup(this); group && !group->empty()) {
         return group->elements().front();
-    }
-
-    if (owner->isChord()) {
-        for (const NoteParenthesisInfo* info : toChord(owner)->noteParentheses()) {
-            if (info && (this == info->leftParen() || this == info->rightParen())) {
-                return info->notes().empty() ? owner : info->notes().front();
-            }
-        }
     }
 
     return owner;
@@ -359,6 +373,10 @@ PropertyValue Parenthesis::getProperty(Pid pid) const
         return bracketLineWidth();
     case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
         return bracketHookLen();
+    case Pid::BRACKET_HOOK_POS:
+        return bracketHookPos();
+    case Pid::PARENTHESIS_USE_SMUFL_SYMBOL:
+        return useSmuflSymbol();
     case Pid::PARENTHESIS_SYNC_PAIR:
         return syncPair();
     case Pid::PLAY:
@@ -399,6 +417,12 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
     case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
         setBracketHookLen(v.value<Spatium>());
         break;
+    case Pid::BRACKET_HOOK_POS:
+        setBracketHookPos(v.value<DirectionV>());
+        break;
+    case Pid::PARENTHESIS_USE_SMUFL_SYMBOL:
+        setUseSmuflSymbol(v.toBool());
+        break;
     case Pid::PARENTHESIS_SYNC_PAIR:
         setSyncPair(v.toBool());
         break;
@@ -431,6 +455,12 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
     case Pid::PARENTHESIS_BRACKET_LINE_WIDTH:
     case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
         return styleValue(pid, getPropertyStyle(pid));
+    case Pid::BRACKET_HOOK_POS:
+        return DirectionV::AUTO;
+    case Pid::PARENTHESIS_USE_SMUFL_SYMBOL: {
+        Sid sid = getPropertyStyle(pid);
+        return sid != Sid::NOSTYLE ? styleValue(pid, sid) : PropertyValue(false);
+    }
     case Pid::PARENTHESIS_SYNC_PAIR:
         return true;
     case Pid::PLAY:
@@ -445,6 +475,9 @@ Sid Parenthesis::getPropertyStyle(Pid pid) const
 {
     if (pid == Pid::PARENTHESIS_STYLE) {
         return parenthesisStyleSidForOwner(this);
+    }
+    if (pid == Pid::PARENTHESIS_USE_SMUFL_SYMBOL) {
+        return parenthesisSmuflSidForOwner(this);
     }
 
     return EngravingItem::getPropertyStyle(pid);
@@ -495,6 +528,16 @@ std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const
     const LayoutData* ld = ldata();
     const RectF bbox = ld->bbox();
     const PointF pp(pagePos());
+
+    // SMuFL glyphs have font-dependent origins (centered or baseline-anchored); anchor grips uniformly on bbox centerline
+    if (ld->symId() != SymId::noSym) {
+        const double centerX = bbox.center().x();
+        return {
+            PointF(centerX, bbox.top()) + pp,
+            PointF(centerX, bbox.bottom()) + pp,
+            PointF(centerX, bbox.center().y()) + pp,
+        };
+    }
 
     const double dir = (direction() == DirectionH::LEFT) ? -1.0 : 1.0;
 
@@ -886,6 +929,9 @@ bool ParenthesisGroup::elementIsBefore(const EngravingItem* a, const EngravingIt
     if (a->isNote() && b->isNote()) {
         const Note* n1 = toNote(a);
         const Note* n2 = toNote(b);
+        if (n1->staffIdx() != n2->staffIdx()) {
+            return n1->staffIdx() < n2->staffIdx();
+        }
         if (noteIsBefore(n1, n2)) {
             return true;
         }
@@ -912,6 +958,9 @@ bool ParenthesisGroup::elementIsBefore(const EngravingItem* a, const EngravingIt
 
     if (a->tick() != b->tick()) {
         return a->tick() < b->tick();
+    }
+    if (a->staffIdx() != b->staffIdx()) {
+        return a->staffIdx() < b->staffIdx();
     }
     if (a->track() != b->track()) {
         return a->track() < b->track();

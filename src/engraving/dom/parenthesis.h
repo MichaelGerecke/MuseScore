@@ -68,6 +68,12 @@ public:
     void setBracketLineWidth(Spatium val) { m_bracketLineWidth = val; }
     Spatium bracketHookLen() const { return m_bracketHookLen; }
     void setBracketHookLen(Spatium val) { m_bracketHookLen = val; }
+    DirectionV bracketHookPos() const { return m_bracketHookPos; }
+    void setBracketHookPos(DirectionV val) { m_bracketHookPos = val; }
+
+    bool useSmuflSymbol() const { return m_useSmuflSymbol; }
+    void setUseSmuflSymbol(bool val) { m_useSmuflSymbol = val; }
+    bool supportsSmuflSymbol() const;
 
     bool syncPair() const { return m_syncPair; }
     void setSyncPair(bool val) { m_syncPair = val; }
@@ -83,7 +89,7 @@ public:
     ParenthesisGroup* enclosingGroup();
 
     //! Resolves the semantic target enclosed by this parenthesis:
-    //! first element of enclosing group -> first note of chord NoteParenthesisInfo -> direct ownership parent.
+    //! first element of enclosing group -> direct ownership parent.
     const EngravingItem* targetItem() const;
 
     ParenthesesMode effectiveApplyMode(std::optional<ParenthesesMode> overrideMode = std::nullopt) const;
@@ -182,6 +188,8 @@ private:
     double m_curvature = 0.20;
     Spatium m_bracketLineWidth = 0.10_sp;
     Spatium m_bracketHookLen = 0.35_sp;
+    DirectionV m_bracketHookPos = DirectionV::AUTO;
+    bool m_useSmuflSymbol = false;
     bool m_syncPair = true;
     bool m_followParentColor = false;
     ParenthesesMode m_paletteMode = ParenthesesMode::NONE;

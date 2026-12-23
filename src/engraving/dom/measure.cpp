@@ -27,6 +27,8 @@
 
 #include "measure.h"
 
+#include <unordered_map>
+
 #include "../editing/editstaffbrackets.h"
 #include "../editing/editclef.h"
 #include "../editing/editkeysig.h"
@@ -63,6 +65,7 @@
 #include "mmrestrange.h"
 #include "note.h"
 #include "page.h"
+#include "parenthesis.h"
 #include "part.h"
 #include "pitchspelling.h"
 #include "playcounttext.h"
@@ -228,6 +231,78 @@ Measure::Measure(const Measure& m)
     m_mmRest                = m.m_mmRest;
     m_mmRestCount           = m.m_mmRestCount;
     m_playbackCount         = m.m_playbackCount;
+
+    if (!m.m_parenGroups.empty()) {
+        std::unordered_map<const EngravingItem*, EngravingItem*> elementMap;
+        auto mapChord = [&elementMap](const Chord* srcChord, Chord* dstChord) {
+            if (!srcChord || !dstChord) {
+                return;
+            }
+            const size_t nCount = std::min(srcChord->notes().size(), dstChord->notes().size());
+            for (size_t ni = 0; ni < nCount; ++ni) {
+                Note* srcNote = srcChord->notes().at(ni);
+                Note* dstNote = dstChord->notes().at(ni);
+                elementMap[srcNote] = dstNote;
+                if (srcNote->accidental() && dstNote->accidental()) {
+                    elementMap[srcNote->accidental()] = dstNote->accidental();
+                }
+            }
+        };
+
+        const Segment* srcSeg = m.first();
+        Segment* dstSeg = first();
+        for (; srcSeg && dstSeg; srcSeg = srcSeg->next(), dstSeg = dstSeg->next()) {
+            const size_t eCount = std::min(srcSeg->elist().size(), dstSeg->elist().size());
+            for (size_t track = 0; track < eCount; ++track) {
+                const EngravingItem* srcEl = srcSeg->element(track);
+                EngravingItem* dstEl = dstSeg->element(track);
+                if (!srcEl || !dstEl) {
+                    continue;
+                }
+                elementMap[srcEl] = dstEl;
+                if (srcEl->isChord() && dstEl->isChord()) {
+                    const Chord* sc = toChord(srcEl);
+                    Chord* dc = toChord(dstEl);
+                    mapChord(sc, dc);
+                    const size_t gCount = std::min(sc->graceNotes().size(), dc->graceNotes().size());
+                    for (size_t gi = 0; gi < gCount; ++gi) {
+                        mapChord(sc->graceNotes().at(gi), dc->graceNotes().at(gi));
+                    }
+                }
+            }
+        }
+
+        for (const ParenthesisGroup* srcGroup : m.m_parenGroups) {
+            if (!srcGroup) {
+                continue;
+            }
+            std::vector<EngravingItem*> dstElements;
+            dstElements.reserve(srcGroup->size());
+            for (const EngravingItem* srcEl : srcGroup->elements()) {
+                auto it = elementMap.find(srcEl);
+                if (it != elementMap.end() && it->second) {
+                    dstElements.push_back(it->second);
+                }
+            }
+            if (dstElements.empty()) {
+                continue;
+            }
+            Parenthesis* dstLeft = srcGroup->leftParen() ? srcGroup->leftParen()->clone() : nullptr;
+            Parenthesis* dstRight = srcGroup->rightParen() ? srcGroup->rightParen()->clone() : nullptr;
+            if (!dstLeft && !dstRight) {
+                continue;
+            }
+            if (dstLeft) {
+                dstLeft->setOwnershipParent(this);
+                dstLeft->setTrack(srcGroup->leftParen()->track());
+            }
+            if (dstRight) {
+                dstRight->setOwnershipParent(this);
+                dstRight->setTrack(srcGroup->rightParen()->track());
+            }
+            addParenthesisGroup(new ParenthesisGroup(dstLeft, dstRight, std::move(dstElements)));
+        }
+    }
 }
 
 //---------------------------------------------------------
@@ -255,6 +330,17 @@ void Measure::setScore(Score* score)
     MeasureBase::setScore(score);
     for (Segment* s = first(); s; s = s->next()) {
         s->setScore(score);
+    }
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (!group) {
+            continue;
+        }
+        if (Parenthesis* left = group->leftParen()) {
+            left->setScore(score);
+        }
+        if (Parenthesis* right = group->rightParen()) {
+            right->setScore(score);
+        }
     }
 }
 
@@ -354,6 +440,7 @@ MMRestRange* Measure::mmRangeText(staff_idx_t staffIdx) const
 
 Measure::~Measure()
 {
+    muse::DeleteAll(m_parenGroups);
     for (Segment* s = first(); s;) {
         Segment* ns = s->next();
         delete s;
@@ -2065,6 +2152,67 @@ void Measure::scanElements(std::function<void(EngravingItem*)> func)
         }
         s->scanElements(func);
     }
+
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (!group || group->empty()) {
+            continue;
+        }
+        const bool anyStaffVisible = std::any_of(group->elements().begin(), group->elements().end(),
+                                                 [this, nstaves](const EngravingItem* el) {
+            if (!el) {
+                return false;
+            }
+            const staff_idx_t si = el->staffIdx();
+            return si < nstaves && visible(si) && score()->staff(si)->show();
+        });
+        if (!anyStaffVisible) {
+            continue;
+        }
+        if (Parenthesis* left = group->leftParen()) {
+            left->scanElements(func);
+        }
+        if (Parenthesis* right = group->rightParen()) {
+            right->scanElements(func);
+        }
+    }
+}
+
+void Measure::undoUnlink()
+{
+    MeasureBase::undoUnlink();
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (!group) {
+            continue;
+        }
+        if (Parenthesis* left = group->leftParen()) {
+            left->undoUnlink();
+        }
+        if (Parenthesis* right = group->rightParen()) {
+            right->undoUnlink();
+        }
+    }
+}
+
+void Measure::addParenthesisGroup(ParenthesisGroup* group)
+{
+    if (!group || muse::contains(m_parenGroups, group)) {
+        return;
+    }
+    m_parenGroups.push_back(group);
+    if (Parenthesis* left = group->leftParen()) {
+        left->styleChanged();
+    }
+    if (Parenthesis* right = group->rightParen()) {
+        right->styleChanged();
+    }
+}
+
+void Measure::removeParenthesisGroup(const ParenthesisGroup* group)
+{
+    auto it = std::find(m_parenGroups.begin(), m_parenGroups.end(), group);
+    if (it != m_parenGroups.end()) {
+        m_parenGroups.erase(it);
+    }
 }
 
 //---------------------------------------------------------
@@ -3282,6 +3430,17 @@ void Measure::styleChanged()
 {
     if (endBarLineType() == BarLineType::END_REPEAT) {
         score()->undoUpdatePlayCountText(this);
+    }
+    for (ParenthesisGroup* group : m_parenGroups) {
+        if (!group) {
+            continue;
+        }
+        if (Parenthesis* left = group->leftParen()) {
+            left->styleChanged();
+        }
+        if (Parenthesis* right = group->rightParen()) {
+            right->styleChanged();
+        }
     }
     MeasureBase::styleChanged();
 }
