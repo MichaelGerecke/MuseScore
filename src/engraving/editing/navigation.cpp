@@ -22,6 +22,8 @@
 
 #include "navigation.h"
 
+#include <optional>
+
 #include "../dom/box.h"
 #include "../dom/chord.h"
 #include "../dom/engravingitem.h"
@@ -35,6 +37,7 @@
 #include "../dom/mscore.h"
 #include "../dom/note.h"
 #include "../dom/pagelockindicator.h"
+#include "../dom/parenthesis.h"
 #include "../dom/rest.h"
 #include "../dom/score.h"
 #include "../dom/segment.h"
@@ -144,6 +147,97 @@ static EngravingItem* prevElementForSpannerSegment(const SpannerSegment* spanner
 
     Note* note = toNote(elSt);
     return note->prevElement();
+}
+
+//---------------------------------------------------------
+//   Parenthesis navigation helpers
+//---------------------------------------------------------
+
+struct ScopedSelectionOverride {
+    Score* score = nullptr;
+    EngravingItem* tempEl = nullptr;
+    Selection savedSelection;
+    bool tempWasSelected = false;
+
+    ScopedSelectionOverride(Score* s, EngravingItem* el)
+        : score(s), tempEl(el), savedSelection(s->selection()), tempWasSelected(el->selected())
+    {
+        Selection tmp(s);
+        tmp.add(el);
+        tmp.setState(SelState::LIST);
+        score->selection() = tmp;
+    }
+
+    ~ScopedSelectionOverride()
+    {
+        tempEl->setSelected(tempWasSelected);
+        score->selection() = savedSelection;
+    }
+};
+
+static EngravingItem* groupNavigationAnchor(const ParenthesisGroup* group)
+{
+    if (!group) {
+        return nullptr;
+    }
+
+    const std::vector<EngravingItem*>& elements = group->elements();
+    for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
+        EngravingItem* el = *it;
+        if (el && !el->ldata()->isSkipDraw() && el->isInteractionAvailable()) {
+            return el;
+        }
+    }
+    for (auto it = elements.rbegin(); it != elements.rend(); ++it) {
+        if (*it) {
+            return *it;
+        }
+    }
+    return nullptr;
+}
+
+static std::vector<Parenthesis*> trailingParentheses(const EngravingItem* host)
+{
+    std::vector<Parenthesis*> result;
+    if (!host || host->isParenthesis()) {
+        return result;
+    }
+
+    auto appendIfNavigable = [&result](Parenthesis* paren) {
+        if (paren && paren->selectable() && !paren->ldata()->isSkipDraw() && paren->isInteractionAvailable()) {
+            result.push_back(paren);
+        }
+    };
+
+    appendIfNavigable(host->leftParen());
+    appendIfNavigable(host->rightParen());
+
+    if (const ParenthesisGroup* group = host->elementParenthesisGroup()) {
+        if (groupNavigationAnchor(group) == host) {
+            appendIfNavigable(group->leftParen());
+            appendIfNavigable(group->rightParen());
+        }
+    }
+
+    return result;
+}
+
+static EngravingItem* parenthesisNavigationHost(const Parenthesis* paren)
+{
+    EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
+    if (!owner) {
+        return nullptr;
+    }
+
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren)) {
+        return groupNavigationAnchor(group);
+    }
+
+    if (owner->leftParen() == paren || owner->rightParen() == paren) {
+        return owner;
+    }
+
+    return nullptr;
 }
 
 //---------------------------------------------------------
@@ -443,9 +537,10 @@ EngravingItem* Navigation::lastElement(Score* score, bool frame)
         }
         if (re) {
             if (re->isChord()) {
-                return toChord(re)->notes().front();
+                re = toChord(re)->notes().front();
             }
-            return re;
+            const std::vector<Parenthesis*> parens = trailingParentheses(re);
+            return !parens.empty() ? parens.back() : re;
         }
         seg = seg->prev1MM(SegmentType::All);
     }
@@ -727,6 +822,26 @@ EngravingItem* Score::nextElement()
     if (!e) {
         return nullptr;
     }
+
+    std::optional<ScopedSelectionOverride> selectionOverride;
+    if (e->isParenthesis()) {
+        Parenthesis* paren = toParenthesis(e);
+        if (EngravingItem* host = parenthesisNavigationHost(paren)) {
+            const std::vector<Parenthesis*> parens = trailingParentheses(host);
+            auto it = std::find(parens.begin(), parens.end(), paren);
+            if (it != parens.end() && std::next(it) != parens.end()) {
+                return *std::next(it);
+            }
+            selectionOverride.emplace(this, host);
+            e = host;
+        }
+    } else {
+        const std::vector<Parenthesis*> parens = trailingParentheses(e);
+        if (!parens.empty()) {
+            return parens.front();
+        }
+    }
+
     staff_idx_t staffId = e->staffIdx();
     while (e) {
         switch (e->type()) {
@@ -987,105 +1102,131 @@ EngravingItem* Score::prevElement()
     if (!e) {
         return nullptr;
     }
-    staff_idx_t staffId = e->staffIdx();
-    while (e) {
-        switch (e->type()) {
-        case ElementType::NOTE:
-        case ElementType::REST:
-        case ElementType::MMREST:
-        case ElementType::CHORD:
-        case ElementType::TUPLET: {
-            EngravingItem* prev = e->prevElement();
-            if (prev) {
-                return prev;
-            } else {
-                break;
-            }
-        }
-        case ElementType::SEGMENT: {
-            Segment* s = toSegment(e);
-            EngravingItem* prev = s->prevElement(staffId);
-            if (prev) {
-                return prev;
-            } else {
-                break;
-            }
-        }
-        case ElementType::MEASURE: {
-            Measure* m = toMeasure(e);
-            return m->prevElementStaff(staffId);
-        }
-        case ElementType::CLEF:
-        case ElementType::KEYSIG:
-        case ElementType::TIMESIG:
-        case ElementType::BAR_LINE: {
-            for (; e && !e->isSegment(); e = e->layoutParent()) {
-            }
-            EngravingItem* previousElement = toSegment(e)->prevElement(staffId);
 
-            if (!previousElement->isBox()) {
+    if (e->isParenthesis()) {
+        Parenthesis* paren = toParenthesis(e);
+        if (EngravingItem* host = parenthesisNavigationHost(paren)) {
+            const std::vector<Parenthesis*> parens = trailingParentheses(host);
+            auto it = std::find(parens.begin(), parens.end(), paren);
+            if (it != parens.end() && it != parens.begin()) {
+                return *std::prev(it);
+            }
+            return host;
+        }
+    }
+
+    EngravingItem* startEl = e;
+    auto findPrevElement = [&]() -> EngravingItem* {
+        staff_idx_t staffId = e->staffIdx();
+        while (e) {
+            switch (e->type()) {
+            case ElementType::NOTE:
+            case ElementType::REST:
+            case ElementType::MMREST:
+            case ElementType::CHORD:
+            case ElementType::TUPLET: {
+                EngravingItem* prev = e->prevElement();
+                if (prev) {
+                    return prev;
+                } else {
+                    break;
+                }
+            }
+            case ElementType::SEGMENT: {
+                Segment* s = toSegment(e);
+                EngravingItem* prev = s->prevElement(staffId);
+                if (prev) {
+                    return prev;
+                } else {
+                    break;
+                }
+            }
+            case ElementType::MEASURE: {
+                Measure* m = toMeasure(e);
+                return m->prevElementStaff(staffId);
+            }
+            case ElementType::CLEF:
+            case ElementType::KEYSIG:
+            case ElementType::TIMESIG:
+            case ElementType::BAR_LINE: {
+                for (; e && !e->isSegment(); e = e->layoutParent()) {
+                }
+                EngravingItem* previousElement = toSegment(e)->prevElement(staffId);
+
+                if (!previousElement->isBox()) {
+                    return previousElement;
+                }
+
+                if (previousElement->isFretDiagram()) {
+                    return previousElement;
+                }
+
+                auto boxChildren = toChildPairsSet(previousElement);
+
+                if (boxChildren.size() > 0) {
+                    return boxChildren.rbegin()->first;
+                }
+
                 return previousElement;
             }
-
-            if (previousElement->isFretDiagram()) {
-                return previousElement;
+            case ElementType::HAMMER_ON_PULL_OFF_TEXT:
+            {
+                HammerOnPullOffText* hopoText = toHammerOnPullOffText(e);
+                HammerOnPullOffSegment* hopoSegment = toHammerOnPullOffSegment(hopoText->parent());
+                DO_ASSERT(hopoSegment);
+                if (hopoSegment->hopoText().size() > 0 && hopoSegment->hopoText().front() == hopoText) {
+                    return hopoSegment;
+                } else {
+                    return hopoText->startChord()->downNote();
+                }
             }
-
-            auto boxChildren = toChildPairsSet(previousElement);
-
-            if (boxChildren.size() > 0) {
-                return boxChildren.rbegin()->first;
-            }
-
-            return previousElement;
-        }
-        case ElementType::HAMMER_ON_PULL_OFF_TEXT:
-        {
-            HammerOnPullOffText* hopoText = toHammerOnPullOffText(e);
-            HammerOnPullOffSegment* hopoSegment = toHammerOnPullOffSegment(hopoText->parent());
-            DO_ASSERT(hopoSegment);
-            if (hopoSegment->hopoText().size() > 0 && hopoSegment->hopoText().front() == hopoText) {
-                return hopoSegment;
-            } else {
-                return hopoText->startChord()->downNote();
-            }
-        }
-        case ElementType::TAPPING_HALF_SLUR_SEGMENT:
-        {
-            TappingHalfSlur* halfSlur = toTappingHalfSlurSegment(e)->tappingHalfSlur();
-            Tapping* tapping = halfSlur->tapping();
-            if (!halfSlur->isHalfSlurAbove()) {
-                IF_ASSERT_FAILED(tapping->halfSlurAbove()) {
+            case ElementType::TAPPING_HALF_SLUR_SEGMENT:
+            {
+                TappingHalfSlur* halfSlur = toTappingHalfSlurSegment(e)->tappingHalfSlur();
+                Tapping* tapping = halfSlur->tapping();
+                if (!halfSlur->isHalfSlurAbove()) {
+                    IF_ASSERT_FAILED(tapping->halfSlurAbove()) {
+                        return tapping;
+                    }
+                    return tapping->halfSlurAbove()->frontSegment();
+                } else {
                     return tapping;
                 }
-                return tapping->halfSlurAbove()->frontSegment();
-            } else {
-                return tapping;
             }
-        }
-        case ElementType::VOLTA_SEGMENT:
-        case ElementType::SLUR_SEGMENT:
-        case ElementType::HAMMER_ON_PULL_OFF_SEGMENT:
-        case ElementType::TEXTLINE_SEGMENT:
-        case ElementType::HAIRPIN_SEGMENT:
-        case ElementType::OTTAVA_SEGMENT:
-        case ElementType::TRILL_SEGMENT:
-        case ElementType::VIBRATO_SEGMENT:
-        case ElementType::PEDAL_SEGMENT: {
-            SpannerSegment* s = toSpannerSegment(e);
-            Spanner* sp = s->spanner();
-            EngravingItem* stEl = sp->startElement();
-            Spanner* prevSp = sp->prevSpanner(sp, staffId);
-            if (prevSp) {
-                return prevSp->spannerSegments().front();
-            } else {
-                Segment* startSeg = sp->startSegment();
-                if (EngravingItem* annotation = startSeg->lastAnnotation(staffId)) {
-                    return annotation;
-                }
-                if (startSeg->isTimeTickType()) {
-                    startSeg = startSeg->prev1MMenabled();
-                    for (; startSeg && startSeg->isTimeTickType(); startSeg = startSeg->prev1MMenabled()) {
+            case ElementType::VOLTA_SEGMENT:
+            case ElementType::SLUR_SEGMENT:
+            case ElementType::HAMMER_ON_PULL_OFF_SEGMENT:
+            case ElementType::TEXTLINE_SEGMENT:
+            case ElementType::HAIRPIN_SEGMENT:
+            case ElementType::OTTAVA_SEGMENT:
+            case ElementType::TRILL_SEGMENT:
+            case ElementType::VIBRATO_SEGMENT:
+            case ElementType::PEDAL_SEGMENT: {
+                SpannerSegment* s = toSpannerSegment(e);
+                Spanner* sp = s->spanner();
+                EngravingItem* stEl = sp->startElement();
+                Spanner* prevSp = sp->prevSpanner(sp, staffId);
+                if (prevSp) {
+                    return prevSp->spannerSegments().front();
+                } else {
+                    Segment* startSeg = sp->startSegment();
+                    if (EngravingItem* annotation = startSeg->lastAnnotation(staffId)) {
+                        return annotation;
+                    }
+                    if (startSeg->isTimeTickType()) {
+                        startSeg = startSeg->prev1MMenabled();
+                        for (; startSeg && startSeg->isTimeTickType(); startSeg = startSeg->prev1MMenabled()) {
+                            if (Spanner* spanner = startSeg->lastSpanner(staffId)) {
+                                return spanner->spannerSegments().front();
+                            }
+                            if (EngravingItem* annotation = startSeg->lastAnnotation(staffId)) {
+                                return annotation;
+                            }
+                        }
+                        if (!startSeg) {
+                            break;
+                        }
+                        // Also check first non-timeTick segment encountered.
                         if (Spanner* spanner = startSeg->lastSpanner(staffId)) {
                             return spanner->spannerSegments().front();
                         }
@@ -1093,153 +1234,153 @@ EngravingItem* Score::prevElement()
                             return annotation;
                         }
                     }
-                    if (!startSeg) {
-                        break;
-                    }
-                    // Also check first non-timeTick segment encountered.
-                    if (Spanner* spanner = startSeg->lastSpanner(staffId)) {
-                        return spanner->spannerSegments().front();
-                    }
-                    if (EngravingItem* annotation = startSeg->lastAnnotation(staffId)) {
-                        return annotation;
-                    }
-                }
-                EngravingItem* el = startSeg->lastElementOfSegment(staffId);
-                if (stEl->isChordRest() || stEl->isNote()) {
-                    ChordRest* cr = startSeg->cr(stEl->track());
-                    if (cr) {
-                        EngravingItem* elCr = cr->lastElementBeforeSegment();
-                        if (elCr) {
-                            return elCr;
+                    EngravingItem* el = startSeg->lastElementOfSegment(staffId);
+                    if (stEl->isChordRest() || stEl->isNote()) {
+                        ChordRest* cr = startSeg->cr(stEl->track());
+                        if (cr) {
+                            EngravingItem* elCr = cr->lastElementBeforeSegment();
+                            if (elCr) {
+                                return elCr;
+                            }
                         }
                     }
-                }
-                if (el->isChord()) {
-                    return toChord(el)->lastElementBeforeSegment();
-                } else if (el->isNote()) {
-                    Chord* c = toNote(el)->chord();
-                    return c->lastElementBeforeSegment();
-                } else {
-                    return el;
-                }
-            }
-        }
-        case ElementType::GUITAR_BEND_SEGMENT:
-        case ElementType::GUITAR_BEND_HOLD_SEGMENT: {
-            GuitarBend* bend = e->isGuitarBendSegment() ? toGuitarBendSegment(e)->guitarBend()
-                               : toGuitarBendHoldSegment(e)->guitarBendHold()->guitarBend();
-            return bend->startNote();
-        }
-        case ElementType::GLISSANDO_SEGMENT:
-        case ElementType::NOTELINE_SEGMENT:
-        case ElementType::LAISSEZ_VIB_SEGMENT:
-        case ElementType::PARTIAL_TIE_SEGMENT:
-        case ElementType::TIE_SEGMENT: {
-            EngravingItem* prev = prevElementForSpannerSegment(toSpannerSegment(e));
-            if (prev) {
-                return prev;
-            }
-
-            break;
-        }
-        case ElementType::VBOX:
-        case ElementType::HBOX:
-        case ElementType::TBOX:
-        case ElementType::FBOX: {
-            auto boxChildren = toChildPairsSet(e);
-
-            EngravingItem* selectedElement = getSelectedElement();
-
-            for (auto child = boxChildren.rbegin(); child != boxChildren.rend(); child++) {
-                if (selectedElement != child->first) {
-                    continue;
-                }
-
-                auto targetElement = std::next(child);
-
-                if (targetElement != boxChildren.rend()) {
-                    return targetElement->first;
-                }
-            }
-
-            MeasureBase* mb = toMeasureBase(e)->prevMM();
-            if (!mb) {
-                break;
-            } else if (mb->isMeasure()) {
-                ChordRest* cr = selection().currentCR();
-                staff_idx_t si = cr ? cr->staffIdx() : 0;
-                Segment* s = toMeasure(mb)->last();
-                if (s) {
-                    return s->lastElementForNavigation(si);
-                }
-            } else {
-                return mb;
-            }
-        }
-        break;
-        case ElementType::LAYOUT_BREAK: {
-            staffId = 0;             // otherwise it will equal -1, which breaks the navigation
-            break;
-        }
-        // TODO: case ElementType::STAFF_VISIBILITY_INDICATOR:
-        case ElementType::SYSTEM_LOCK_INDICATOR:
-        {
-            staffId = 0;
-            e = toSystemLockIndicator(e)->systemLock()->endMB();
-            continue;
-        }
-        case ElementType::PAGE_LOCK_INDICATOR:
-        {
-            staffId = 0;
-            PageLockIndicator* pli = toPageLockIndicator(e);
-            System* system = pli->system();
-            if (system && !system->systemLockIndicators().empty()) {
-                return system->systemLockIndicators().front();
-            } else {
-                e = toPageLockIndicator(e)->pageLock()->endMB();
-            }
-            continue;
-        }
-        case ElementType::HARMONY: {
-            Harmony* harmony = toHarmony(e);
-            if (harmony->isInFretBox()) {
-                FretDiagram* fretDiagram = toFretDiagram(harmony->ownershipParent());
-                FBox* fretBox = toFBox(fretDiagram->ownershipParent());
-                const ElementList& diagrams = fretBox->el();
-
-                size_t index = muse::indexOf(diagrams, fretDiagram);
-                while (--index != muse::nidx) {
-                    FretDiagram* fretDiagramI = toFretDiagram(diagrams[index]);
-                    if (fretDiagramI->visible()) {
-                        return fretDiagramI;
+                    if (el->isChord()) {
+                        return toChord(el)->lastElementBeforeSegment();
+                    } else if (el->isNote()) {
+                        Chord* c = toNote(el)->chord();
+                        return c->lastElementBeforeSegment();
+                    } else {
+                        return el;
                     }
                 }
-
-                return fretBox;
-            } else if (harmony->ownershipParent()->isFretDiagram()) {
-                EngravingItem* prev = harmony->getParentSeg()->prevAnnotation(toFretDiagram(harmony->ownershipParent()));
+            }
+            case ElementType::GUITAR_BEND_SEGMENT:
+            case ElementType::GUITAR_BEND_HOLD_SEGMENT: {
+                GuitarBend* bend = e->isGuitarBendSegment() ? toGuitarBendSegment(e)->guitarBend()
+                                   : toGuitarBendHoldSegment(e)->guitarBendHold()->guitarBend();
+                return bend->startNote();
+            }
+            case ElementType::GLISSANDO_SEGMENT:
+            case ElementType::NOTELINE_SEGMENT:
+            case ElementType::LAISSEZ_VIB_SEGMENT:
+            case ElementType::PARTIAL_TIE_SEGMENT:
+            case ElementType::TIE_SEGMENT: {
+                EngravingItem* prev = prevElementForSpannerSegment(toSpannerSegment(e));
                 if (prev) {
                     return prev;
                 }
 
-                e = toFretDiagram(harmony->ownershipParent());
+                break;
+            }
+            case ElementType::VBOX:
+            case ElementType::HBOX:
+            case ElementType::TBOX:
+            case ElementType::FBOX: {
+                auto boxChildren = toChildPairsSet(e);
+
+                EngravingItem* selectedElement = getSelectedElement();
+
+                for (auto child = boxChildren.rbegin(); child != boxChildren.rend(); child++) {
+                    if (selectedElement != child->first) {
+                        continue;
+                    }
+
+                    auto targetElement = std::next(child);
+
+                    if (targetElement != boxChildren.rend()) {
+                        return targetElement->first;
+                    }
+                }
+
+                MeasureBase* mb = toMeasureBase(e)->prevMM();
+                if (!mb) {
+                    break;
+                } else if (mb->isMeasure()) {
+                    ChordRest* cr = selection().currentCR();
+                    staff_idx_t si = cr ? cr->staffIdx() : 0;
+                    Segment* s = toMeasure(mb)->last();
+                    if (s) {
+                        return s->lastElementForNavigation(si);
+                    }
+                } else {
+                    return mb;
+                }
             }
             break;
-        }
-        case ElementType::FRET_DIAGRAM: {
-            FretDiagram* fretDiagram = toFretDiagram(e);
-            EngravingItem* harmony = fretDiagram->harmony();
-            if (harmony) {
-                return harmony;
+            case ElementType::LAYOUT_BREAK: {
+                staffId = 0;             // otherwise it will equal -1, which breaks the navigation
+                break;
             }
-            break;
+            // TODO: case ElementType::STAFF_VISIBILITY_INDICATOR:
+            case ElementType::SYSTEM_LOCK_INDICATOR:
+            {
+                staffId = 0;
+                e = toSystemLockIndicator(e)->systemLock()->endMB();
+                continue;
+            }
+            case ElementType::PAGE_LOCK_INDICATOR:
+            {
+                staffId = 0;
+                PageLockIndicator* pli = toPageLockIndicator(e);
+                System* system = pli->system();
+                if (system && !system->systemLockIndicators().empty()) {
+                    return system->systemLockIndicators().front();
+                } else {
+                    e = toPageLockIndicator(e)->pageLock()->endMB();
+                }
+                continue;
+            }
+            case ElementType::HARMONY: {
+                Harmony* harmony = toHarmony(e);
+                if (harmony->isInFretBox()) {
+                    FretDiagram* fretDiagram = toFretDiagram(harmony->ownershipParent());
+                    FBox* fretBox = toFBox(fretDiagram->ownershipParent());
+                    const ElementList& diagrams = fretBox->el();
+
+                    size_t index = muse::indexOf(diagrams, fretDiagram);
+                    while (--index != muse::nidx) {
+                        FretDiagram* fretDiagramI = toFretDiagram(diagrams[index]);
+                        if (fretDiagramI->visible()) {
+                            return fretDiagramI;
+                        }
+                    }
+
+                    return fretBox;
+                } else if (harmony->ownershipParent()->isFretDiagram()) {
+                    EngravingItem* prev = harmony->getParentSeg()->prevAnnotation(toFretDiagram(harmony->ownershipParent()));
+                    if (prev) {
+                        return prev;
+                    }
+
+                    e = toFretDiagram(harmony->ownershipParent());
+                }
+                break;
+            }
+            case ElementType::FRET_DIAGRAM: {
+                FretDiagram* fretDiagram = toFretDiagram(e);
+                EngravingItem* harmony = fretDiagram->harmony();
+                if (harmony) {
+                    return harmony;
+                }
+                break;
+            }
+            default:
+                break;
+            }
+            e = e->layoutParent();
         }
-        default:
-            break;
+        return Navigation::firstElement(score());
+    };
+
+    EngravingItem* prev = findPrevElement();
+    if (prev && prev != startEl) {
+        const std::vector<Parenthesis*> parens = trailingParentheses(prev);
+        if (!parens.empty()) {
+            return parens.back();
         }
-        e = e->layoutParent();
     }
-    return Navigation::firstElement(score());
+
+    return prev;
 }
 
 //---------------------------------------------------------
