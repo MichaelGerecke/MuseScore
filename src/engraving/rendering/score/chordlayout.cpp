@@ -21,6 +21,7 @@
  */
 #include <cfloat>
 #include <map>
+#include <set>
 
 #include "chordlayout.h"
 
@@ -803,6 +804,23 @@ void ChordLayout::layoutLvArticulation(Chord* item, LayoutContext& ctx)
             result.ry() += (noteHeight / 2 + 0.2 * sp) * upDir;
 
             a->setPos(result);
+            if (a->leftParen() || a->rightParen()) {
+                ParenthesisLayout::layoutParentheses(a, ctx);
+            }
+        }
+    }
+
+    if (const ParenthesisGroupList* groups = item->parenthesisGroups()) {
+        for (const ParenthesisGroup* group : *groups) {
+            if (!group || group->empty()) {
+                continue;
+            }
+            const bool hasLv = std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationFamily() && toArticulation(el)->isLaissezVib();
+            });
+            if (hasLv) {
+                ParenthesisLayout::layoutParenthesisGroup(item, group, ctx);
+            }
         }
     }
 }
@@ -831,7 +849,7 @@ void ChordLayout::layoutSpanners(Chord* item, LayoutContext& ctx)
 
 //---------------------------------------------------------
 //   layoutArticulations
-//    layout tenuto and staccato
+//    layout tenuto, staccato and parentheses
 //    called before layouting slurs
 //---------------------------------------------------------
 
@@ -1059,11 +1077,142 @@ void ChordLayout::layoutArticulations(Chord* item, LayoutContext& ctx)
         }
         x -= a->ldata()->opticalCenter();
         a->setPos(x, y);
+        if (a->leftParen() || a->rightParen()) {
+            ParenthesisLayout::layoutParentheses(a, ctx);
+        }
         if (a->visible()) {
             prevVisibleArticulation = a;
         }
 //            measure()->system()->staff(a->staffIdx())->skyline().add(a->shape().translated(a->pos() + segment()->pos() + measure()->pos()));
     }
+}
+
+//---------------------------------------------------------
+//   Articulation parenthesis groups
+//---------------------------------------------------------
+
+static bool isChordGroupAbove(const ParenthesisGroup* group, const Chord* chord)
+{
+    if (group) {
+        for (const EngravingItem* el : group->elements()) {
+            if (el && el->isArticulationFamily() && !el->ldata()->isSkipDraw()) {
+                return toArticulation(el)->up();
+            }
+        }
+        for (const EngravingItem* el : group->elements()) {
+            if (el && el->isArticulationFamily()) {
+                return toArticulation(el)->up();
+            }
+        }
+    }
+    return chord ? !chord->up() : true;
+}
+
+static const Articulation* firstActiveArticulationInGroup(const ParenthesisGroup* group, bool layoutOnCrossBeamSide)
+{
+    if (!group) {
+        return nullptr;
+    }
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || !el->isArticulationFamily()) {
+            continue;
+        }
+        const Articulation* a = toArticulation(el);
+        if (a->isLaissezVib() || (layoutOnCrossBeamSide && !a->isOnCrossBeamSide())) {
+            continue;
+        }
+        if (a->visible() && !a->ldata()->isSkipDraw()) {
+            return a;
+        }
+    }
+    return nullptr;
+}
+
+static const Articulation* lastActiveArticulationInGroup(const ParenthesisGroup* group, bool layoutOnCrossBeamSide)
+{
+    if (!group) {
+        return nullptr;
+    }
+    const Articulation* lastNonSkipped = nullptr;
+    const Articulation* lastVisible = nullptr;
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || !el->isArticulationFamily()) {
+            continue;
+        }
+        const Articulation* a = toArticulation(el);
+        if (a->isLaissezVib() || (layoutOnCrossBeamSide && !a->isOnCrossBeamSide())) {
+            continue;
+        }
+        if (!a->ldata()->isSkipDraw()) {
+            lastNonSkipped = a;
+            if (a->visible()) {
+                lastVisible = a;
+            }
+        }
+    }
+    return lastVisible ? lastVisible : lastNonSkipped;
+}
+
+static void addChordGroupParensToSkylineAndShape(const Chord* chord, const ParenthesisGroup* group)
+{
+    if (!chord || !group) {
+        return;
+    }
+    Measure* meas = chord->measure();
+    System* sys = meas ? meas->system() : nullptr;
+    Segment* seg = chord->segment();
+    const staff_idx_t vStaffIdx = chord->vStaffIdx();
+    const bool groupAbove = isChordGroupAbove(group, chord);
+
+    for (Parenthesis* paren : { group->leftParen(), group->rightParen() }) {
+        if (!paren || !paren->addToSkyline()) {
+            continue;
+        }
+        if (sys && vStaffIdx < sys->staves().size()) {
+            Shape sysShape = paren->shape().translate(paren->systemPos() + chord->staffOffset());
+            SkylineLine& skylineLine = groupAbove ? sys->staff(vStaffIdx)->skyline().north()
+                                       : sys->staff(vStaffIdx)->skyline().south();
+            skylineLine.add(sysShape);
+        }
+        if (seg) {
+            Shape& staffShape = seg->staffShape(vStaffIdx);
+            staffShape.remove_if([paren](ShapeElement& sh) {
+                return sh.item() == paren;
+            });
+            staffShape.add(paren->shape().translated(paren->pos() + chord->pos() + chord->staffOffset()));
+        }
+    }
+}
+
+static void updateChordGroupParensAfterShift(const Chord* chord, const ParenthesisGroup* group, System* system, Segment* segment,
+                                             const LayoutContext& ctx)
+{
+    if (!chord || !group) {
+        return;
+    }
+    const staff_idx_t vStaffIdx = chord->vStaffIdx();
+    for (Parenthesis* paren : { group->leftParen(), group->rightParen() }) {
+        if (!paren) {
+            continue;
+        }
+        if (segment) {
+            segment->staffShape(vStaffIdx).remove_if([paren](ShapeElement& sh) {
+                return sh.item() == paren;
+            });
+        }
+        if (system && vStaffIdx < system->staves().size()) {
+            Skyline& skyline = system->staff(vStaffIdx)->skyline();
+            skyline.north().remove_if([paren](ShapeElement& sh) {
+                return sh.item() == paren;
+            });
+            skyline.south().remove_if([paren](ShapeElement& sh) {
+                return sh.item() == paren;
+            });
+        }
+    }
+
+    ParenthesisLayout::layoutParenthesisGroup(chord, group, ctx);
+    addChordGroupParensToSkylineAndShape(chord, group);
 }
 
 //---------------------------------------------------------
@@ -1143,6 +1292,8 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
     //
     chordTopY -= item->up() ? stemDist : noteDist;
     chordBotY += item->up() ? noteDist : stemDist;
+    bool hasPrevVisibleUp = false;
+    bool hasPrevVisibleDown = false;
     // add space for staccato and tenuto marks which may have been previously laid out
     for (Articulation* a : item->articulations()) {
         ArticulationAnchor aa = a->anchor();
@@ -1177,6 +1328,7 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
     //
     staffTopY = std::min(staffTopY, chordTopY);
     staffBotY = std::max(staffBotY, chordBotY);
+    std::set<const ParenthesisGroup*> laidOutGroups;
     Articulation* stacc = nullptr;
     for (Articulation* a : item->articulations()) {
         double kearnHeight = 0.0;
@@ -1184,9 +1336,12 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
             continue;
         }
 
+        const ParenthesisGroup* aGroup = item->findParenthesisGroupForItem(a);
+
         if (a->isStaccato()) {
             stacc = a;
         } else if (stacc && a->isAccent() && stacc->up() == a->up()
+                   && item->findParenthesisGroupForItem(stacc) == aGroup
                    && (muse::RealIsEqualOrLess(stacc->ldata()->pos().y(), 0.0)
                        || muse::RealIsEqualOrMore(stacc->ldata()->pos().y(), item->staff()->staffHeight(item->tick())))) {
             // obviously, the accent doesn't have a cutout, so this value just artificially moves the stacc
@@ -1201,12 +1356,23 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
 
         if (!a->layoutCloseToNote()) {
             TLayout::layoutItem(a, ctx);
+            // Leave room for the group parenthesis's inner overhang
+            double extraGroupClearance = 0.0;
+            if (aGroup && firstActiveArticulationInGroup(aGroup, layoutOnCrossBeamSide) == a
+                && (a->up() ? hasPrevVisibleUp : hasPrevVisibleDown)) {
+                extraGroupClearance = ctx.conf().styleAbsolute(Sid::parenthesisVerticalExtension) * item->intrinsicMag();
+            }
             if (a->up()) {
-                a->setPos(!item->up() || !a->isBasicArticulation() ? headSideX : stemSideX, staffTopY + kearnHeight - yOffset);
+                a->setPos(!item->up() || !a->isBasicArticulation() ? headSideX : stemSideX,
+                          staffTopY + kearnHeight - extraGroupClearance - yOffset);
             } else {
-                a->setPos(item->up() || !a->isBasicArticulation() ? headSideX : stemSideX, staffBotY - kearnHeight - yOffset);
+                a->setPos(item->up() || !a->isBasicArticulation() ? headSideX : stemSideX,
+                          staffBotY - kearnHeight + extraGroupClearance - yOffset);
             }
             a->mutldata()->moveX(-a->ldata()->opticalCenter());
+            if (a->leftParen() || a->rightParen()) {
+                ParenthesisLayout::layoutParentheses(a, ctx);
+            }
         }
 
         if (!a->isOnCrossBeamSide()) {
@@ -1224,11 +1390,63 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
             }
         }
 
-        if (a->visible() && !a->layoutCloseToNote()) {
+        if (a->visible() && !a->ldata()->isSkipDraw()) {
             if (a->up()) {
-                staffTopY = a->y() - a->height() - minDist + yOffset;
+                hasPrevVisibleUp = true;
+                if (!a->layoutCloseToNote()) {
+                    staffTopY = a->y() - a->height() - minDist + yOffset;
+                }
             } else {
-                staffBotY = a->y() + a->height() + minDist + yOffset;
+                hasPrevVisibleDown = true;
+                if (!a->layoutCloseToNote()) {
+                    staffBotY = a->y() + a->height() + minDist + yOffset;
+                }
+            }
+        }
+
+        if (aGroup && !laidOutGroups.count(aGroup) && lastActiveArticulationInGroup(aGroup, layoutOnCrossBeamSide) == a) {
+            ParenthesisLayout::layoutParenthesisGroup(item, aGroup, ctx);
+            laidOutGroups.insert(aGroup);
+
+            if (!a->isOnCrossBeamSide()) {
+                addChordGroupParensToSkylineAndShape(item, aGroup);
+            }
+
+            for (const Parenthesis* paren : { aGroup->leftParen(), aGroup->rightParen() }) {
+                if (!paren || !paren->visible() || paren->ldata()->isSkipDraw()) {
+                    continue;
+                }
+                const RectF parenRect = paren->ldata()->bbox().translated(paren->pos());
+                if (a->up()) {
+                    staffTopY = std::min(staffTopY, parenRect.top() - minDist + yOffset);
+                } else {
+                    staffBotY = std::max(staffBotY, parenRect.bottom() + minDist + yOffset);
+                }
+            }
+        }
+    }
+
+    // Fallback for groups whose articulations are all hidden
+    if (const ParenthesisGroupList* groups = item->parenthesisGroups()) {
+        for (const ParenthesisGroup* group : *groups) {
+            if (!group || group->empty() || laidOutGroups.count(group)) {
+                continue;
+            }
+            const bool hasNonLvArticulation = std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationFamily() && !toArticulation(el)->isLaissezVib();
+            });
+            if (!hasNonLvArticulation) {
+                continue;
+            }
+            const bool groupOnCrossBeamSide = std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationFamily() && toArticulation(el)->isOnCrossBeamSide();
+            });
+            if (layoutOnCrossBeamSide && !groupOnCrossBeamSide) {
+                continue;
+            }
+            ParenthesisLayout::layoutParenthesisGroup(item, group, ctx);
+            if (!groupOnCrossBeamSide) {
+                addChordGroupParensToSkylineAndShape(item, group);
             }
         }
     }
@@ -1261,8 +1479,29 @@ void ChordLayout::layoutArticulations3(Chord* item, Slur* slur, LayoutContext& c
         if (a->layoutCloseToNote() || !a->autoplace() || !slur->addToSkyline()) {
             continue;
         }
-        Shape aShape
-            = a->shape().translate(a->pos() + item->pos() + s->pos() + m->pos() + item->staffOffset() + itemStaffPos);
+        const PointF itemSysStaffOffset = item->pos() + s->pos() + m->pos() + item->staffOffset() + itemStaffPos;
+        Shape aShape = a->shape().translate(a->pos() + itemSysStaffOffset);
+        if (const ParenthesisGroup* aGroup = item->findParenthesisGroupForItem(a)) {
+            const bool groupEntirelyOutsideSlur = std::none_of(aGroup->elements().begin(), aGroup->elements().end(),
+                                                               [item, iter](const EngravingItem* el) {
+                if (!el || !el->isArticulationFamily() || el->ldata()->isSkipDraw() || !el->visible()) {
+                    return false;
+                }
+                const Articulation* ga = toArticulation(el);
+                if (ga->layoutCloseToNote()) {
+                    return true;
+                }
+                auto pos = std::find(item->articulations().begin(), iter, const_cast<Articulation*>(ga));
+                return pos != iter;
+            });
+            if (groupEntirelyOutsideSlur) {
+                for (const Parenthesis* paren : { aGroup->leftParen(), aGroup->rightParen() }) {
+                    if (paren && paren->addToSkyline()) {
+                        aShape.add(paren->shape().translate(paren->pos() + itemSysStaffOffset));
+                    }
+                }
+            }
+        }
         Shape sShape = ss->shape().translate(ss->pos() + slurStaffPos);
         sShape.removeTypes({ ElementType::HAMMER_ON_PULL_OFF_TEXT });
         double minDist = ctx.conf().styleAbsolute(Sid::articulationMinDistance);
@@ -1273,6 +1512,7 @@ void ChordLayout::layoutArticulations3(Chord* item, Slur* slur, LayoutContext& c
                        ? std::max(aShape.minVerticalDistance(sShape), 0.0)
                        : std::max(sShape.minVerticalDistance(aShape), 0.0);
             minDist *= slur->up() ? -1 : 1;
+            std::set<const ParenthesisGroup*> affectedGroups;
             for (auto iter2 = iter; iter2 != item->articulations().end(); ++iter2) {
                 Articulation* aa = *iter2;
                 aa->mutldata()->moveY(minDist);
@@ -1284,6 +1524,12 @@ void ChordLayout::layoutArticulations3(Chord* item, Slur* slur, LayoutContext& c
                         }
                     }
                 }
+                if (const ParenthesisGroup* group = item->findParenthesisGroupForItem(aa)) {
+                    affectedGroups.insert(group);
+                }
+            }
+            for (const ParenthesisGroup* group : affectedGroups) {
+                updateChordGroupParensAfterShift(item, group, m->system(), s, ctx);
             }
         }
     }
@@ -3943,6 +4189,27 @@ void ChordLayout::fillShape(const Chord* item, ChordRest::LayoutData* ldata)
         }
         if (rightParen && rightParen->addToSkyline()) {
             shape.add(rightParen->shape().translate(rightParen->pos()));
+        }
+    }
+
+    if (const ParenthesisGroupList* groups = item->parenthesisGroups()) {
+        for (const ParenthesisGroup* group : *groups) {
+            if (!group || group->empty()) {
+                continue;
+            }
+            // Articulation group parentheses are added after system layout in addChordGroupParensToSkylineAndShape
+            const bool hasNonLvArticulation = std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationFamily() && !toArticulation(el)->isLaissezVib();
+            });
+            if (hasNonLvArticulation) {
+                continue;
+            }
+            if (Parenthesis* leftParen = group->leftParen(); leftParen && leftParen->addToSkyline()) {
+                shape.add(leftParen->shape().translate(leftParen->pos()));
+            }
+            if (Parenthesis* rightParen = group->rightParen(); rightParen && rightParen->addToSkyline()) {
+                shape.add(rightParen->shape().translate(rightParen->pos()));
+            }
         }
     }
 

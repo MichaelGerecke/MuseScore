@@ -937,6 +937,27 @@ void SlurTieLayout::fixArticulations(Slur* item, PointF& pt, Chord* c, double up
         } else {
             pt.ry() = std::max(pt.y(), a->y() + a->height() / 2 * up + slurTipToArticVertDist);
         }
+
+        // Avoid group parentheses
+        if (const ParenthesisGroup* group = c->findParenthesisGroupForItem(a)) {
+            const bool allCloseToNote = std::all_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return !el || !el->isArticulationFamily() || el->ldata()->isSkipDraw() || !el->visible()
+                       || toArticulation(el)->layoutCloseToNote();
+            });
+            if (allCloseToNote) {
+                for (const Parenthesis* paren : { group->leftParen(), group->rightParen() }) {
+                    if (!paren || !paren->addToSkyline()) {
+                        continue;
+                    }
+                    const RectF parenRect = paren->ldata()->bbox().translated(paren->pos());
+                    if (a->up()) {
+                        pt.ry() = std::min(pt.y(), parenRect.top() - 0.35 * c->spatium());
+                    } else {
+                        pt.ry() = std::max(pt.y(), parenRect.bottom() + 0.35 * c->spatium());
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1296,6 +1317,23 @@ Shape SlurTieLayout::getSegmentShape(SlurSegment* slurSeg, Segment* seg, ChordRe
         if (item == startCR || parent == startCR || item->isTextBase() || item->isLedgerLine()
             || (item->isArticulationFamily() && parent == endCR) || item->isBend() || item->isTappingHalfSlurSegment()) {
             return true;
+        }
+        // Exclude parentheses on endCR articulations (handled in fixArticulations/layoutArticulations3)
+        if (item->isParenthesis()) {
+            if (parent && parent->isArticulationFamily() && parent->ownershipParent() == endCR) {
+                return true;
+            }
+            if (parent == endCR) {
+                if (const ParenthesisGroup* group = endCR->findParenthesisGroup(toParenthesis(item))) {
+                    const bool allArticulations = std::all_of(group->elements().begin(), group->elements().end(),
+                                                              [](const EngravingItem* el) {
+                        return !el || el->isArticulationFamily();
+                    });
+                    if (allArticulations) {
+                        return true;
+                    }
+                }
+            }
         }
         // Ornament accidentals on start or end chord
         if (item->isAccidental() && parent->isOrnament()) {

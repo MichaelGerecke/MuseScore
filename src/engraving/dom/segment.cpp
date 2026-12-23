@@ -47,6 +47,7 @@
 #include "mscore.h"
 #include "note.h"
 #include "ornament.h"
+#include "parenthesis.h"
 #include "part.h"
 #include "rest.h"
 #include "score.h"
@@ -2787,6 +2788,50 @@ void Segment::addArticulationsToShape(const Chord* chord, Shape& shape)
             shape.add(cueNoteChord->shape().translate(cueNoteChord->pos() + cueNoteChord->staffOffset()));
         }
     }
+
+    if (const ParenthesisGroupList* groups = chord->parenthesisGroups()) {
+        for (const ParenthesisGroup* group : *groups) {
+            if (!group || group->empty()) {
+                continue;
+            }
+            const bool hasNonLvArticulation = std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationFamily() && !toArticulation(el)->isLaissezVib();
+            });
+            if (!hasNonLvArticulation) {
+                continue;
+            }
+            for (Parenthesis* paren : { group->leftParen(), group->rightParen() }) {
+                if (paren && paren->ldata()->isSetShape() && paren->addToSkyline()) {
+                    shape.add(paren->shape().translated(paren->pos() + chord->pos() + chord->staffOffset()));
+                }
+            }
+        }
+    }
+}
+
+static bool isArticulationOrFermataElement(const EngravingItem* item)
+{
+    if (!item) {
+        return false;
+    }
+    if (item->isArticulationOrFermata()) {
+        return true;
+    }
+    if (item->isParenthesis()) {
+        const EngravingItem* owner = item->ownershipParentItem();
+        if (!owner) {
+            return false;
+        }
+        if (owner->isArticulationOrFermata()) {
+            return true;
+        }
+        if (const ParenthesisGroup* group = owner->findParenthesisGroup(toParenthesis(item))) {
+            return std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationOrFermata();
+            });
+        }
+    }
+    return false;
 }
 
 //---------------------------------------------------------
@@ -2798,7 +2843,7 @@ double Segment::minRight() const
 {
     double distance = 0.0;
     for (Shape sh : shapes()) {
-        sh.remove_if([](ShapeElement& el) { return el.item() && el.item()->isArticulationOrFermata(); });
+        sh.remove_if([](ShapeElement& el) { return isArticulationOrFermataElement(el.item()); });
         distance = std::max(distance, sh.right());
     }
     return distance;
@@ -2808,7 +2853,7 @@ double Segment::minLeft() const
 {
     double distance = DBL_MAX;
     for (Shape sh : shapes()) {
-        sh.remove_if([](ShapeElement& el) { return el.item() && el.item()->isArticulationOrFermata(); });
+        sh.remove_if([](ShapeElement& el) { return isArticulationOrFermataElement(el.item()); });
         double l = sh.left();
         if (l < distance) {
             distance = l;
