@@ -52,6 +52,15 @@ class ParenthesesPageModel : public AbstractStyleDialogModel
     Q_PROPERTY(mu::notation::StyleItem * bracketLineWidth READ bracketLineWidth CONSTANT)
     Q_PROPERTY(mu::notation::StyleItem * bracketHookLen READ bracketHookLen CONSTANT)
 
+    Q_PROPERTY(mu::notation::StyleItem * accidentalUseSmufl READ accidentalUseSmufl CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * accidentalSmuflPadding READ accidentalSmuflPadding CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * timeSigUseSmufl READ timeSigUseSmufl CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * timeSigSmuflPadding READ timeSigSmuflPadding CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * chordSymbolUseSmufl READ chordSymbolUseSmufl CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * chordSymbolSmuflPadding READ chordSymbolSmuflPadding CONSTANT)
+
+    Q_PROPERTY(mu::notation::StyleItem * smallParens READ smallParens CONSTANT)
+
     QML_ELEMENT
 
 public:
@@ -83,6 +92,15 @@ public:
     StyleItem* curvature() const;
     StyleItem* bracketLineWidth() const;
     StyleItem* bracketHookLen() const;
+
+    StyleItem* accidentalUseSmufl() const;
+    StyleItem* accidentalSmuflPadding() const;
+    StyleItem* timeSigUseSmufl() const;
+    StyleItem* timeSigSmuflPadding() const;
+    StyleItem* chordSymbolUseSmufl() const;
+    StyleItem* chordSymbolSmuflPadding() const;
+
+    StyleItem* smallParens() const;
 
     Q_INVOKABLE void setAllCategoryStyles(int style);
     Q_INVOKABLE void resetAllCategoryStyles();

@@ -531,5 +531,184 @@ StyledFlickable {
                 }
             }
         }
+
+        StyledGroupBox {
+            Layout.fillWidth: true
+            title: qsTrc("notation/editstyle/parentheses", "SMuFL symbols")
+
+            ColumnLayout {
+                width: parent.width
+                spacing: 10
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 5
+                    columnSpacing: 8
+                    rowSpacing: 8
+
+                    StyledTextLabel {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        font: ui.theme.bodyBoldFont
+                        text: qsTrc("notation/editstyle/parentheses", "Use SMuFL symbols for")
+                    }
+
+                    Item {
+                        Layout.preferredWidth: 1
+                    }
+
+                    Item {
+                        Layout.preferredWidth: 16
+                    }
+
+                    StyledTextLabel {
+                        horizontalAlignment: Text.AlignLeft
+                        font: ui.theme.bodyBoldFont
+                        text: qsTrc("notation/editstyle/parentheses", "Inner padding")
+                    }
+
+                    Item {
+                        Layout.preferredWidth: 1
+                    }
+
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTrc("notation/editstyle/parentheses", "Accidentals")
+                        checked: pageModel.accidentalUseSmufl.value === true
+                        onClicked: {
+                            pageModel.accidentalUseSmufl.value = !pageModel.accidentalUseSmufl.value
+                        }
+                    }
+
+                    StyleResetButton {
+                        styleItem: pageModel.accidentalUseSmufl
+                    }
+
+                    Item {
+                        Layout.preferredWidth: 16
+                    }
+
+                    IncrementalPropertyControl {
+                        Layout.preferredWidth: 88
+                        enabled: pageModel.accidentalUseSmufl.value === true
+                        currentValue: pageModel.accidentalSmuflPadding.value
+                        minValue: -10.0
+                        maxValue: 10.0
+                        step: 0.025
+                        decimals: 3
+                        measureUnitsSymbol: qsTrc("global", "sp")
+                        onValueEdited: function(newValue) {
+                            pageModel.accidentalSmuflPadding.value = newValue
+                        }
+                    }
+
+                    StyleResetButton {
+                        styleItem: pageModel.accidentalSmuflPadding
+                    }
+
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTrc("notation/editstyle/parentheses", "Time signatures")
+                        checked: pageModel.timeSigUseSmufl.value === true
+                        onClicked: {
+                            pageModel.timeSigUseSmufl.value = !pageModel.timeSigUseSmufl.value
+                        }
+                    }
+
+                    StyleResetButton {
+                        styleItem: pageModel.timeSigUseSmufl
+                    }
+
+                    Item {
+                        Layout.preferredWidth: 16
+                    }
+
+                    IncrementalPropertyControl {
+                        Layout.preferredWidth: 88
+                        enabled: pageModel.timeSigUseSmufl.value === true
+                        currentValue: pageModel.timeSigSmuflPadding.value
+                        minValue: -10.0
+                        maxValue: 10.0
+                        step: 0.025
+                        decimals: 3
+                        measureUnitsSymbol: qsTrc("global", "sp")
+                        onValueEdited: function(newValue) {
+                            pageModel.timeSigSmuflPadding.value = newValue
+                        }
+                    }
+
+                    StyleResetButton {
+                        styleItem: pageModel.timeSigSmuflPadding
+                    }
+
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTrc("notation/editstyle/parentheses", "Chord symbols")
+                        checked: pageModel.chordSymbolUseSmufl.value === true
+                        onClicked: {
+                            pageModel.chordSymbolUseSmufl.value = !pageModel.chordSymbolUseSmufl.value
+                        }
+                    }
+
+                    StyleResetButton {
+                        styleItem: pageModel.chordSymbolUseSmufl
+                    }
+
+                    Item {
+                        Layout.preferredWidth: 16
+                    }
+
+                    IncrementalPropertyControl {
+                        Layout.preferredWidth: 88
+                        enabled: pageModel.chordSymbolUseSmufl.value === true
+                        currentValue: pageModel.chordSymbolSmuflPadding.value
+                        minValue: -10.0
+                        maxValue: 10.0
+                        step: 0.025
+                        decimals: 3
+                        measureUnitsSymbol: qsTrc("global", "sp")
+                        onValueEdited: function(newValue) {
+                            pageModel.chordSymbolSmuflPadding.value = newValue
+                        }
+                    }
+
+                    StyleResetButton {
+                        styleItem: pageModel.chordSymbolSmuflPadding
+                    }
+                }
+
+                StyledTextLabel {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.WordWrap
+                    opacity: 0.75
+                    text: qsTrc("notation/editstyle/parentheses",
+                                "Music font glyphs use fixed font outlines; the Shape settings above do not apply.")
+                }
+            }
+        }
+
+        StyledGroupBox {
+            Layout.fillWidth: true
+            title: qsTrc("notation/editstyle/parentheses", "Barlines, clefs, key & time signatures")
+
+            RowLayout {
+                width: parent.width
+                spacing: 8
+
+                CheckBox {
+                    Layout.fillWidth: true
+                    text: qsTrc("notation/editstyle/parentheses", "Small parentheses / brackets on barlines, clefs, key & time signatures")
+                    checked: pageModel.smallParens.value === true
+                    onClicked: {
+                        pageModel.smallParens.value = !pageModel.smallParens.value
+                    }
+                }
+
+                StyleResetButton {
+                    styleItem: pageModel.smallParens
+                }
+            }
+        }
     }
 }

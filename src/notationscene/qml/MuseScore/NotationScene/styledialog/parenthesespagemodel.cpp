@@ -50,6 +50,15 @@ std::set<StyleId> allParenthesesPageStyleIds()
             StyleId::parenthesisCurvature,
             StyleId::parenthesisBracketLineWidth,
             StyleId::parenthesisBracketHookLen,
+
+            StyleId::parenthesisAccidentalUseSmuflSym,
+            StyleId::bracketedAccidentalPadding,
+            StyleId::parenthesisTimeSigUseSmuflSym,
+            StyleId::parenthesisTimeSigSmuflPadding,
+            StyleId::harmonyParenUseSmuflSym,
+            StyleId::harmonyParenSmuflPadding,
+
+            StyleId::smallParens,
         });
     return ids;
 }
@@ -148,6 +157,41 @@ StyleItem* ParenthesesPageModel::bracketLineWidth() const
 StyleItem* ParenthesesPageModel::bracketHookLen() const
 {
     return styleItem(StyleId::parenthesisBracketHookLen);
+}
+
+StyleItem* ParenthesesPageModel::accidentalUseSmufl() const
+{
+    return styleItem(StyleId::parenthesisAccidentalUseSmuflSym);
+}
+
+StyleItem* ParenthesesPageModel::accidentalSmuflPadding() const
+{
+    return styleItem(StyleId::bracketedAccidentalPadding);
+}
+
+StyleItem* ParenthesesPageModel::timeSigUseSmufl() const
+{
+    return styleItem(StyleId::parenthesisTimeSigUseSmuflSym);
+}
+
+StyleItem* ParenthesesPageModel::timeSigSmuflPadding() const
+{
+    return styleItem(StyleId::parenthesisTimeSigSmuflPadding);
+}
+
+StyleItem* ParenthesesPageModel::chordSymbolUseSmufl() const
+{
+    return styleItem(StyleId::harmonyParenUseSmuflSym);
+}
+
+StyleItem* ParenthesesPageModel::chordSymbolSmuflPadding() const
+{
+    return styleItem(StyleId::harmonyParenSmuflPadding);
+}
+
+StyleItem* ParenthesesPageModel::smallParens() const
+{
+    return styleItem(StyleId::smallParens);
 }
 
 void ParenthesesPageModel::setAllCategoryStyles(int style)
