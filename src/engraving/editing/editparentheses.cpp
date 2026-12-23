@@ -198,22 +198,67 @@ std::map<std::pair<Chord*, bool>, std::vector<EngravingItem*> > getChordArticula
     return result;
 }
 
-bool itemHasParenthesisPair(const EngravingItem* el)
+bool parenPairMatchesStyle(const Parenthesis* left, const Parenthesis* right, std::optional<ParenthesisStyle> targetStyle)
+{
+    if (!left || !right) {
+        return false;
+    }
+    if (!targetStyle.has_value()) {
+        return true;
+    }
+    return left->parenthesisStyle() == *targetStyle && right->parenthesisStyle() == *targetStyle;
+}
+
+bool itemHasParenthesisPair(const EngravingItem* el, std::optional<ParenthesisStyle> targetStyle = std::nullopt)
 {
     if (!el) {
         return false;
     }
+    if (const ParenthesisGroup* group = el->elementParenthesisGroup()) {
+        return parenPairMatchesStyle(group->leftParen(), group->rightParen(), targetStyle);
+    }
     if (el->isNote()) {
         const NoteParenthesisInfo* info = toNote(el)->parenthesisInfo();
-        return info && info->leftParen() && info->rightParen();
+        return info && parenPairMatchesStyle(info->leftParen(), info->rightParen(), targetStyle);
     }
     if (el->isAccidental()) {
-        return toAccidental(el)->bracket() == AccidentalBracket::PARENTHESIS;
+        const AccidentalBracket bracket = toAccidental(el)->bracket();
+        if (!targetStyle.has_value()) {
+            return bracket == AccidentalBracket::PARENTHESIS || bracket == AccidentalBracket::BRACKET;
+        }
+        const AccidentalBracket expected = *targetStyle == ParenthesisStyle::BRACKET
+                                           ? AccidentalBracket::BRACKET
+                                           : AccidentalBracket::PARENTHESIS;
+        return bracket == expected;
     }
     if (el->isTimeSig()) {
+        if (targetStyle.has_value() && *targetStyle != ParenthesisStyle::PARENTHESIS) {
+            return false;
+        }
         return toTimeSig(el)->largeParentheses();
     }
-    return el->parenthesesMode() == ParenthesesMode::BOTH;
+    return parenPairMatchesStyle(el->leftParen(), el->rightParen(), targetStyle);
+}
+
+void applyStyleToParenthesis(Parenthesis* paren, ParenthesisStyle targetStyle)
+{
+    if (!paren) {
+        return;
+    }
+
+    const PropertyValue defVal = paren->propertyDefault(Pid::PARENTHESIS_STYLE);
+    const ParenthesisStyle defaultStyle = defVal.isValid()
+                                          ? defVal.value<ParenthesisStyle>()
+                                          : ParenthesisStyle::PARENTHESIS;
+    if (targetStyle == defaultStyle) {
+        if (paren->propertyFlags(Pid::PARENTHESIS_STYLE) != PropertyFlags::STYLED
+            || paren->parenthesisStyle() != defaultStyle) {
+            paren->undoResetProperty(Pid::PARENTHESIS_STYLE);
+        }
+    } else if (paren->parenthesisStyle() != targetStyle
+               || paren->propertyFlags(Pid::PARENTHESIS_STYLE) != PropertyFlags::UNSTYLED) {
+        paren->undoChangeProperty(Pid::PARENTHESIS_STYLE, targetStyle, PropertyFlags::UNSTYLED);
+    }
 }
 }
 
@@ -228,6 +273,8 @@ EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(con
     state.autoplace = paren->autoplace();
     state.offset = paren->offset();
     state.color = paren->color();
+    state.style = paren->parenthesisStyle();
+    state.styleFlags = paren->propertyFlags(Pid::PARENTHESIS_STYLE);
     return state;
 }
 
@@ -245,6 +292,12 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren) co
             if (color.isValid()) {
                 linkedParen->setColor(color);
             }
+            linkedParen->setPropertyFlags(Pid::PARENTHESIS_STYLE, styleFlags);
+            if (styleFlags == PropertyFlags::STYLED) {
+                linkedParen->styleChanged();
+            } else {
+                linkedParen->setParenthesisStyle(style);
+            }
         }
         return;
     }
@@ -254,6 +307,11 @@ void EditParentheses::ParenthesisState::applyPropertiesTo(Parenthesis* paren) co
     paren->undoChangeProperty(Pid::OFFSET, offset);
     if (color.isValid()) {
         paren->undoChangeProperty(Pid::COLOR, color);
+    }
+    if (styleFlags == PropertyFlags::STYLED) {
+        paren->undoResetProperty(Pid::PARENTHESIS_STYLE);
+    } else {
+        paren->undoChangeProperty(Pid::PARENTHESIS_STYLE, style, styleFlags);
     }
 }
 
@@ -286,7 +344,7 @@ EditParentheses::ParenthesisPairState EditParentheses::ParenthesisPairState::cap
 }
 
 void EditParentheses::applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group,
-                                                       const ParenthesisPairState& state)
+                                                       const ParenthesisPairState& state, bool syncLinked)
 {
     if (!owner || !group) {
         return;
@@ -296,7 +354,7 @@ void EditParentheses::applyPairStateToParenthesisGroup(EngravingItem* owner, con
         if (state.left.exists) {
             state.left.applyPropertiesTo(leftParen);
         } else {
-            removeSingleGroupParenthesis(owner, leftParen);
+            removeSingleGroupParenthesis(owner, leftParen, syncLinked);
         }
     }
 
@@ -304,7 +362,7 @@ void EditParentheses::applyPairStateToParenthesisGroup(EngravingItem* owner, con
         if (state.right.exists) {
             state.right.applyPropertiesTo(rightParen);
         } else {
-            removeSingleGroupParenthesis(owner, rightParen);
+            removeSingleGroupParenthesis(owner, rightParen, syncLinked);
         }
     }
 }
@@ -332,7 +390,7 @@ void EditParentheses::applyPairStateToNoteParenInfo(Chord* chord, const NotePare
     }
 }
 
-void EditParentheses::toggleParentheses(Transaction& tx, Score* score)
+void EditParentheses::toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style)
 {
     const std::vector<Note*> notes = score->selection().uniqueNotes(muse::nidx, false);
     std::vector<EngravingItem*> items;
@@ -340,7 +398,13 @@ void EditParentheses::toggleParentheses(Transaction& tx, Score* score)
     items.insert(items.end(), notes.begin(), notes.end());
 
     for (EngravingItem* el : score->selection().elements()) {
-        if (!el || el->isNote() || el->isParenthesis()) {
+        if (!el || el->isNote()) {
+            continue;
+        }
+        if (el->isParenthesis()) {
+            if (style.has_value()) {
+                applyStyleToParenthesis(toParenthesis(el), *style);
+            }
             continue;
         }
         items.push_back(el);
@@ -352,26 +416,33 @@ void EditParentheses::toggleParentheses(Transaction& tx, Score* score)
 
     bool add = false;
     for (const EngravingItem* el : items) {
-        if (el && !itemHasParenthesisPair(el)) {
+        if (el && !itemHasParenthesisPair(el, style)) {
             add = true;
             break;
         }
     }
 
     if (add) {
-        addParenthesesToItems(tx, items);
+        addParenthesesToItems(tx, items, style);
     } else {
         removeParenthesesFromItems(tx, items);
     }
 }
 
-void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items)
+void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
+                                            std::optional<ParenthesisStyle> style)
 {
     std::vector<Note*> notes;
     std::vector<Articulation*> articulations;
 
     for (EngravingItem* el : items) {
-        if (!el || el->isParenthesis()) {
+        if (!el) {
+            continue;
+        }
+        if (el->isParenthesis()) {
+            if (style.has_value()) {
+                applyStyleToParenthesis(toParenthesis(el), *style);
+            }
             continue;
         }
         if (el->isNote()) {
@@ -379,19 +450,24 @@ void EditParentheses::addParenthesesToItems(Transaction& tx, const std::vector<E
         } else if (el->isArticulationFamily()) {
             articulations.push_back(toArticulation(el));
         } else if (el->isAccidental()) {
-            toAccidental(el)->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, static_cast<int>(AccidentalBracket::PARENTHESIS));
+            const AccidentalBracket target = (style.has_value() && *style == ParenthesisStyle::BRACKET)
+                                             ? AccidentalBracket::BRACKET
+                                             : AccidentalBracket::PARENTHESIS;
+            toAccidental(el)->undoChangeProperty(Pid::ACCIDENTAL_BRACKET, static_cast<int>(target));
         } else if (el->isTimeSig()) {
-            toTimeSig(el)->setLargeParentheses(true);
+            if (!style.has_value() || *style == ParenthesisStyle::PARENTHESIS) {
+                toTimeSig(el)->setLargeParentheses(true);
+            }
         } else {
-            addParenthesesToItem(el);
+            addParenthesesToItem(el, style);
         }
     }
 
     if (!notes.empty()) {
-        addParenthesesToNotes(tx, notes);
+        addParenthesesToNotes(tx, notes, style);
     }
     if (!articulations.empty()) {
-        addParenthesesToArticulations(tx, articulations);
+        addParenthesesToArticulations(tx, articulations, style);
     }
 }
 
@@ -430,7 +506,7 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
     }
 }
 
-void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note*>& notes)
+void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note*>& notes, std::optional<ParenthesisStyle> style)
 {
     std::map<Chord*, std::set<Note*, NoteComparator> > notesByChord = getNotesByChord(notes);
 
@@ -441,9 +517,13 @@ void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note
         const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
         if (existing && existing->notes() == noteVec && anyExisting && !anyExisting->generated()) {
             if (existing->leftParen() && existing->rightParen()) {
+                if (style.has_value()) {
+                    applyStyleToParenthesis(existing->leftParen(), *style);
+                    applyStyleToParenthesis(existing->rightParen(), *style);
+                }
                 continue;
             }
-            const ParenthesisState existingState = ParenthesisState::capture(existing->anyParen());
+            const ParenthesisState existingState = ParenthesisState::capture(anyExisting);
             for (Note* note : noteVec) {
                 note->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
                 note->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
@@ -453,6 +533,10 @@ void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note
             if (const NoteParenthesisInfo* created = noteVec.front()->parenthesisInfo()) {
                 existingState.applyPropertiesTo(created->leftParen());
                 existingState.applyPropertiesTo(created->rightParen());
+                if (style.has_value()) {
+                    applyStyleToParenthesis(created->leftParen(), *style);
+                    applyStyleToParenthesis(created->rightParen(), *style);
+                }
             }
             continue;
         }
@@ -464,13 +548,20 @@ void EditParentheses::addParenthesesToNotes(Transaction&, const std::vector<Note
         }
 
         EditChord::removeChordParentheses(chord, noteVec);
-        EditChord::addChordParentheses(chord, std::move(noteVec));
+        EditChord::addChordParentheses(chord, noteVec);
+
+        if (style.has_value()) {
+            if (const NoteParenthesisInfo* created = noteVec.front()->parenthesisInfo()) {
+                applyStyleToParenthesis(created->leftParen(), *style);
+                applyStyleToParenthesis(created->rightParen(), *style);
+            }
+        }
     }
 }
 
-void EditParentheses::addParenthesesToNotes(Transaction& tx, Score* score)
+void EditParentheses::addParenthesesToNotes(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style)
 {
-    addParenthesesToNotes(tx, score->selection().uniqueNotes(muse::nidx, false));
+    addParenthesesToNotes(tx, score->selection().uniqueNotes(muse::nidx, false), style);
 }
 
 void EditParentheses::removeParenthesesFromNotes(Transaction&, const std::vector<Note*>& notes)
@@ -496,7 +587,7 @@ void EditParentheses::removeParenthesesFromNotes(Transaction& tx, Score* score)
     removeParenthesesFromNotes(tx, score->selection().uniqueNotes(muse::nidx, false));
 }
 
-void EditParentheses::toggleParenthesesOnNotes(Transaction& tx, Score* score)
+void EditParentheses::toggleParenthesesOnNotes(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style)
 {
     std::vector<Note*> notes = score->selection().uniqueNotes(muse::nidx, false);
     if (notes.empty()) {
@@ -505,20 +596,21 @@ void EditParentheses::toggleParenthesesOnNotes(Transaction& tx, Score* score)
 
     bool add = false;
     for (const Note* note : notes) {
-        if (note && !itemHasParenthesisPair(note)) {
+        if (note && !itemHasParenthesisPair(note, style)) {
             add = true;
             break;
         }
     }
 
     if (add) {
-        addParenthesesToNotes(tx, notes);
+        addParenthesesToNotes(tx, notes, style);
     } else {
         removeParenthesesFromNotes(tx, notes);
     }
 }
 
-void EditParentheses::addParenthesesToArticulations(Transaction&, const std::vector<Articulation*>& articulations)
+void EditParentheses::addParenthesesToArticulations(Transaction&, const std::vector<Articulation*>& articulations,
+                                                    std::optional<ParenthesisStyle> style)
 {
     auto chordGroups = getChordArticulationGroups(articulations, /*expandBetweenSelected*/ true);
     for (auto& [key, groupItems] : chordGroups) {
@@ -527,14 +619,22 @@ void EditParentheses::addParenthesesToArticulations(Transaction&, const std::vec
         const Parenthesis* anyExisting = existing ? existing->anyParen() : nullptr;
         if (existing && existing->elements() == groupItems && anyExisting && !anyExisting->generated()) {
             if (existing->parenthesesMode() == ParenthesesMode::BOTH) {
+                if (style.has_value()) {
+                    applyStyleToParenthesis(existing->leftParen(), *style);
+                    applyStyleToParenthesis(existing->rightParen(), *style);
+                }
                 continue;
             }
-            const ParenthesisState existingState = ParenthesisState::capture(existing->anyParen());
+            const ParenthesisState existingState = ParenthesisState::capture(anyExisting);
             removeElementsFromParenthesisGroup(chord, groupItems);
             addParenthesisGroup(chord, groupItems);
             if (const ParenthesisGroup* created = chord->findParenthesisGroupForItem(groupItems.front())) {
                 existingState.applyPropertiesTo(created->leftParen());
                 existingState.applyPropertiesTo(created->rightParen());
+                if (style.has_value()) {
+                    applyStyleToParenthesis(created->leftParen(), *style);
+                    applyStyleToParenthesis(created->rightParen(), *style);
+                }
             }
             continue;
         }
@@ -544,14 +644,20 @@ void EditParentheses::addParenthesesToArticulations(Transaction&, const std::vec
             }
         }
         removeElementsFromParenthesisGroup(chord, groupItems);
-        addParenthesisGroup(chord, std::move(groupItems));
+        addParenthesisGroup(chord, groupItems);
+        if (style.has_value()) {
+            if (const ParenthesisGroup* created = chord->findParenthesisGroupForItem(groupItems.front())) {
+                applyStyleToParenthesis(created->leftParen(), *style);
+                applyStyleToParenthesis(created->rightParen(), *style);
+            }
+        }
     }
 
     for (Articulation* artic : articulations) {
         if (!artic || (artic->ownershipParent() && artic->ownershipParent()->isChord())) {
             continue;
         }
-        addParenthesesToItem(artic);
+        addParenthesesToItem(artic, style);
     }
 }
 
@@ -576,7 +682,8 @@ void EditParentheses::removeParenthesesFromArticulations(Transaction&, const std
     }
 }
 
-void EditParentheses::toggleParenthesesOnArticulations(Transaction& tx, const std::vector<Articulation*>& articulations)
+void EditParentheses::toggleParenthesesOnArticulations(Transaction& tx, const std::vector<Articulation*>& articulations,
+                                                       std::optional<ParenthesisStyle> style)
 {
     if (articulations.empty()) {
         return;
@@ -584,14 +691,14 @@ void EditParentheses::toggleParenthesesOnArticulations(Transaction& tx, const st
 
     bool add = false;
     for (const Articulation* artic : articulations) {
-        if (artic && !itemHasParenthesisPair(artic)) {
+        if (artic && !itemHasParenthesisPair(artic, style)) {
             add = true;
             break;
         }
     }
 
     if (add) {
-        addParenthesesToArticulations(tx, articulations);
+        addParenthesesToArticulations(tx, articulations, style);
     } else {
         removeParenthesesFromArticulations(tx, articulations);
     }
@@ -649,6 +756,7 @@ void EditParentheses::removeElementsFromParenthesisGroup(EngravingItem* owner, s
 
             // Split group when removing a middle element
             if (pos != curElements.end() && std::next(pos) != curElements.end() && pos != curElements.begin()) {
+                const ParenthesisPairState splitState = ParenthesisPairState::capture(curGroup);
                 std::vector<EngravingItem*> splitElements(pos + 1, curElements.end());
 
                 for (EngravingItem* itemToRemove : splitElements) {
@@ -660,13 +768,8 @@ void EditParentheses::removeElementsFromParenthesisGroup(EngravingItem* owner, s
                 }
 
                 undoAddParenthesisGroup(owner, splitElements, removeFromLinked, generated);
-                if (!leftParen || !rightParen) {
-                    const ParenthesisGroup* splitGroup = owner->findParenthesisGroupForItem(splitElements.front());
-                    Parenthesis* sideToRemove = splitGroup ? (!leftParen ? splitGroup->leftParen() : splitGroup->rightParen()) : nullptr;
-                    if (sideToRemove) {
-                        removeSingleGroupParenthesis(owner, sideToRemove, removeFromLinked);
-                    }
-                }
+                applyPairStateToParenthesisGroup(owner, owner->findParenthesisGroupForItem(splitElements.front()), splitState,
+                                                 removeFromLinked);
             }
 
             if (curGroup->size() == 1) {
@@ -746,17 +849,21 @@ void EditParentheses::removeSingleGroupParenthesis(EngravingItem* owner, Parenth
     }
 }
 
-void EditParentheses::addParenthesesToItem(EngravingItem* el)
+void EditParentheses::addParenthesesToItem(EngravingItem* el, std::optional<ParenthesisStyle> style)
 {
     if (!el) {
         return;
     }
 
-    const Parenthesis* leftParen = el->leftParen();
-    const Parenthesis* rightParen = el->rightParen();
+    Parenthesis* leftParen = el->leftParen();
+    Parenthesis* rightParen = el->rightParen();
     const bool hasUserLeft = leftParen && !leftParen->generated();
     const bool hasUserRight = rightParen && !rightParen->generated();
     if (hasUserLeft && hasUserRight) {
+        if (style.has_value()) {
+            applyStyleToParenthesis(leftParen, *style);
+            applyStyleToParenthesis(rightParen, *style);
+        }
         return;
     }
 
@@ -769,6 +876,11 @@ void EditParentheses::addParenthesesToItem(EngravingItem* el)
     if (existingState.exists) {
         Parenthesis* createdParen = (missingSide == DirectionH::LEFT) ? el->leftParen() : el->rightParen();
         existingState.applyPropertiesTo(createdParen);
+    }
+
+    if (style.has_value()) {
+        applyStyleToParenthesis(el->leftParen(), *style);
+        applyStyleToParenthesis(el->rightParen(), *style);
     }
 }
 

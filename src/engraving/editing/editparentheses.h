@@ -22,9 +22,11 @@
 
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "transaction/undoablecommand.h"
+#include "../dom/property.h"
 #include "../types/types.h"
 
 namespace mu::engraving {
@@ -47,6 +49,8 @@ public:
         bool autoplace = true;
         PointF offset;
         Color color;
+        ParenthesisStyle style = ParenthesisStyle::PARENTHESIS;
+        PropertyFlags styleFlags = PropertyFlags::STYLED;
 
         static ParenthesisState capture(const Parenthesis* paren);
         void applyPropertiesTo(Parenthesis* paren) const;
@@ -61,23 +65,28 @@ public:
         static ParenthesisPairState capture(const NoteParenthesisInfo* info);
     };
 
-    static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state);
+    static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state,
+                                                 bool syncLinked = true);
     static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
 
-    static void toggleParentheses(Transaction& tx, Score* score);
+    static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
-    static void addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items);
+    static void addParenthesesToItems(Transaction& tx, const std::vector<EngravingItem*>& items,
+                                      std::optional<ParenthesisStyle> style = std::nullopt);
     static void removeParenthesesFromItems(Transaction& tx, const std::vector<EngravingItem*>& items);
 
-    static void addParenthesesToNotes(Transaction& tx, const std::vector<Note*>& notes);
-    static void addParenthesesToNotes(Transaction& tx, Score* score);
+    static void addParenthesesToNotes(Transaction& tx, const std::vector<Note*>& notes,
+                                      std::optional<ParenthesisStyle> style = std::nullopt);
+    static void addParenthesesToNotes(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
     static void removeParenthesesFromNotes(Transaction& tx, const std::vector<Note*>& notes);
     static void removeParenthesesFromNotes(Transaction& tx, Score* score);
-    static void toggleParenthesesOnNotes(Transaction& tx, Score* score);
+    static void toggleParenthesesOnNotes(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
-    static void addParenthesesToArticulations(Transaction& tx, const std::vector<Articulation*>& articulations);
+    static void addParenthesesToArticulations(Transaction& tx, const std::vector<Articulation*>& articulations,
+                                              std::optional<ParenthesisStyle> style = std::nullopt);
     static void removeParenthesesFromArticulations(Transaction& tx, const std::vector<Articulation*>& articulations);
-    static void toggleParenthesesOnArticulations(Transaction& tx, const std::vector<Articulation*>& articulations);
+    static void toggleParenthesesOnArticulations(Transaction& tx, const std::vector<Articulation*>& articulations,
+                                                 std::optional<ParenthesisStyle> style = std::nullopt);
 
     static void addParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked = true,
                                     bool generated = false);
@@ -86,7 +95,7 @@ public:
     static void removeSingleGroupParenthesis(EngravingItem* owner, Parenthesis* paren, bool removeFromLinked = true);
 
 private:
-    static void addParenthesesToItem(EngravingItem* el);
+    static void addParenthesesToItem(EngravingItem* el, std::optional<ParenthesisStyle> style = std::nullopt);
 
     static void undoAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked, bool generated);
     static void undoRemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* parenKey,

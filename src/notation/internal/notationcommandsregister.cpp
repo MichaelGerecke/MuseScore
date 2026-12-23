@@ -654,8 +654,8 @@ static const std::vector<CommandInfo> s_commandInfos = {
     // add brackets commands
     CommandInfo{
         ADD_BRACKETS_COMMAND,
-        TranslatableString("action", "Add brackets to accidental"),
-        TranslatableString("action", "Add brackets to accidental"),
+        TranslatableString("action", "Add brackets to element"),
+        TranslatableString("action", "Add brackets to element"),
         InputSchema(),
         Decoration(IconCode::Code::BRACKET_PARENTHESES_SQUARE)
     },

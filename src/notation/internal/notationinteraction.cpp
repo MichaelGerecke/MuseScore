@@ -2427,11 +2427,26 @@ void NotationInteraction::applyPaletteElementToList(EngravingItem* element, mu::
             EditPageLocks::togglePageLock(tx, score, score->selection().pagesContainingSelection());
             return;
         }
-        case ActionIconType::PARENTHESES: {
+        case ActionIconType::PARENTHESES:
+        case ActionIconType::BRACKETS: {
+            const ParenthesisStyle style = icon->actionType() == ActionIconType::BRACKETS
+                                           ? ParenthesisStyle::BRACKET
+                                           : ParenthesisStyle::PARENTHESIS;
             if (!sel.noteList().empty()) {
-                EditParentheses::addParenthesesToNotes(tx, score);
+                EditParentheses::addParenthesesToNotes(tx, score, style);
                 return;
             }
+            std::vector<EngravingItem*> targets;
+            for (EngravingItem* el : sel.elements()) {
+                if (el && (el->isArticulationFamily() || el->isParenthesis())) {
+                    targets.push_back(el);
+                }
+            }
+            if (!targets.empty()) {
+                EditParentheses::addParenthesesToItems(tx, targets, style);
+                return;
+            }
+            break;
         }
         default:
             break;
@@ -2680,7 +2695,11 @@ void NotationInteraction::applyPaletteElementToRange(EngravingItem* element, mu:
             return;
         }
         case ActionIconType::PARENTHESES: {
-            EditParentheses::addParenthesesToNotes(tx, score);
+            EditParentheses::addParenthesesToNotes(tx, score, ParenthesisStyle::PARENTHESIS);
+            return;
+        }
+        case ActionIconType::BRACKETS: {
+            EditParentheses::addParenthesesToNotes(tx, score, ParenthesisStyle::BRACKET);
             return;
         }
         case ActionIconType::STAVE_SHARING_CHANGE: {
@@ -5571,7 +5590,7 @@ void NotationInteraction::addBracketsToSelection(BracketsType type)
     switch (type) {
     case BracketsType::Brackets:
         transaction(TranslatableString("undoableAction", "Add brackets"), [&](auto& tx) {
-            EditAccidentalBrackets::addBracket(tx, score());
+            EditParentheses::toggleParentheses(tx, score(), ParenthesisStyle::BRACKET);
         });
         break;
     case BracketsType::Braces:
@@ -5581,7 +5600,7 @@ void NotationInteraction::addBracketsToSelection(BracketsType type)
         break;
     case BracketsType::Parentheses:
         transaction(TranslatableString("undoableAction", "Add parentheses"), [&](auto& tx) {
-            EditParentheses::toggleParentheses(tx, score());
+            EditParentheses::toggleParentheses(tx, score(), ParenthesisStyle::PARENTHESIS);
         });
         break;
     }

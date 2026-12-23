@@ -1823,6 +1823,7 @@ bool Note::acceptDrop(EditData& data) const
         case ActionIconType::GRACE16_AFTER:
         case ActionIconType::GRACE32_AFTER:
         case ActionIconType::PARENTHESES:
+        case ActionIconType::BRACKETS:
         case ActionIconType::STANDARD_BEND:
         case ActionIconType::PRE_BEND:
         case ActionIconType::GRACE_NOTE_BEND:
@@ -1977,7 +1978,11 @@ EngravingItem* Note::drop(Transaction& tx, EditData& data)
         }
 
         case ActionIconType::PARENTHESES: {
-            EditParentheses::addParenthesesToNotes(tx, { this });
+            EditParentheses::addParenthesesToNotes(tx, { this }, ParenthesisStyle::PARENTHESIS);
+            break;
+        }
+        case ActionIconType::BRACKETS: {
+            EditParentheses::addParenthesesToNotes(tx, { this }, ParenthesisStyle::BRACKET);
             break;
         }
         case ActionIconType::STANDARD_BEND:

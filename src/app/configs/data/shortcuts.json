@@ -186,6 +186,7 @@
         {"command": "command://notation/toggle-system-lock",  "sequences": ["Alt+L"]},
         {"command": "command://notation/make-into-system",  "sequences": ["Alt+S"]},
         {"command": "command://notation/add-parentheses",  "sequences": ["("]},
+        {"command": "command://notation/add-brackets",  "sequences": ["["]},
         {"command": "command://notation/toggle-mmrest",  "sequences": ["Ctrl+Shift+M"], "autorepeat": false},
         {"command": "command://notation/toggle-note-input/toggle-insert-mode",  "sequences": ["Ctrl+I"]},
         {"command": "command://notation/view/context-menu-of-selection",  "sequences": ["Shift+F10","Ctrl+Shift+F10"]},
