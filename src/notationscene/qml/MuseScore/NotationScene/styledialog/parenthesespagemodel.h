@@ -21,8 +21,9 @@
  */
 #pragma once
 
-#include "abstractstyledialogmodel.h"
+#include <qqmlintegration.h>
 
+#include "abstractstyledialogmodel.h"
 #include "engraving/types/types.h"
 
 namespace mu::notation {
@@ -30,7 +31,15 @@ class ParenthesesPageModel : public AbstractStyleDialogModel
 {
     Q_OBJECT
 
+    Q_PROPERTY(mu::notation::StyleItem * styleNotesAndRests READ styleNotesAndRests CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleAccidentals READ styleAccidentals CONSTANT)
     Q_PROPERTY(mu::notation::StyleItem * styleArticulations READ styleArticulations CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleDynamics READ styleDynamics CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleTempoAndExpression READ styleTempoAndExpression CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleLinesAndSlurs READ styleLinesAndSlurs CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleClefsSignaturesAndBarlines READ styleClefsSignaturesAndBarlines CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleChordSymbolsAndFretboards READ styleChordSymbolsAndFretboards CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * styleOther READ styleOther CONSTANT)
 
     Q_PROPERTY(mu::notation::StyleItem * internalPadding READ internalPadding CONSTANT)
     Q_PROPERTY(mu::notation::StyleItem * externalPadding READ externalPadding CONSTANT)
@@ -46,15 +55,23 @@ class ParenthesesPageModel : public AbstractStyleDialogModel
     QML_ELEMENT
 
 public:
-    enum class Style {
-        STYLE_PARENTHESIS = int(engraving::ParenthesisStyle::PARENTHESIS),
-        STYLE_BRACKET = int(engraving::ParenthesisStyle::BRACKET),
+    enum Style {
+        STYLE_PARENTHESIS = static_cast<int>(engraving::ParenthesisStyle::PARENTHESIS),
+        STYLE_BRACKET = static_cast<int>(engraving::ParenthesisStyle::BRACKET),
     };
     Q_ENUM(Style)
 
     explicit ParenthesesPageModel(QObject* parent = nullptr);
 
+    StyleItem* styleNotesAndRests() const;
+    StyleItem* styleAccidentals() const;
     StyleItem* styleArticulations() const;
+    StyleItem* styleDynamics() const;
+    StyleItem* styleTempoAndExpression() const;
+    StyleItem* styleLinesAndSlurs() const;
+    StyleItem* styleClefsSignaturesAndBarlines() const;
+    StyleItem* styleChordSymbolsAndFretboards() const;
+    StyleItem* styleOther() const;
 
     StyleItem* internalPadding() const;
     StyleItem* externalPadding() const;
@@ -66,5 +83,8 @@ public:
     StyleItem* curvature() const;
     StyleItem* bracketLineWidth() const;
     StyleItem* bracketHookLen() const;
+
+    Q_INVOKABLE void setAllCategoryStyles(int style);
+    Q_INVOKABLE void resetAllCategoryStyles();
 };
 }

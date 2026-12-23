@@ -126,7 +126,84 @@ Parenthesis* findMatchingParenthesis(const Parenthesis* self, const EngravingIte
 
     return nullptr;
 }
+
+Sid parenthesisStyleSidForOwner(const Parenthesis* paren)
+{
+    const EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
+    if (!owner || owner->type() == ElementType::DUMMY) {
+        return Sid::NOSTYLE;
+    }
+
+    const EngravingItem* target = owner;
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(paren); group && !group->empty()) {
+        target = group->elements().front();
+    } else if (owner->isChord()) {
+        for (const NoteParenthesisInfo* info : toChord(owner)->noteParentheses()) {
+            if (info && (paren == info->leftParen() || paren == info->rightParen())) {
+                return Sid::parenthesisStyleNotesAndRests;
+            }
+        }
+    }
+
+    if (!target || target->type() == ElementType::DUMMY) {
+        return Sid::NOSTYLE;
+    }
+
+    if (target->isArticulationFamily()) {
+        return Sid::parenthesisStyleArticulations;
+    }
+
+    switch (target->type()) {
+    case ElementType::NOTE:
+    case ElementType::REST:
+    case ElementType::MMREST:
+    case ElementType::CHORD:
+    case ElementType::STEM:
+    case ElementType::NOTEDOT:
+    case ElementType::TUPLET:
+        return Sid::parenthesisStyleNotesAndRests;
+
+    case ElementType::ACCIDENTAL:
+        return Sid::parenthesisStyleAccidentals;
+
+    case ElementType::FERMATA:
+    case ElementType::BREATH:
+        return Sid::parenthesisStyleArticulations;
+
+    case ElementType::DYNAMIC:
+        return Sid::parenthesisStyleDynamics;
+
+    case ElementType::TEMPO_TEXT:
+    case ElementType::EXPRESSION:
+    case ElementType::GRADUAL_TEMPO_CHANGE:
+    case ElementType::GRADUAL_TEMPO_CHANGE_SEGMENT:
+        return Sid::parenthesisStyleTempoAndExpression;
+
+    case ElementType::ARPEGGIO:
+    case ElementType::CHORD_BRACKET:
+        return Sid::parenthesisStyleLinesAndSlurs;
+
+    case ElementType::CLEF:
+    case ElementType::KEYSIG:
+    case ElementType::TIMESIG:
+    case ElementType::BAR_LINE:
+        return Sid::parenthesisStyleClefsSignaturesAndBarlines;
+
+    case ElementType::HARMONY:
+    case ElementType::FRET_DIAGRAM:
+        return Sid::parenthesisStyleChordSymbolsAndFretboards;
+
+    default:
+        break;
+    }
+
+    if (target->isSpanner() || target->isSpannerSegment()) {
+        return Sid::parenthesisStyleLinesAndSlurs;
+    }
+
+    return Sid::parenthesisStyleOther;
 }
+} // namespace
 
 static const ElementStyle parenthesisElementStyle {
     { Sid::NOSTYLE, Pid::PARENTHESIS_STYLE },
@@ -267,19 +344,7 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
 Sid Parenthesis::getPropertyStyle(Pid pid) const
 {
     if (pid == Pid::PARENTHESIS_STYLE) {
-        const EngravingItem* owner = ownershipParentItem();
-        if (!owner) {
-            return Sid::NOSTYLE;
-        }
-        if (owner->isArticulationFamily()) {
-            return Sid::parenthesisStyleArticulations;
-        }
-        if (const ParenthesisGroup* group = owner->findParenthesisGroup(this); group && !group->empty()) {
-            if (group->elements().front()->isArticulationFamily()) {
-                return Sid::parenthesisStyleArticulations;
-            }
-        }
-        return Sid::NOSTYLE;
+        return parenthesisStyleSidForOwner(this);
     }
 
     return EngravingItem::getPropertyStyle(pid);

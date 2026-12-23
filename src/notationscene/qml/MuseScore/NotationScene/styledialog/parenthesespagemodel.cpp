@@ -23,25 +23,87 @@
 
 using namespace mu::notation;
 
+static const std::vector<StyleId> CATEGORY_STYLE_IDS {
+    StyleId::parenthesisStyleNotesAndRests,
+    StyleId::parenthesisStyleAccidentals,
+    StyleId::parenthesisStyleArticulations,
+    StyleId::parenthesisStyleDynamics,
+    StyleId::parenthesisStyleTempoAndExpression,
+    StyleId::parenthesisStyleLinesAndSlurs,
+    StyleId::parenthesisStyleClefsSignaturesAndBarlines,
+    StyleId::parenthesisStyleChordSymbolsAndFretboards,
+    StyleId::parenthesisStyleOther,
+};
+
 ParenthesesPageModel::ParenthesesPageModel(QObject* parent)
     : AbstractStyleDialogModel(parent, {
+    StyleId::parenthesisStyleNotesAndRests,
+    StyleId::parenthesisStyleAccidentals,
     StyleId::parenthesisStyleArticulations,
+    StyleId::parenthesisStyleDynamics,
+    StyleId::parenthesisStyleTempoAndExpression,
+    StyleId::parenthesisStyleLinesAndSlurs,
+    StyleId::parenthesisStyleClefsSignaturesAndBarlines,
+    StyleId::parenthesisStyleChordSymbolsAndFretboards,
+    StyleId::parenthesisStyleOther,
+
     StyleId::parenthesisInternalPadding,
     StyleId::parenthesisExternalPadding,
     StyleId::parenthesisVerticalExtension,
     StyleId::parenthesisMinHeight,
+
     StyleId::parenthesisMidWidth,
     StyleId::parenthesisEndWidth,
     StyleId::parenthesisCurvature,
     StyleId::parenthesisBracketLineWidth,
-    StyleId::parenthesisBracketHookLen
+    StyleId::parenthesisBracketHookLen,
 })
 {
+}
+
+StyleItem* ParenthesesPageModel::styleNotesAndRests() const
+{
+    return styleItem(StyleId::parenthesisStyleNotesAndRests);
+}
+
+StyleItem* ParenthesesPageModel::styleAccidentals() const
+{
+    return styleItem(StyleId::parenthesisStyleAccidentals);
 }
 
 StyleItem* ParenthesesPageModel::styleArticulations() const
 {
     return styleItem(StyleId::parenthesisStyleArticulations);
+}
+
+StyleItem* ParenthesesPageModel::styleDynamics() const
+{
+    return styleItem(StyleId::parenthesisStyleDynamics);
+}
+
+StyleItem* ParenthesesPageModel::styleTempoAndExpression() const
+{
+    return styleItem(StyleId::parenthesisStyleTempoAndExpression);
+}
+
+StyleItem* ParenthesesPageModel::styleLinesAndSlurs() const
+{
+    return styleItem(StyleId::parenthesisStyleLinesAndSlurs);
+}
+
+StyleItem* ParenthesesPageModel::styleClefsSignaturesAndBarlines() const
+{
+    return styleItem(StyleId::parenthesisStyleClefsSignaturesAndBarlines);
+}
+
+StyleItem* ParenthesesPageModel::styleChordSymbolsAndFretboards() const
+{
+    return styleItem(StyleId::parenthesisStyleChordSymbolsAndFretboards);
+}
+
+StyleItem* ParenthesesPageModel::styleOther() const
+{
+    return styleItem(StyleId::parenthesisStyleOther);
 }
 
 StyleItem* ParenthesesPageModel::internalPadding() const
@@ -87,4 +149,21 @@ StyleItem* ParenthesesPageModel::bracketLineWidth() const
 StyleItem* ParenthesesPageModel::bracketHookLen() const
 {
     return styleItem(StyleId::parenthesisBracketHookLen);
+}
+
+void ParenthesesPageModel::setAllCategoryStyles(int style)
+{
+    for (StyleId id : CATEGORY_STYLE_IDS) {
+        StyleItem* item = styleItem(id);
+        if (item && item->value().toInt() != style) {
+            item->modifyValue(style);
+        }
+    }
+}
+
+void ParenthesesPageModel::resetAllCategoryStyles()
+{
+    if (currentNotationStyle()) {
+        currentNotationStyle()->resetStyleValues(CATEGORY_STYLE_IDS);
+    }
 }

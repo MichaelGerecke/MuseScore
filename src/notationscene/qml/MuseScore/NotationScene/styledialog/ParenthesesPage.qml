@@ -43,6 +43,38 @@ StyledFlickable {
         id: pageModel
     }
 
+    readonly property var categoryItems: [
+        pageModel.styleNotesAndRests,
+        pageModel.styleAccidentals,
+        pageModel.styleArticulations,
+        pageModel.styleDynamics,
+        pageModel.styleTempoAndExpression,
+        pageModel.styleLinesAndSlurs,
+        pageModel.styleClefsSignaturesAndBarlines,
+        pageModel.styleChordSymbolsAndFretboards,
+        pageModel.styleOther
+    ]
+
+    function allCategoriesEqual(targetStyle: int): bool {
+        let result = true
+        for (const item of root.categoryItems) {
+            if (!item || item.value !== targetStyle) {
+                result = false
+            }
+        }
+        return result
+    }
+
+    function anyCategoryNonDefault(): bool {
+        let result = false
+        for (const item of root.categoryItems) {
+            if (item && !item.isDefault) {
+                result = true
+            }
+        }
+        return result
+    }
+
     ColumnLayout {
         id: contentLayout
         width: parent.width
@@ -52,82 +84,180 @@ StyledFlickable {
             Layout.fillWidth: true
             title: qsTrc("notation/editstyle/parentheses", "Style")
 
-            RowLayout {
-                spacing: root.styleColumnSpacing
+            ColumnLayout {
+                width: parent.width
+                spacing: 12
 
-                FlatRadioButton {
-                    id: roundStyleButton
-                    Layout.preferredWidth: root.styleButtonWidth
-                    Layout.preferredHeight: root.styleButtonHeight
-                    autoExclusive: false
+                RowLayout {
+                    spacing: root.styleColumnSpacing
 
-                    navigation.accessible.name: qsTrc("notation/editstyle/parentheses", "Parentheses")
+                    FlatRadioButton {
+                        id: masterRoundButton
+                        Layout.preferredWidth: root.styleButtonWidth
+                        Layout.preferredHeight: root.styleButtonHeight
+                        autoExclusive: false
 
-                    Binding {
-                        target: roundStyleButton
-                        property: "checked"
-                        value: pageModel.styleArticulations.value === ParenthesesPageModel.STYLE_PARENTHESIS
-                    }
+                        navigation.accessible.name: qsTrc("notation/editstyle/parentheses", "Parentheses")
 
-                    onClicked: {
-                        pageModel.styleArticulations.value = ParenthesesPageModel.STYLE_PARENTHESIS
-                    }
-
-                    Column {
-                        anchors.centerIn: parent
-                        spacing: 8
-
-                        StyledIconLabel {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            iconCode: IconCode.BRACKET_PARENTHESES
-                            font.pixelSize: 32
+                        Binding {
+                            target: masterRoundButton
+                            property: "checked"
+                            value: root.allCategoriesEqual(ParenthesesPageModel.STYLE_PARENTHESIS)
                         }
 
-                        StyledTextLabel {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTrc("notation/editstyle/parentheses", "Parentheses")
+                        onClicked: {
+                            pageModel.setAllCategoryStyles(ParenthesesPageModel.STYLE_PARENTHESIS)
+                        }
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            StyledIconLabel {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                iconCode: IconCode.BRACKET_PARENTHESES
+                                font.pixelSize: 32
+                            }
+
+                            StyledTextLabel {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: qsTrc("notation/editstyle/parentheses", "Parentheses")
+                            }
+                        }
+                    }
+
+                    FlatRadioButton {
+                        id: masterBracketButton
+                        Layout.preferredWidth: root.styleButtonWidth
+                        Layout.preferredHeight: root.styleButtonHeight
+                        autoExclusive: false
+
+                        navigation.accessible.name: qsTrc("notation/editstyle/parentheses", "Brackets")
+
+                        Binding {
+                            target: masterBracketButton
+                            property: "checked"
+                            value: root.allCategoriesEqual(ParenthesesPageModel.STYLE_BRACKET)
+                        }
+
+                        onClicked: {
+                            pageModel.setAllCategoryStyles(ParenthesesPageModel.STYLE_BRACKET)
+                        }
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 8
+
+                            StyledIconLabel {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                iconCode: IconCode.BRACKET_PARENTHESES_SQUARE
+                                font.pixelSize: 32
+                            }
+
+                            StyledTextLabel {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: qsTrc("notation/editstyle/parentheses", "Brackets")
+                            }
+                        }
+                    }
+
+                    FlatButton {
+                        Layout.alignment: Qt.AlignVCenter
+                        icon: IconCode.UNDO
+                        transparent: true
+                        toolTipTitle: qsTrc("global", "Reset to default")
+                        enabled: root.anyCategoryNonDefault()
+                        onClicked: {
+                            pageModel.resetAllCategoryStyles()
                         }
                     }
                 }
 
-                FlatRadioButton {
-                    id: bracketStyleButton
-                    Layout.preferredWidth: root.styleButtonWidth
-                    Layout.preferredHeight: root.styleButtonHeight
-                    autoExclusive: false
+                ExpandableBlank {
+                    Layout.fillWidth: true
+                    isExpanded: false
+                    title: qsTrc("notation/editstyle/parentheses", "Advanced settings")
 
-                    navigation.accessible.name: qsTrc("notation/editstyle/parentheses", "Brackets")
-
-                    Binding {
-                        target: bracketStyleButton
-                        property: "checked"
-                        value: pageModel.styleArticulations.value === ParenthesesPageModel.STYLE_BRACKET
-                    }
-
-                    onClicked: {
-                        pageModel.styleArticulations.value = ParenthesesPageModel.STYLE_BRACKET
-                    }
-
-                    Column {
-                        anchors.centerIn: parent
+                    contentItemComponent: ColumnLayout {
                         spacing: 8
 
-                        StyledIconLabel {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            iconCode: IconCode.BRACKET_PARENTHESES_SQUARE
-                            font.pixelSize: 32
-                        }
+                        Repeater {
+                            model: [
+                                { label: qsTrc("notation/editstyle/parentheses", "Notes & rests"), styleItem: pageModel.styleNotesAndRests },
+                                { label: qsTrc("notation/editstyle/parentheses", "Accidentals"), styleItem: pageModel.styleAccidentals },
+                                { label: qsTrc("notation/editstyle/parentheses", "Articulations, ornaments & fermatas"), styleItem: pageModel.styleArticulations },
+                                { label: qsTrc("notation/editstyle/parentheses", "Dynamics"), styleItem: pageModel.styleDynamics },
+                                { label: qsTrc("notation/editstyle/parentheses", "Tempo & expression text"), styleItem: pageModel.styleTempoAndExpression },
+                                { label: qsTrc("notation/editstyle/parentheses", "Lines & slurs"), styleItem: pageModel.styleLinesAndSlurs },
+                                { label: qsTrc("notation/editstyle/parentheses", "Clefs, key & time signatures, barlines"), styleItem: pageModel.styleClefsSignaturesAndBarlines },
+                                { label: qsTrc("notation/editstyle/parentheses", "Chord symbols & fretboard diagrams"), styleItem: pageModel.styleChordSymbolsAndFretboards },
+                                { label: qsTrc("notation/editstyle/parentheses", "Other elements"), styleItem: pageModel.styleOther }
+                            ]
 
-                        StyledTextLabel {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTrc("notation/editstyle/parentheses", "Brackets")
+                            delegate: RowLayout {
+                                id: categoryRow
+                                required property var modelData
+
+                                Layout.fillWidth: true
+                                spacing: root.styleColumnSpacing
+
+                                Item {
+                                    Layout.preferredWidth: root.styleButtonWidth
+                                    Layout.preferredHeight: 24
+
+                                    RoundedRadioButton {
+                                        id: rowRoundRadio
+                                        anchors.centerIn: parent
+                                        autoExclusive: false
+                                        navigation.accessible.name: categoryRow.modelData.label + " - " + qsTrc("notation/editstyle/parentheses", "Parentheses")
+
+                                        Binding {
+                                            target: rowRoundRadio
+                                            property: "checked"
+                                            value: categoryRow.modelData.styleItem.value === ParenthesesPageModel.STYLE_PARENTHESIS
+                                        }
+
+                                        onClicked: {
+                                            categoryRow.modelData.styleItem.value = ParenthesesPageModel.STYLE_PARENTHESIS
+                                        }
+                                    }
+                                }
+
+                                Item {
+                                    Layout.preferredWidth: root.styleButtonWidth
+                                    Layout.preferredHeight: 24
+
+                                    RoundedRadioButton {
+                                        id: rowBracketRadio
+                                        anchors.centerIn: parent
+                                        autoExclusive: false
+                                        navigation.accessible.name: categoryRow.modelData.label + " - " + qsTrc("notation/editstyle/parentheses", "Brackets")
+
+                                        Binding {
+                                            target: rowBracketRadio
+                                            property: "checked"
+                                            value: categoryRow.modelData.styleItem.value === ParenthesesPageModel.STYLE_BRACKET
+                                        }
+
+                                        onClicked: {
+                                            categoryRow.modelData.styleItem.value = ParenthesesPageModel.STYLE_BRACKET
+                                        }
+                                    }
+                                }
+
+                                StyledTextLabel {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignLeft
+                                    wrapMode: Text.WordWrap
+                                    text: categoryRow.modelData.label
+                                }
+
+                                StyleResetButton {
+                                    styleItem: categoryRow.modelData.styleItem
+                                }
+                            }
                         }
                     }
-                }
-
-                StyleResetButton {
-                    Layout.alignment: Qt.AlignVCenter
-                    styleItem: pageModel.styleArticulations
                 }
             }
         }

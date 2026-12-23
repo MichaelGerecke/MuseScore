@@ -1020,14 +1020,35 @@ QList<EngravingItem*> PropertiesPanelAbstractModel::parenthesesTargetElements() 
     return m_elementList;
 }
 
+static bool isParenthesisStyleSid(Sid sid)
+{
+    switch (sid) {
+    case Sid::parenthesisStyleNotesAndRests:
+    case Sid::parenthesisStyleAccidentals:
+    case Sid::parenthesisStyleArticulations:
+    case Sid::parenthesisStyleDynamics:
+    case Sid::parenthesisStyleTempoAndExpression:
+    case Sid::parenthesisStyleLinesAndSlurs:
+    case Sid::parenthesisStyleClefsSignaturesAndBarlines:
+    case Sid::parenthesisStyleChordSymbolsAndFretboards:
+    case Sid::parenthesisStyleOther:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool PropertiesPanelAbstractModel::hasParenthesesChange(const PropertyIdSet& changedPropertyIdSet,
                                                         const StyleIdSet& changedStyleIdSet) const
 {
-    return muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)
-           || muse::contains(changedPropertyIdSet, Pid::HIDE_GENERATED_PARENTHESES)
-           || muse::contains(changedPropertyIdSet, Pid::PARENTHESIS_STYLE)
-           || muse::contains(changedPropertyIdSet, Pid::ACCIDENTAL_BRACKET)
-           || muse::contains(changedStyleIdSet, Sid::parenthesisStyleArticulations);
+    if (muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)
+        || muse::contains(changedPropertyIdSet, Pid::HIDE_GENERATED_PARENTHESES)
+        || muse::contains(changedPropertyIdSet, Pid::PARENTHESIS_STYLE)
+        || muse::contains(changedPropertyIdSet, Pid::ACCIDENTAL_BRACKET)) {
+        return true;
+    }
+
+    return std::any_of(changedStyleIdSet.cbegin(), changedStyleIdSet.cend(), isParenthesisStyleSid);
 }
 
 void PropertiesPanelAbstractModel::onParenthesesValueChanged(PropertyItem* propertyItem, const QVariant& newValue)
