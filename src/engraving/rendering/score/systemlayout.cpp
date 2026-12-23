@@ -2586,6 +2586,9 @@ static bool itemIsPlacedAbove(const EngravingItem* item)
 {
     if (item->isParenthesis()) {
         if (const EngravingItem* owner = item->ownershipParentItem()) {
+            if (const ParenthesisGroup* group = owner->findParenthesisGroup(toParenthesis(item)); group && !group->empty()) {
+                return itemIsPlacedAbove(group->elements().front());
+            }
             return itemIsPlacedAbove(owner);
         }
     }

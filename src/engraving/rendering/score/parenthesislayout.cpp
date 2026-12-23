@@ -24,6 +24,7 @@
 
 #include <algorithm>
 
+#include "dom/articulation.h"
 #include "dom/chord.h"
 #include "dom/harmony.h"
 #include "dom/ledgerline.h"
@@ -42,6 +43,15 @@ using namespace mu::engraving::rendering::score;
 
 static constexpr Spatium MAX_MID_THICKNESS = 0.2_sp;
 
+static PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem* owner)
+{
+    PointF pos;
+    for (const EngravingItem* cur = item; cur && cur != owner; cur = cur->layoutParent()) {
+        pos += cur->pos();
+    }
+    return pos;
+}
+
 void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx)
 {
     if (!parent) {
@@ -52,21 +62,86 @@ void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const Lay
     Parenthesis* leftParen = parent->leftParen();
     Parenthesis* rightParen = parent->rightParen();
 
-    if (!(leftParen || rightParen)) {
+    if (leftParen || rightParen) {
+        if (leftParen) {
+            layoutParenthesis(leftParen, leftParen->mutldata(), ctx);
+        }
+
+        if (rightParen) {
+            layoutParenthesis(rightParen, rightParen->mutldata(), ctx);
+        }
+
+        bool itemAddToSkyline = parent->autoplace() && !parent->ldata()->isSkipDraw();
+        Shape dummyItemShape = getParentShape(parent);
+
+        layoutParentheses(leftParen, rightParen, dummyItemShape, itemAddToSkyline, ctx);
+    }
+
+    if (!parent->isChord() && parent->parenthesisGroups()) {
+        layoutElementParenthesisGroups(parent, ctx);
+    }
+}
+
+void ParenthesisLayout::layoutElementParenthesisGroups(const EngravingItem* owner, const LayoutContext& ctx)
+{
+    if (!owner) {
         return;
     }
+    const ParenthesisGroupList* groups = owner->parenthesisGroups();
+    if (!groups) {
+        return;
+    }
+
+    for (const ParenthesisGroup* group : *groups) {
+        layoutParenthesisGroup(owner, group, ctx);
+    }
+}
+
+void ParenthesisLayout::layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx)
+{
+    if (!owner || !group) {
+        return;
+    }
+
+    Parenthesis* leftParen = group->leftParen();
+    Parenthesis* rightParen = group->rightParen();
+    if (!leftParen && !rightParen) {
+        return;
+    }
+
+    Shape groupShape = getGroupShape(owner, group);
+    if (groupShape.empty()) {
+        if (leftParen) {
+            leftParen->mutldata()->reset();
+            leftParen->mutldata()->setPos(PointF());
+            leftParen->mutldata()->setShape(Shape());
+            leftParen->mutldata()->setIsSkipDraw(true);
+        }
+        if (rightParen) {
+            rightParen->mutldata()->reset();
+            rightParen->mutldata()->setPos(PointF());
+            rightParen->mutldata()->setShape(Shape());
+            rightParen->mutldata()->setIsSkipDraw(true);
+        }
+        return;
+    }
+
     if (leftParen) {
         layoutParenthesis(leftParen, leftParen->mutldata(), ctx);
     }
-
     if (rightParen) {
         layoutParenthesis(rightParen, rightParen->mutldata(), ctx);
     }
 
-    bool itemAddToSkyline = parent->autoplace() && !parent->ldata()->isSkipDraw();
-    Shape dummyItemShape = getParentShape(parent);
+    bool itemAddToSkyline = false;
+    for (const EngravingItem* el : group->elements()) {
+        if (el && el->autoplace() && !el->ldata()->isSkipDraw()) {
+            itemAddToSkyline = true;
+            break;
+        }
+    }
 
-    layoutParentheses(leftParen, rightParen, dummyItemShape, itemAddToSkyline, ctx);
+    layoutParentheses(leftParen, rightParen, groupShape, itemAddToSkyline, ctx);
 }
 
 void ParenthesisLayout::layoutChordParentheses(const Chord* chord, const LayoutContext& ctx)
@@ -90,6 +165,21 @@ void ParenthesisLayout::layoutChordParentheses(const Chord* chord, const LayoutC
         Shape dummyItemShape = getParentShape(chord);
 
         layoutParentheses(leftParen, rightParen, dummyItemShape, itemAddToSkyline, ctx);
+    }
+
+    // Handle non-articulation parenthesis groups (articulation groups are laid out in ChordLayout::layoutArticulations)
+    if (const ParenthesisGroupList* groups = chord->parenthesisGroups()) {
+        for (const ParenthesisGroup* group : *groups) {
+            if (!group || group->empty()) {
+                continue;
+            }
+            const bool hasNonLvArticulation = std::any_of(group->elements().begin(), group->elements().end(), [](const EngravingItem* el) {
+                return el && el->isArticulationFamily() && !toArticulation(el)->isLaissezVib();
+            });
+            if (!hasNonLvArticulation) {
+                layoutParenthesisGroup(chord, group, ctx);
+            }
+        }
     }
 }
 
@@ -167,6 +257,11 @@ void ParenthesisLayout::layoutParenthesis(Parenthesis* item, Parenthesis::Layout
 {
     setLayoutValues(item, ldata, ctx);
 
+    if (ldata->isSkipDraw()) {
+        ldata->setShape(Shape());
+        return;
+    }
+
     if (ldata->symId == SymId::noSym) {
         createPathAndShape(item, ldata);
     } else {
@@ -197,10 +292,15 @@ double ParenthesisLayout::computeExternalParenthesisPadding(const EngravingItem*
         return 0.0;
     }
 
+    const EngravingItem* paddingTarget = parent;
+    if (const ParenthesisGroup* group = parent->findParenthesisGroup(paren); group && !group->empty()) {
+        paddingTarget = group->elements().front();
+    }
+
     ElementType type1 = item1->type();
     ElementType type2 = item2->type();
 
-    const ParenPaddingTable& paddingTable = parent->score()->paddingTables().parenthesisPaddingTableFor(parent);
+    const ParenPaddingTable& paddingTable = parent->score()->paddingTables().parenthesisPaddingTableFor(paddingTarget);
 
     double padding = paddingTable.padding(type1, type2);
 
@@ -223,6 +323,7 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
     bool parenFirst = item1->isParenthesis();
     const Parenthesis* paren = parenFirst ? toParenthesis(item1) : toParenthesis(item2);
     const EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
+    const ParenthesisGroup* group = owner ? owner->findParenthesisGroup(paren) : nullptr;
     const EngravingItem* other = parenFirst ? item2 : item1;
     const double spatium = item1->style().spatium();
     const double scaling = (item1->mag() + item2->mag()) / 2;
@@ -237,7 +338,7 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
         }
         break;
     case ElementType::ARTICULATION:
-        if (owner == other) {
+        if ((group && group->contains(other)) || owner == other) {
             padding = item1->style().styleS(Sid::parenthesisInternalPadding).val() * spatium;
         } else {
             padding = 0.3 * spatium;
@@ -270,13 +371,17 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
         break;
     case ElementType::PARENTHESIS: {
         // Scale minimum pair distance with height so narrow symbols avoid a fixed 1sp gap
-        const bool samePair = owner && (other == owner->leftParen() || other == owner->rightParen());
-        const bool scaleWithHeight = owner && !owner->isChord() && !owner->isClef() && !owner->isKeySig() && !owner->isTimeSig();
+        const bool samePair = (group && (other == group->leftParen() || other == group->rightParen()))
+                              || (owner && !group && (other == owner->leftParen() || other == owner->rightParen()));
+        const bool scaleWithHeight = group != nullptr
+                                     || (owner && !owner->isChord() && !owner->isClef() && !owner->isKeySig() && !owner->isTimeSig());
         if (samePair && scaleWithHeight) {
             const double h = std::max(paren ? paren->ldata()->height.value() : item1->height(),
                                       toParenthesis(other)->ldata()->height.value());
             const double unscaledH = !muse::RealIsNull(scaling) ? h / scaling : h;
             padding = std::clamp(0.5 * unscaledH, 0.35 * spatium, spatium);
+        } else if (group != nullptr && !samePair) {
+            padding = 0.25 * spatium;
         } else {
             padding = spatium;
         }
@@ -381,10 +486,16 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
         return;
     }
 
+    ldata->setIsSkipDraw(false);
     ldata->setPos(PointF());
     ldata->reset();
     ldata->path.reset();
     ldata->symId.reset();
+
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(item)) {
+        setGroupValues(item, ldata, owner, group, ctx);
+        return;
+    }
 
     // Set ldata values based on parent
     switch (owner->type()) {
@@ -536,6 +647,35 @@ void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutD
     ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + PADDING : bbox.left() - PADDING);
 }
 
+void ParenthesisLayout::setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
+                                       const ParenthesisGroup* group, const LayoutContext& ctx)
+{
+    Shape groupShape = getGroupShape(owner, group);
+    if (groupShape.empty()) {
+        ldata->setIsSkipDraw(true);
+        return;
+    }
+
+    double maxMag = owner->mag();
+    double maxIntrinsicMag = computeIntrinsicMag(owner);
+    bool foundActive = false;
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        if (!foundActive) {
+            maxMag = el->mag();
+            maxIntrinsicMag = computeIntrinsicMag(el);
+            foundActive = true;
+        } else {
+            maxMag = std::max(maxMag, el->mag());
+            maxIntrinsicMag = std::max(maxIntrinsicMag, computeIntrinsicMag(el));
+        }
+    }
+
+    applyShapeToLayoutValues(item, ldata, groupShape, maxMag, maxIntrinsicMag, ctx);
+}
+
 void ParenthesisLayout::setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
 {
     EngravingItem* parent = item->layoutParent();
@@ -646,6 +786,40 @@ Shape ParenthesisLayout::getParentShape(const EngravingItem* parent)
     });
 
     return parentShape;
+}
+
+Shape ParenthesisLayout::getGroupShape(const EngravingItem* owner, const ParenthesisGroup* group)
+{
+    if (!owner || !group || group->empty()) {
+        return Shape();
+    }
+
+    bool hasVisibleNonSkipped = false;
+    for (const EngravingItem* el : group->elements()) {
+        if (el && el->visible() && !el->ldata()->isSkipDraw()) {
+            hasVisibleNonSkipped = true;
+            break;
+        }
+    }
+
+    Shape groupShape(Shape::Type::Composite);
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        // Exclude hidden elements when at least one sibling is visible; if all are hidden, still compute shape for invisible selection outline
+        if (hasVisibleNonSkipped && !el->visible()) {
+            continue;
+        }
+        Shape elShape = getParentShape(el);
+        if (elShape.empty() && el->ldata()->bbox().isValid()) {
+            elShape.add(el->ldata()->bbox(), el);
+        }
+        elShape.translate(posRelativeToOwner(el, owner));
+        groupShape.add(elShape);
+    }
+
+    return groupShape;
 }
 
 Shape ParenthesisLayout::getNoteShape(const Note* note, Parenthesis* paren)

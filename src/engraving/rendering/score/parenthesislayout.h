@@ -35,6 +35,8 @@ class ParenthesisLayout
 {
 public:
     static void layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx);
+    static void layoutElementParenthesisGroups(const EngravingItem* owner, const LayoutContext& ctx);
+    static void layoutParenthesisGroup(const EngravingItem* owner, const ParenthesisGroup* group, const LayoutContext& ctx);
     static void layoutChordParentheses(const Chord* chord, const LayoutContext& ctx);
     static void layoutParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
 
@@ -52,17 +54,18 @@ private:
     static void setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner, const ParenthesisGroup* group,
+                               const LayoutContext& ctx);
     static void setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void applyShapeToLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
                                          double intrinsicMag, const LayoutContext& ctx);
 
     static Shape getParentShape(const EngravingItem* parent);
-
+    static Shape getGroupShape(const EngravingItem* owner, const ParenthesisGroup* group);
     static Shape getNoteShape(const Note* note, Parenthesis* paren);
 
     static bool isInternalParenPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
-
     static double computeMidPointThickness(const Parenthesis* item, double height, double intrinsicMag, double exponent = 0.33);
     static double computeIntrinsicMag(const EngravingItem* parent);
 };
