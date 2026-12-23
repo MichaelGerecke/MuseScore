@@ -79,10 +79,7 @@ void ArticulationSettingsModel::onNotationChanged(const mu::engraving::PropertyI
         loadPropertyItem(m_placement);
     }
 
-    if (changedPropertyIdSet.empty()
-        || muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)
-        || muse::contains(changedPropertyIdSet, Pid::PARENTHESIS_STYLE)
-        || muse::contains(changedStyleIdSet, Sid::parenthesisStyleArticulations)) {
+    if (hasParenthesesChange(changedPropertyIdSet, changedStyleIdSet)) {
         loadParenthesesPropertyItem(m_parentheses);
     }
 }

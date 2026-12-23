@@ -43,7 +43,6 @@ public:
     PropertyItem* placement() const;
     PropertyItem* parentheses() const;
     bool isPlacementAvailable() const;
-    bool shouldUpdateOnEmptyPropertyAndStyleIdSets() const override { return true; }
 
 signals:
     void isPlacementAvailableChanged(bool available);

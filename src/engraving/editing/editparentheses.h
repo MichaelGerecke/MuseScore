@@ -82,6 +82,7 @@ public:
     };
 
     static bool canHaveParentheses(const EngravingItem* item);
+    static bool canAcceptParenthesisPrototype(const EngravingItem* item, const Parenthesis* prototype);
 
     static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state,
                                                  bool syncLinked = true);

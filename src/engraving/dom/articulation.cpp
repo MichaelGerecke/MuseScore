@@ -27,8 +27,6 @@
 #include "types/typesconv.h"
 #include "types/translatablestring.h"
 
-#include "editing/editparentheses.h"
-
 #include "beam.h"
 #include "chord.h"
 #include "chordrest.h"
@@ -38,7 +36,6 @@
 #include "stafftype.h"
 #include "system.h"
 #include "note.h"
-#include "parenthesis.h"
 
 #include "log.h"
 
@@ -710,32 +707,6 @@ staff_idx_t Articulation::vStaffIdx() const
         return staffIdx();
     }
     return cr->vStaffIdx();
-}
-
-bool Articulation::acceptDrop(EditData& data) const
-{
-    const EngravingItem* e = data.dropElement;
-    if (e && e->isParenthesis()) {
-        const ElementType targetType = toParenthesis(e)->paletteTargetType();
-        return (targetType == ElementType::INVALID || targetType == ElementType::ARTICULATION)
-               && EditParentheses::canHaveParentheses(this);
-    }
-
-    return EngravingItem::acceptDrop(data);
-}
-
-EngravingItem* Articulation::drop(Transaction& tx, EditData& data)
-{
-    EngravingItem* e = data.dropElement;
-    if (!e || !e->isParenthesis()) {
-        return EngravingItem::drop(tx, data);
-    }
-
-    const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisPrototype({ this }, toParenthesis(e));
-    delete e;
-    data.dropElement = nullptr;
-
-    return applied.empty() ? nullptr : applied.front();
 }
 
 struct ArticulationGroup

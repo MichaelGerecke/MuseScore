@@ -162,6 +162,9 @@ public:
     virtual EngravingItem* clone() const = 0;
     virtual EngravingItem* linkedClone();
 
+    void setScore(Score* s) override;
+    void undoUnlink() override;
+
     void deleteLater();
 
     //! Item-typed variant of ownershipParent(); additionally null when the
@@ -381,7 +384,7 @@ public:
  Reimplemented by elements that accept drops. Used to change cursor shape while
  dragging to indicate drop targets.
 */
-    virtual bool acceptDrop(EditData&) const { return false; }
+    virtual bool acceptDrop(EditData&) const;
 
 /**
  Handle a dropped element at canvas relative \a pos of given element
@@ -392,7 +395,7 @@ public:
 
  Reimplemented by elements that accept drops.
 */
-    virtual EngravingItem* drop(Transaction&, EditData&) { return 0; }
+    virtual EngravingItem* drop(Transaction&, EditData&);
 
     mutable bool itemDiscovered = false;       // helper flag for bsp
 

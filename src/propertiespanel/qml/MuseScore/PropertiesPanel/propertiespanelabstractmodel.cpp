@@ -1020,6 +1020,16 @@ QList<EngravingItem*> PropertiesPanelAbstractModel::parenthesesTargetElements() 
     return m_elementList;
 }
 
+bool PropertiesPanelAbstractModel::hasParenthesesChange(const PropertyIdSet& changedPropertyIdSet,
+                                                        const StyleIdSet& changedStyleIdSet) const
+{
+    return muse::contains(changedPropertyIdSet, Pid::HAS_PARENTHESES)
+           || muse::contains(changedPropertyIdSet, Pid::HIDE_GENERATED_PARENTHESES)
+           || muse::contains(changedPropertyIdSet, Pid::PARENTHESIS_STYLE)
+           || muse::contains(changedPropertyIdSet, Pid::ACCIDENTAL_BRACKET)
+           || muse::contains(changedStyleIdSet, Sid::parenthesisStyleArticulations);
+}
+
 void PropertiesPanelAbstractModel::onParenthesesValueChanged(PropertyItem* propertyItem, const QVariant& newValue)
 {
     const QList<EngravingItem*> targets = parenthesesTargetElements();

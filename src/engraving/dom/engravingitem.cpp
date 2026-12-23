@@ -53,6 +53,7 @@
 
 #include "../editing/addremoveelement.h"
 #include "../editing/editdata.h"
+#include "../editing/editparentheses.h"
 #include "../editing/editproperty.h"
 #include "../editing/elementeditdata.h"
 #include "../editing/navigation.h"
@@ -116,7 +117,7 @@ EngravingItem::EngravingItem(const EngravingItem& e, bool link)
         m_leftParenthesis = e.m_leftParenthesis->clone();
         m_leftParenthesis->setOwnershipParent(this);
         m_leftParenthesis->setTrack(track());
-        if (link) {
+        if (link && !e.m_leftParenthesis->generated()) {
             score()->undo(new Link(m_leftParenthesis, e.m_leftParenthesis));
         }
     }
@@ -124,7 +125,7 @@ EngravingItem::EngravingItem(const EngravingItem& e, bool link)
         m_rightParenthesis = e.m_rightParenthesis->clone();
         m_rightParenthesis->setOwnershipParent(this);
         m_rightParenthesis->setTrack(track());
-        if (link) {
+        if (link && !e.m_rightParenthesis->generated()) {
             score()->undo(new Link(m_rightParenthesis, e.m_rightParenthesis));
         }
     }
@@ -132,6 +133,11 @@ EngravingItem::EngravingItem(const EngravingItem& e, bool link)
 
 EngravingItem::~EngravingItem()
 {
+    delete m_leftParenthesis;
+    m_leftParenthesis = nullptr;
+    delete m_rightParenthesis;
+    m_rightParenthesis = nullptr;
+
     Score::onElementDestruction(this);
 
     delete m_layoutData;
@@ -362,7 +368,43 @@ EngravingItem* EngravingItem::linkedClone()
 {
     EngravingItem* e = clone();
     score()->undo(new Link(e, this));
+    if (m_leftParenthesis && e->m_leftParenthesis && !m_leftParenthesis->generated() && !e->m_leftParenthesis->links()) {
+        score()->undo(new Link(e->m_leftParenthesis, m_leftParenthesis));
+    }
+    if (m_rightParenthesis && e->m_rightParenthesis && !m_rightParenthesis->generated() && !e->m_rightParenthesis->links()) {
+        score()->undo(new Link(e->m_rightParenthesis, m_rightParenthesis));
+    }
     return e;
+}
+
+//---------------------------------------------------------
+//   setScore
+//---------------------------------------------------------
+
+void EngravingItem::setScore(Score* s)
+{
+    EngravingObject::setScore(s);
+    if (m_leftParenthesis) {
+        m_leftParenthesis->setScore(s);
+    }
+    if (m_rightParenthesis) {
+        m_rightParenthesis->setScore(s);
+    }
+}
+
+//---------------------------------------------------------
+//   undoUnlink
+//---------------------------------------------------------
+
+void EngravingItem::undoUnlink()
+{
+    EngravingObject::undoUnlink();
+    if (m_leftParenthesis) {
+        m_leftParenthesis->undoUnlink();
+    }
+    if (m_rightParenthesis) {
+        m_rightParenthesis->undoUnlink();
+    }
 }
 
 //---------------------------------------------------------
@@ -1149,6 +1191,38 @@ void EngravingItem::remove(EngravingItem* e)
     default:
         ASSERT_X(String(u"EngravingItem: cannot remove %1 from %2").arg(String::fromAscii(e->typeName()), String::fromAscii(typeName())));
     }
+}
+
+//---------------------------------------------------------
+//   acceptDrop
+//---------------------------------------------------------
+
+bool EngravingItem::acceptDrop(EditData& data) const
+{
+    const EngravingItem* e = data.dropElement;
+    if (e && e->isParenthesis()) {
+        return EditParentheses::canAcceptParenthesisPrototype(this, toParenthesis(e));
+    }
+
+    return false;
+}
+
+//---------------------------------------------------------
+//   drop
+//---------------------------------------------------------
+
+EngravingItem* EngravingItem::drop(Transaction&, EditData& data)
+{
+    EngravingItem* e = data.dropElement;
+    if (!e || !e->isParenthesis()) {
+        return nullptr;
+    }
+
+    const std::vector<EngravingItem*> applied = EditParentheses::applyParenthesisPrototype({ this }, toParenthesis(e));
+    delete e;
+    data.dropElement = nullptr;
+
+    return applied.empty() ? nullptr : applied.front();
 }
 
 //---------------------------------------------------------

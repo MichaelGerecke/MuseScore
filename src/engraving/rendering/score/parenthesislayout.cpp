@@ -409,6 +409,7 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
     ldata->reset();
     ldata->path.reset();
     ldata->shoulderWidth.reset();
+    ldata->hasShoulderWidth = false;
     ldata->symId.reset();
     ldata->paletteGhostSymId.reset();
     ldata->paletteGhostPos.reset();
@@ -506,7 +507,7 @@ void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis:
         }
     } else {
         const double midPointThickness = effectiveRoundMidPointThickness(item, ldata);
-        const double shoulderX = ldata->shoulderWidth.has_value() ? ldata->shoulderWidth.value() : 0.0;
+        const double shoulderX = ldata->hasShoulderWidth ? ldata->shoulderWidth.value() : 0.0;
         const double strokeWidth = ldata->endPointThickness * spatium;
         const double halfStroke = 0.5 * strokeWidth;
 
@@ -718,7 +719,7 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
 
     // Control width of parentheses. We don't want tall parens to be too wide, nor do we want parens at a small scale to lose their curve too much
     double shoulderX = 0.0;
-    if (ldata->shoulderWidth.has_value()) {
+    if (ldata->hasShoulderWidth) {
         shoulderX = ldata->shoulderWidth.value();
     } else {
         shoulderX = 0.2 * std::pow(height, 0.95) * std::pow(mag, 0.1);
@@ -836,6 +837,7 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
     ldata->reset();
     ldata->path.reset();
     ldata->shoulderWidth.reset();
+    ldata->hasShoulderWidth = false;
     ldata->symId.reset();
     ldata->paletteGhostSymId.reset();
     ldata->paletteGhostPos.reset();
@@ -993,6 +995,7 @@ void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutD
 
     double shoulder = 0.2 * ldata->height * std::pow(ldata->mag(), 0.1) * 1 / std::sqrt(scale);
     ldata->shoulderWidth = std::max(shoulder, 0.25 * spatium * ldata->intrinsicMag());
+    ldata->hasShoulderWidth = true;
 
     const double PADDING = spatium * 0.2;
     ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + PADDING : bbox.left() - PADDING);
@@ -1118,6 +1121,7 @@ void ParenthesisLayout::populateStyleLayoutValues(Parenthesis* item, Parenthesis
     const double baseShoulder = curvature * std::pow(ldata->height, 0.95) * std::pow(mag, 0.1);
     const double minShoulder = (curvature / 0.20) * 0.25 * spatium * intrinsicMag;
     ldata->shoulderWidth = std::max(baseShoulder, minShoulder);
+    ldata->hasShoulderWidth = true;
 }
 
 double ParenthesisLayout::computeMidPointThickness(const Parenthesis* item, double height, double intrinsicMag, double exponent)

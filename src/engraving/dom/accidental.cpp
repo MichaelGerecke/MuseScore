@@ -444,14 +444,14 @@ bool Accidental::acceptDrop(EditData& data) const
                || type == ActionIconType::BRACKETS;
     }
 
-    return false;
+    return EngravingItem::acceptDrop(data);
 }
 
 //---------------------------------------------------------
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* Accidental::drop(Transaction&, EditData& data)
+EngravingItem* Accidental::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     switch (e->type()) {
@@ -471,6 +471,8 @@ EngravingItem* Accidental::drop(Transaction&, EditData& data)
             break;
         }
         break;
+    case ElementType::PARENTHESIS:
+        return EngravingItem::drop(tx, data);
     default:
         break;
     }

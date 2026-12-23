@@ -99,7 +99,7 @@ void TimeSig::setSig(const Fraction& f, TimeSigType st)
 
 bool TimeSig::acceptDrop(EditData& data) const
 {
-    return data.dropElement->isTimeSig();
+    return data.dropElement->isTimeSig() || EngravingItem::acceptDrop(data);
 }
 
 //---------------------------------------------------------
@@ -132,6 +132,9 @@ EngravingItem* TimeSig::drop(Transaction& tx, EditData& data)
         // Apply change to next measure
         EditTimeSig::addTimeSig(tx, score(), measure()->nextMeasure(), staffIdx(), toTimeSig(e), false);
         return nullptr;
+    }
+    if (e->isParenthesis()) {
+        return EngravingItem::drop(tx, data);
     }
     delete e;
     return nullptr;

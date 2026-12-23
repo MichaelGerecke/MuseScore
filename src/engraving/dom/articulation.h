@@ -185,9 +185,6 @@ public:
 
     staff_idx_t vStaffIdx() const override;
 
-    bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(Transaction& tx, EditData&) override;
-
     struct LayoutData : public EngravingItem::LayoutData
     {
         ld_field<bool> up = { "[Articulation] up", true };

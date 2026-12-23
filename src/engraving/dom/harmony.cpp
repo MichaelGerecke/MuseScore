@@ -1447,7 +1447,7 @@ bool Harmony::acceptDrop(EditData& data) const
             return false;
         }
     }
-    return false;
+    return EngravingItem::acceptDrop(data);
 }
 
 //---------------------------------------------------------
@@ -1467,6 +1467,8 @@ EngravingItem* Harmony::drop(Transaction& tx, EditData& data)
         TextBase::drop(tx, data);
         renderer()->layoutText1(this);
         e = 0;          // cannot select
+    } else if (e->isParenthesis()) {
+        return EngravingItem::drop(tx, data);
     } else {
         LOGW("Harmony: cannot drop <%s>\n", e->typeName());
         delete e;

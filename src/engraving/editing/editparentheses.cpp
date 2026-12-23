@@ -512,6 +512,22 @@ ParenthesisTargetOps makeGroupTargetOps(EngravingItem* owner, const std::vector<
     return ops;
 }
 
+void clearGeneratedDirectParens(EngravingItem* el)
+{
+    if (!el) {
+        return;
+    }
+
+    const bool hasGenerated = (el->leftParen() && el->leftParen()->generated())
+                              || (el->rightParen() && el->rightParen()->generated());
+    if (!hasGenerated) {
+        return;
+    }
+
+    el->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
+    el->setParenthesesMode(ParenthesesMode::NONE, /*addToLinked*/ true, /*generated*/ true);
+}
+
 ParenthesisTargetOps makeItemTargetOps(EngravingItem* el)
 {
     ParenthesisTargetOps ops;
@@ -526,17 +542,20 @@ ParenthesisTargetOps makeItemTargetOps(EngravingItem* el)
     };
 
     ops.createPair = [el]() -> ParenPair {
+        clearGeneratedDirectParens(el);
         el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
         return { el->leftParen(), el->rightParen() };
     };
 
     ops.createSingleSide = [el](DirectionH side) -> Parenthesis* {
+        clearGeneratedDirectParens(el);
         const ParenthesesMode mode = (side == DirectionH::LEFT) ? ParenthesesMode::LEFT : ParenthesesMode::RIGHT;
         el->undoChangeProperty(Pid::HAS_PARENTHESES, mode);
         return (side == DirectionH::LEFT) ? el->leftParen() : el->rightParen();
     };
 
     ops.completePair = [el](DirectionH, const EditParentheses::ParenthesisState&) -> ParenPair {
+        clearGeneratedDirectParens(el);
         el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::BOTH);
         return { el->leftParen(), el->rightParen() };
     };
@@ -684,7 +703,7 @@ EngravingItem* applyPrototypeToTarget(const ParenthesisTargetOps& ops, const Par
     }
     return created;
 }
-}
+} // namespace
 
 bool EditParentheses::canHaveParentheses(const EngravingItem* item)
 {
@@ -707,6 +726,32 @@ bool EditParentheses::canHaveParentheses(const EngravingItem* item)
     default:
         return false;
     }
+}
+
+bool EditParentheses::canAcceptParenthesisPrototype(const EngravingItem* item, const Parenthesis* prototype)
+{
+    if (!item || !prototype || item->isParenthesis() || !canHaveParentheses(item)) {
+        return false;
+    }
+
+    const ParenthesesMode resolvedMode = resolveApplyMode(prototype, std::nullopt);
+    if (resolvedMode == ParenthesesMode::NONE) {
+        return false;
+    }
+
+    if (!matchesPaletteTargetType(item, prototype->paletteTargetType())) {
+        return false;
+    }
+
+    if (item->isAccidental()) {
+        return resolvedMode == ParenthesesMode::BOTH;
+    }
+
+    if (item->isTimeSig()) {
+        return resolvedMode == ParenthesesMode::BOTH && prototype->parenthesisStyle() == ParenthesisStyle::PARENTHESIS;
+    }
+
+    return true;
 }
 
 EditParentheses::ParenthesisState EditParentheses::ParenthesisState::capture(const Parenthesis* paren)
@@ -1185,12 +1230,10 @@ void EditParentheses::removeParenthesesFromItems(Transaction& tx, const std::vec
         } else if (el->isTimeSig()) {
             toTimeSig(el)->setLargeParentheses(false);
         } else {
-            const bool hasGenerated = (el->leftParen() && el->leftParen()->generated())
-                                      || (el->rightParen() && el->rightParen()->generated());
-            if (hasGenerated) {
-                el->undoChangeProperty(Pid::HIDE_GENERATED_PARENTHESES, true);
+            clearGeneratedDirectParens(el);
+            if ((el->leftParen() && !el->leftParen()->generated()) || (el->rightParen() && !el->rightParen()->generated())) {
+                el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
             }
-            el->undoChangeProperty(Pid::HAS_PARENTHESES, ParenthesesMode::NONE);
         }
     }
 

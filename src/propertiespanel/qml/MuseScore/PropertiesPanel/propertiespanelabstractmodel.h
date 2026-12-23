@@ -238,6 +238,8 @@ protected:
     PropertyItem* buildParenthesesPropertyItem();
     void loadParenthesesPropertyItem(PropertyItem* propertyItem);
     virtual QList<mu::engraving::EngravingItem*> parenthesesTargetElements() const;
+    bool hasParenthesesChange(const mu::engraving::PropertyIdSet& changedPropertyIdSet,
+                              const mu::engraving::StyleIdSet& changedStyleIdSet) const;
 
     bool isNotationExisting() const;
 

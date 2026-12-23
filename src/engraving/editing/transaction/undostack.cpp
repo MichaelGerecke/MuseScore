@@ -489,6 +489,13 @@ UndoableTransaction::ChangesInfo UndoableTransaction::changesInfo(bool undo) con
                    || type == CommandType::RemoveParenthesisGroup
                    || type == CommandType::ModifyParenthesisGroup) {
             result.changedPropertyIdSet.insert(Pid::HAS_PARENTHESES);
+        } else if (type == CommandType::AddElement || type == CommandType::RemoveElement) {
+            for (const EngravingObject* object : command->objectItems()) {
+                if (object && object->isParenthesis()) {
+                    result.changedPropertyIdSet.insert(Pid::HAS_PARENTHESES);
+                    break;
+                }
+            }
         }
 
         if (undo) {
