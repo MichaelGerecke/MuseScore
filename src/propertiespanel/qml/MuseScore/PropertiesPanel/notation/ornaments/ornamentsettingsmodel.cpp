@@ -167,11 +167,27 @@ void OrnamentSettingsModel::onNotationChanged(const mu::engraving::PropertyIdSet
 QList<mu::engraving::EngravingItem*> OrnamentSettingsModel::parenthesesTargetElements() const
 {
     QList<mu::engraving::EngravingItem*> targets;
+    auto appendUnique = [&targets](mu::engraving::EngravingItem* item) {
+        mu::engraving::EngravingItem* canonical = mu::engraving::EditParentheses::canonicalTarget(item);
+        if (canonical && mu::engraving::EditParentheses::canHaveParentheses(canonical) && !targets.contains(canonical)) {
+            targets.push_back(canonical);
+        }
+    };
+
     for (mu::engraving::EngravingItem* item : m_elementList) {
-        if (mu::engraving::EditParentheses::canHaveParentheses(item)) {
-            targets.push_back(item);
+        appendUnique(item);
+    }
+
+    // Trill selections populate m_elementList with Trill::ornament() (not chord-attached);
+    // collect canonical Trill spanners directly from the repository selection.
+    if (m_repository) {
+        for (mu::engraving::EngravingItem* item : m_repository->takeAllElements()) {
+            if (item && (item->isTrill() || item->isTrillSegment())) {
+                appendUnique(item);
+            }
         }
     }
+
     return targets;
 }
 

@@ -60,6 +60,7 @@ class ParenthesesPageModel : public AbstractStyleDialogModel
     Q_PROPERTY(mu::notation::StyleItem * chordSymbolSmuflPadding READ chordSymbolSmuflPadding CONSTANT)
 
     Q_PROPERTY(mu::notation::StyleItem * smallParens READ smallParens CONSTANT)
+    Q_PROPERTY(mu::notation::StyleItem * repeatAtSystemBreak READ repeatAtSystemBreak CONSTANT)
 
     QML_ELEMENT
 
@@ -101,6 +102,7 @@ public:
     StyleItem* chordSymbolSmuflPadding() const;
 
     StyleItem* smallParens() const;
+    StyleItem* repeatAtSystemBreak() const;
 
     Q_INVOKABLE void setAllCategoryStyles(int style);
     Q_INVOKABLE void resetAllCategoryStyles();

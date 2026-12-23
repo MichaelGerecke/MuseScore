@@ -59,6 +59,7 @@ std::set<StyleId> allParenthesesPageStyleIds()
             StyleId::harmonyParenSmuflPadding,
 
             StyleId::smallParens,
+            StyleId::parenthesisRepeatAtSystemBreak,
         });
     return ids;
 }
@@ -192,6 +193,11 @@ StyleItem* ParenthesesPageModel::chordSymbolSmuflPadding() const
 StyleItem* ParenthesesPageModel::smallParens() const
 {
     return styleItem(StyleId::smallParens);
+}
+
+StyleItem* ParenthesesPageModel::repeatAtSystemBreak() const
+{
+    return styleItem(StyleId::parenthesisRepeatAtSystemBreak);
 }
 
 void ParenthesesPageModel::setAllCategoryStyles(int style)

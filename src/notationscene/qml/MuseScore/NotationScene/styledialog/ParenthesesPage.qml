@@ -708,5 +708,28 @@ StyledFlickable {
                 }
             }
         }
+
+        StyledGroupBox {
+            Layout.fillWidth: true
+            title: qsTrc("notation/editstyle/parentheses", "Lines & slurs")
+
+            RowLayout {
+                width: parent.width
+                spacing: 8
+
+                CheckBox {
+                    Layout.fillWidth: true
+                    text: qsTrc("notation/editstyle/parentheses", "Close and reopen parentheses / brackets at system breaks")
+                    checked: pageModel.repeatAtSystemBreak.value === true
+                    onClicked: {
+                        pageModel.repeatAtSystemBreak.value = !pageModel.repeatAtSystemBreak.value
+                    }
+                }
+
+                StyleResetButton {
+                    styleItem: pageModel.repeatAtSystemBreak
+                }
+            }
+        }
     }
 }

@@ -83,6 +83,7 @@ void TextLineSettingsModel::createProperties()
     m_dashGapLength = buildPropertyItem(Pid::DASH_GAP_LEN);
 
     m_placement = buildPropertyItem(Pid::PLACEMENT);
+    m_parentheses = buildParenthesesPropertyItem();
 
     m_beginningText = buildPropertyItem(Pid::BEGIN_TEXT, applyPropertyValueAndUpdateAvailability);
     m_beginningTextOffset = buildPointFPropertyItem(Pid::BEGIN_TEXT_OFFSET);
@@ -128,6 +129,7 @@ void TextLineSettingsModel::loadProperties()
     };
 
     loadProperties(propertyIdSet);
+    loadParenthesesPropertyItem(m_parentheses);
 
     updateIsSystemObjectBelowBottomStaff();
     updatemeasurementUnits();
@@ -233,6 +235,11 @@ PropertyItem* TextLineSettingsModel::gapBetweenTextAndLine() const
 PropertyItem* TextLineSettingsModel::placement() const
 {
     return m_placement;
+}
+
+PropertyItem* TextLineSettingsModel::parentheses() const
+{
+    return m_parentheses;
 }
 
 PropertyItem* TextLineSettingsModel::beginningText() const
@@ -431,6 +438,9 @@ void TextLineSettingsModel::setPossibleEndHookTypes(const QList<HookTypeInfo>& t
 void TextLineSettingsModel::onNotationChanged(const PropertyIdSet& changedPropertyIdSet, const StyleIdSet& styleIdSet)
 {
     loadProperties(changedPropertyIdSet);
+    if (hasParenthesesChange(changedPropertyIdSet, styleIdSet)) {
+        loadParenthesesPropertyItem(m_parentheses);
+    }
     ModelWithVoiceAndPositionOptions::onNotationChanged(changedPropertyIdSet, styleIdSet);
 }
 

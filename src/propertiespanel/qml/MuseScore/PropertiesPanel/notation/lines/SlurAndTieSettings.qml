@@ -133,4 +133,12 @@ Column {
         navigationRowStart: maskSection.navigationRowEnd + 1
     }
 
+    ParenthesesSection {
+        id: parenthesesSection
+
+        propertyItem: root.model ? root.model.parentheses : null
+
+        navigationPanel: root.navigationPanel
+        navigationRowStart: minLengthSection.navigationRowEnd + 1
+    }
 }

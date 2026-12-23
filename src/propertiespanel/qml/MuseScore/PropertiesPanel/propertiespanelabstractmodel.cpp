@@ -996,7 +996,14 @@ void PropertiesPanelAbstractModel::loadParenthesesPropertyItem(PropertyItem* pro
 
 QList<EngravingItem*> PropertiesPanelAbstractModel::parenthesesTargetElements() const
 {
-    return m_elementList;
+    QList<EngravingItem*> targets;
+    for (EngravingItem* item : m_elementList) {
+        EngravingItem* canonical = EditParentheses::canonicalTarget(item);
+        if (canonical && EditParentheses::canHaveParentheses(canonical) && !targets.contains(canonical)) {
+            targets.push_back(canonical);
+        }
+    }
+    return targets;
 }
 
 static bool isParenthesisStyleSid(Sid sid)

@@ -60,6 +60,7 @@ class TextLineSettingsModel : public ModelWithVoiceAndPositionOptions
     Q_PROPERTY(mu::propertiespanel::PropertyItem * gapBetweenTextAndLine READ gapBetweenTextAndLine CONSTANT)
 
     Q_PROPERTY(mu::propertiespanel::PropertyItem * placement READ placement CONSTANT)
+    Q_PROPERTY(mu::propertiespanel::PropertyItem * parentheses READ parentheses CONSTANT)
 
     Q_PROPERTY(mu::propertiespanel::PropertyItem * beginningText READ beginningText CONSTANT)
     Q_PROPERTY(mu::propertiespanel::PropertyItem * beginningTextOffset READ beginningTextOffset CONSTANT)
@@ -111,6 +112,7 @@ public:
     PropertyItem* gapBetweenTextAndLine() const;
 
     PropertyItem* placement() const;
+    PropertyItem* parentheses() const;
 
     PropertyItem* beginningText() const;
     PropertyItem* beginningTextOffset() const;
@@ -185,6 +187,7 @@ private:
 
     PropertyItem* m_lineStyle = nullptr;
     PropertyItem* m_placement = nullptr;
+    PropertyItem* m_parentheses = nullptr;
 
     PropertyItem* m_thickness = nullptr;
     PropertyItem* m_dashLineLength = nullptr;
