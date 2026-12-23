@@ -57,6 +57,12 @@ public:
     Spatium bracketHookLen() const { return m_bracketHookLen; }
     void setBracketHookLen(Spatium val) { m_bracketHookLen = val; }
 
+    bool syncPair() const { return m_syncPair; }
+    void setSyncPair(bool val) { m_syncPair = val; }
+
+    Parenthesis* matchingParenthesis();
+    const Parenthesis* matchingParenthesis() const;
+
     PropertyValue getProperty(Pid) const override;
     bool setProperty(Pid, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid) const override;
@@ -107,6 +113,7 @@ private:
     double m_curvature = 0.20;
     Spatium m_bracketLineWidth = 0.10_sp;
     Spatium m_bracketHookLen = 0.35_sp;
+    bool m_syncPair = true;
     bool m_followParentColor = false;
 };
 

@@ -2671,6 +2671,7 @@ void TWrite::write(const Parenthesis* item, XmlWriter& xml, WriteContext& ctx)
     writeProperty(item, xml, Pid::PARENTHESIS_CURVATURE);
     writeProperty(item, xml, Pid::PARENTHESIS_BRACKET_LINE_WIDTH);
     writeProperty(item, xml, Pid::PARENTHESIS_BRACKET_HOOK_LEN);
+    writeProperty(item, xml, Pid::PARENTHESIS_SYNC_PAIR);
     writeItemProperties(item, xml, ctx);
     xml.endElement();
 }

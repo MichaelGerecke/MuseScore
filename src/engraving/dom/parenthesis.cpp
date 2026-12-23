@@ -61,6 +61,46 @@ std::shared_ptr<ParenthesisEditData> ensureParenthesisEditData(Parenthesis* pare
     }
     return ped;
 }
+
+Parenthesis* findMatchingParenthesis(const Parenthesis* self, const EngravingItem* owner)
+{
+    if (!self || !owner) {
+        return nullptr;
+    }
+
+    if (const ParenthesisGroup* group = owner->findParenthesisGroup(self)) {
+        if (self == group->leftParen()) {
+            return group->rightParen();
+        }
+        if (self == group->rightParen()) {
+            return group->leftParen();
+        }
+        return nullptr;
+    }
+
+    if (owner->isChord()) {
+        for (const NoteParenthesisInfo* info : toChord(owner)->noteParentheses()) {
+            if (!info) {
+                continue;
+            }
+            if (self == info->leftParen()) {
+                return info->rightParen();
+            }
+            if (self == info->rightParen()) {
+                return info->leftParen();
+            }
+        }
+    }
+
+    if (self == owner->leftParen()) {
+        return owner->rightParen();
+    }
+    if (self == owner->rightParen()) {
+        return owner->leftParen();
+    }
+
+    return nullptr;
+}
 }
 
 static const ElementStyle parenthesisElementStyle {
@@ -90,6 +130,7 @@ Parenthesis::Parenthesis(const Parenthesis& p)
     m_curvature = p.m_curvature;
     m_bracketLineWidth = p.m_bracketLineWidth;
     m_bracketHookLen = p.m_bracketHookLen;
+    m_syncPair = p.m_syncPair;
     m_followParentColor = p.m_followParentColor;
 }
 
@@ -114,6 +155,8 @@ PropertyValue Parenthesis::getProperty(Pid pid) const
         return bracketLineWidth();
     case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
         return bracketHookLen();
+    case Pid::PARENTHESIS_SYNC_PAIR:
+        return syncPair();
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();
@@ -152,6 +195,9 @@ bool Parenthesis::setProperty(Pid pid, const PropertyValue& v)
     case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
         setBracketHookLen(v.value<Spatium>());
         break;
+    case Pid::PARENTHESIS_SYNC_PAIR:
+        setSyncPair(v.toBool());
+        break;
     case Pid::PLAY:
     case Pid::SMALL:
         return false;
@@ -181,6 +227,8 @@ PropertyValue Parenthesis::propertyDefault(Pid pid) const
     case Pid::PARENTHESIS_BRACKET_LINE_WIDTH:
     case Pid::PARENTHESIS_BRACKET_HOOK_LEN:
         return styleValue(pid, getPropertyStyle(pid));
+    case Pid::PARENTHESIS_SYNC_PAIR:
+        return true;
     case Pid::PLAY:
     case Pid::SMALL:
         return PropertyValue();
@@ -218,6 +266,16 @@ void Parenthesis::triggerLayout() const
     }
 
     EngravingItem::triggerLayout();
+}
+
+Parenthesis* Parenthesis::matchingParenthesis()
+{
+    return findMatchingParenthesis(this, ownershipParentItem());
+}
+
+const Parenthesis* Parenthesis::matchingParenthesis() const
+{
+    return findMatchingParenthesis(this, ownershipParentItem());
 }
 
 std::vector<PointF> Parenthesis::gripsPositions(const EditData&) const

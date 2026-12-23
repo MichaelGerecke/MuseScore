@@ -3483,6 +3483,7 @@ void TRead::read(Parenthesis* p, XmlReader& xml, ReadContext& ctx)
         if (TRead::readProperty(p, tag, xml, ctx, Pid::HORIZONTAL_DIRECTION)) {
         } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_TOP_EXTENSION)) {
         } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_BOTTOM_EXTENSION)) {
+        } else if (TRead::readProperty(p, tag, xml, ctx, Pid::PARENTHESIS_SYNC_PAIR)) {
         } else if (TRead::readStyledProperty(p, tag, xml, ctx)) {
         } else if (!readItemProperties(p, xml, ctx)) {
             xml.unknown();

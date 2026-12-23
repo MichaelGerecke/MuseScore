@@ -49,6 +49,7 @@ public:
         bool autoplace = true;
         PointF offset;
         Color color;
+        std::optional<int> z;
         ParenthesisStyle style = ParenthesisStyle::PARENTHESIS;
         PropertyFlags styleFlags = PropertyFlags::STYLED;
         Spatium topExtension = 0.0_sp;
@@ -63,9 +64,10 @@ public:
         PropertyFlags bracketLineWidthFlags = PropertyFlags::STYLED;
         Spatium bracketHookLen = 0.35_sp;
         PropertyFlags bracketHookLenFlags = PropertyFlags::STYLED;
+        bool syncPair = true;
 
         static ParenthesisState capture(const Parenthesis* paren);
-        void applyPropertiesTo(Parenthesis* paren) const;
+        void applyPropertiesTo(Parenthesis* paren, bool applySyncPair = true) const;
     };
 
     struct ParenthesisPairState {
@@ -80,6 +82,7 @@ public:
     static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state,
                                                  bool syncLinked = true);
     static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
+    static void syncParenthesisToPartner(Parenthesis* target, const Parenthesis* source);
 
     static void toggleParentheses(Transaction& tx, Score* score, std::optional<ParenthesisStyle> style = std::nullopt);
 
