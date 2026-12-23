@@ -99,6 +99,11 @@ enum class CommandType : signed char {
     RemoveNoteParenthesesInfo,
     RemoveSingleNoteParentheses,
 
+    // Parentheses
+    AddParenthesisGroup,
+    RemoveParenthesisGroup,
+    ModifyParenthesisGroup,
+
     // Brackets
     RemoveBracket,
     AddBracket,

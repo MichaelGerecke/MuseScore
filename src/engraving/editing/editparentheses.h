@@ -24,6 +24,7 @@
 
 #include <vector>
 
+#include "transaction/undoablecommand.h"
 #include "../types/types.h"
 
 namespace mu::engraving {
@@ -32,6 +33,7 @@ class EngravingItem;
 class Note;
 struct NoteParenthesisInfo;
 class Parenthesis;
+class ParenthesisGroup;
 class Score;
 class Transaction;
 
@@ -52,21 +54,116 @@ public:
         ParenthesisState left;
         ParenthesisState right;
 
+        static ParenthesisPairState capture(const ParenthesisGroup* group);
         static ParenthesisPairState capture(const NoteParenthesisInfo* info);
     };
+
+    static void applyPairStateToParenthesisGroup(EngravingItem* owner, const ParenthesisGroup* group, const ParenthesisPairState& state);
+    static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
 
     static void toggleParentheses(Transaction& tx, Score* score);
 
     static void addParenthesesToNotes(Transaction& tx, const std::vector<Note*>& notes);
-    static void removeParenthesesFromNotes(Transaction& tx, const std::vector<Note*>& notes);
     static void addParenthesesToNotes(Transaction& tx, Score* score);
+    static void removeParenthesesFromNotes(Transaction& tx, const std::vector<Note*>& notes);
     static void removeParenthesesFromNotes(Transaction& tx, Score* score);
-
     static void toggleParenthesesOnNotes(Transaction& tx, Score* score);
 
-    static void applyPairStateToNoteParenInfo(Chord* chord, const NoteParenthesisInfo* info, const ParenthesisPairState& state);
+    static void addParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked = true,
+                                    bool generated = false);
+    static void removeElementsFromParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool removeFromLinked = true,
+                                                   bool generated = false);
+    static void removeSingleGroupParenthesis(EngravingItem* owner, Parenthesis* paren, bool removeFromLinked = true);
 
 private:
     static void toggleParenthesesOnItem(Transaction& tx, EngravingItem* el);
+
+    static void undoAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, bool addToLinked, bool generated);
+    static void undoRemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* parenKey,
+                                                      bool removeFromLinked);
+    static void undoRemoveParenthesisGroup(EngravingItem* owner, Parenthesis* leftParen, Parenthesis* rightParen, bool removeFromLinked);
+
+    static void doAddParenthesisGroup(EngravingItem* owner, std::vector<EngravingItem*> elements, Parenthesis* leftParen,
+                                      Parenthesis* rightParen);
+    static void doRemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* parenKey);
+    static void doRemoveParenthesisGroup(EngravingItem* owner, Parenthesis* parenKey);
+};
+
+class AddParenthesisGroup : public UndoableCommand
+{
+    OBJECT_ALLOCATOR(engraving, AddParenthesisGroup)
+
+    EngravingItem* m_owner = nullptr;
+    ParenthesisGroup* m_group = nullptr;
+
+    void redo() override;
+    void undo() override;
+    void cleanup(bool wasDone) override;
+
+public:
+    AddParenthesisGroup(EngravingItem* owner, ParenthesisGroup* group);
+
+    UNDO_NAME("AddParenthesisGroup")
+    UNDO_TYPE(CommandType::AddParenthesisGroup)
+    UNDO_CHANGED_OBJECTS({ m_owner })
+};
+
+class RemoveParenthesisGroup : public UndoableCommand
+{
+    OBJECT_ALLOCATOR(engraving, RemoveParenthesisGroup)
+
+    EngravingItem* m_owner = nullptr;
+    ParenthesisGroup* m_group = nullptr;
+
+    void redo() override;
+    void undo() override;
+    void cleanup(bool wasDone) override;
+
+public:
+    RemoveParenthesisGroup(EngravingItem* owner, ParenthesisGroup* group);
+
+    UNDO_NAME("RemoveParenthesisGroup")
+    UNDO_TYPE(CommandType::RemoveParenthesisGroup)
+    UNDO_CHANGED_OBJECTS({ m_owner })
+};
+
+class RemoveElementFromParenthesisGroup : public UndoableCommand
+{
+    OBJECT_ALLOCATOR(engraving, RemoveElementFromParenthesisGroup)
+
+    EngravingItem* m_owner = nullptr;
+    EngravingItem* m_element = nullptr;
+    Parenthesis* m_paren = nullptr;
+
+    void redo() override;
+    void undo() override;
+
+public:
+    RemoveElementFromParenthesisGroup(EngravingItem* owner, EngravingItem* element, Parenthesis* paren);
+
+    UNDO_NAME("RemoveElementFromParenthesisGroup")
+    UNDO_TYPE(CommandType::ModifyParenthesisGroup)
+    UNDO_CHANGED_OBJECTS({ m_owner, m_element })
+};
+
+class RemoveSingleGroupParenthesis : public UndoableCommand
+{
+    OBJECT_ALLOCATOR(engraving, RemoveSingleGroupParenthesis)
+
+    EngravingItem* m_owner = nullptr;
+    ParenthesisGroup* m_group = nullptr;
+    Parenthesis* m_paren = nullptr;
+    DirectionH m_direction = DirectionH::LEFT;
+
+    void redo() override;
+    void undo() override;
+    void cleanup(bool wasDone) override;
+
+public:
+    RemoveSingleGroupParenthesis(EngravingItem* owner, ParenthesisGroup* group, Parenthesis* paren);
+
+    UNDO_NAME("RemoveSingleGroupParenthesis")
+    UNDO_TYPE(CommandType::ModifyParenthesisGroup)
+    UNDO_CHANGED_OBJECTS({ m_owner })
 };
 }

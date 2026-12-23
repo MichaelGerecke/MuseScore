@@ -81,6 +81,9 @@ static const std::unordered_map<CommandType, CommandType> COMMAND_TYPE_INVERSION
     { CommandType::AddNoteParenthesesInfo, CommandType::RemoveNoteParenthesesInfo },
     { CommandType::RemoveNoteParenthesesInfo, CommandType::AddNoteParenthesesInfo },
 
+    { CommandType::AddParenthesisGroup, CommandType::RemoveParenthesisGroup },
+    { CommandType::RemoveParenthesisGroup, CommandType::AddParenthesisGroup },
+
     { CommandType::ConnectSharedPart, CommandType::DisconnectSharedPart },
     { CommandType::DisconnectSharedPart, CommandType::ConnectSharedPart },
 };
@@ -481,7 +484,10 @@ UndoableTransaction::ChangesInfo UndoableTransaction::changesInfo(bool undo) con
             result.isTextEditing |= static_cast<const TextEditUndoableCommand*>(command)->cursor().editing();
         } else if (type == CommandType::AddNoteParenthesesInfo
                    || type == CommandType::RemoveNoteParenthesesInfo
-                   || type == CommandType::RemoveSingleNoteParentheses) {
+                   || type == CommandType::RemoveSingleNoteParentheses
+                   || type == CommandType::AddParenthesisGroup
+                   || type == CommandType::RemoveParenthesisGroup
+                   || type == CommandType::ModifyParenthesisGroup) {
             result.changedPropertyIdSet.insert(Pid::HAS_PARENTHESES);
         }
 
