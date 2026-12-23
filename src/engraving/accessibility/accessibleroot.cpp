@@ -56,6 +56,7 @@ void AccessibleRoot::setFocusedElement(AccessibleItemPtr e, bool voiceStaffInfoC
     AccessibleItemWeakPtr old = m_focusedElement;
     updateStaffInfo(e, old, voiceStaffInfoChange);
 
+    m_focusedElement.reset();
     if (auto oldItem = old.lock()) {
         oldItem->notifyAboutFocus(false);
     }
