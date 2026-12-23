@@ -60,16 +60,15 @@ Item {
 
         titleText: qsTrc("propertiespanel", "Line thickness")
         propertyItem: root.model ? root.model.bracketLineWidth : null
-
-        navigationName: "BracketLineWidth"
-        navigationPanel: root.navigationPanel
-        navigationRowStart: root.navigationRowStart
-
         minValue: 0.01
         maxValue: 99.99
         step: 0.01
         decimals: 2
         measureUnitsSymbol: qsTrc("global", "sp")
+
+        navigationName: "BracketLineWidth"
+        navigationPanel: root.navigationPanel
+        navigationRowStart: root.navigationRowStart
     }
 
     SpinBoxPropertyView {
@@ -82,15 +81,14 @@ Item {
 
         titleText: qsTrc("propertiespanel", "Hook length")
         propertyItem: root.model ? root.model.bracketHookLen : null
-
-        navigationName: "BracketHookLen"
-        navigationPanel: root.navigationPanel
-        navigationRowStart: lineWidthSection.navigationRowEnd + 1
-
         minValue: 0.0
         maxValue: 99.99
         step: 0.05
         decimals: 2
         measureUnitsSymbol: qsTrc("global", "sp")
+
+        navigationName: "BracketHookLen"
+        navigationPanel: root.navigationPanel
+        navigationRowStart: lineWidthSection.navigationRowEnd + 1
     }
 }

@@ -88,6 +88,7 @@ void ParenthesisSettingsModel::createProperties()
     m_bottomExtension = buildPropertyItem(Pid::PARENTHESIS_BOTTOM_EXTENSION, [this](const Pid pid, const QVariant& newValue) {
         onExtensionChanged(pid, newValue);
     });
+    // Aggregate PropertyItem driving only the header visibility, modified indicator, and reset button of the vertical extension row
     m_verticalExtension = buildPropertyItem(Pid::PARENTHESIS_TOP_EXTENSION);
 
     auto buildRoundPropertyItem = [this](Pid pid) {
@@ -438,11 +439,23 @@ void ParenthesisSettingsModel::resetVerticalExtension()
 
     beginCommand(muse::TranslatableString("undoableAction", "Reset vertical extension"));
 
+    std::set<const Parenthesis*> handled;
     for (EngravingItem* item : m_elementList) {
         if (!item || !item->isParenthesis()) {
             continue;
         }
         Parenthesis* paren = toParenthesis(item);
+        if (handled.count(paren) > 0) {
+            continue;
+        }
+        handled.insert(paren);
+
+        if (paren->syncPair() && !paren->isIsolatedInSelection()) {
+            if (const Parenthesis* partner = paren->matchingParenthesis()) {
+                handled.insert(partner);
+            }
+        }
+
         if (paren->topExtension() != 0.0_sp) {
             paren->undoResetProperty(Pid::PARENTHESIS_TOP_EXTENSION);
         }

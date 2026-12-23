@@ -65,6 +65,35 @@ static bool needsStaff(ElementPtr e)
     }
 }
 
+static const char* parenthesisPaletteCellName(ElementType targetType, ParenthesisStyle style, ParenthesesMode mode)
+{
+    const bool isBracket = style == ParenthesisStyle::BRACKET;
+    const bool isArticulation = targetType == ElementType::ARTICULATION;
+
+    if (mode == ParenthesesMode::BOTH) {
+        if (isArticulation) {
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Articulation brackets")
+                   : QT_TRANSLATE_NOOP("palette", "Articulation parentheses");
+        }
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Brackets")
+               : QT_TRANSLATE_NOOP("palette", "Parentheses");
+    }
+    if (mode == ParenthesesMode::RIGHT) {
+        if (isArticulation) {
+            return isBracket ? QT_TRANSLATE_NOOP("palette", "Articulation right bracket")
+                   : QT_TRANSLATE_NOOP("palette", "Articulation right parenthesis");
+        }
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Right bracket")
+               : QT_TRANSLATE_NOOP("palette", "Right parenthesis");
+    }
+    if (isArticulation) {
+        return isBracket ? QT_TRANSLATE_NOOP("palette", "Articulation left bracket")
+               : QT_TRANSLATE_NOOP("palette", "Articulation left parenthesis");
+    }
+    return isBracket ? QT_TRANSLATE_NOOP("palette", "Left bracket")
+           : QT_TRANSLATE_NOOP("palette", "Left parenthesis");
+}
+
 PaletteCell::PaletteCell(const muse::modularity::ContextPtr& iocCtx, QObject* parent)
     : QObject(parent), muse::Contextable(iocCtx)
 {
@@ -333,44 +362,10 @@ PaletteCellPtr PaletteCell::fromElementMimeData(const QByteArray& data, const mu
     String name;
     if (element->isParenthesis()) {
         Parenthesis* paren = toParenthesis(element.get());
-        ParenthesesMode mode = paren->paletteMode();
-        if (mode == ParenthesesMode::NONE) {
-            if (paren->syncPair()) {
-                mode = ParenthesesMode::BOTH;
-            } else {
-                mode = paren->direction() == DirectionH::RIGHT ? ParenthesesMode::RIGHT : ParenthesesMode::LEFT;
-            }
-            paren->setPaletteMode(mode);
-        }
+        const ParenthesesMode mode = paren->effectiveApplyMode();
+        paren->setPaletteMode(mode);
         paren->setPaletteTargetType(parenthesisTargetType);
-
-        const bool isBracket = paren->parenthesisStyle() == ParenthesisStyle::BRACKET;
-        const bool isArticulation = parenthesisTargetType == ElementType::ARTICULATION;
-        if (mode == ParenthesesMode::BOTH) {
-            if (isArticulation) {
-                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation brackets"))
-                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation parentheses"));
-            } else {
-                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Brackets"))
-                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Parentheses"));
-            }
-        } else if (mode == ParenthesesMode::RIGHT) {
-            if (isArticulation) {
-                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation right bracket"))
-                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation right parenthesis"));
-            } else {
-                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Right bracket"))
-                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Right parenthesis"));
-            }
-        } else {
-            if (isArticulation) {
-                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation left bracket"))
-                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Articulation left parenthesis"));
-            } else {
-                name = isBracket ? String::fromAscii(QT_TRANSLATE_NOOP("palette", "Left bracket"))
-                       : String::fromAscii(QT_TRANSLATE_NOOP("palette", "Left parenthesis"));
-            }
-        }
+        name = String::fromAscii(parenthesisPaletteCellName(parenthesisTargetType, paren->parenthesisStyle(), mode));
     } else if (element->isFretDiagram()) {
         name = toFretDiagram(element.get())->harmonyPlainText();
     } else {

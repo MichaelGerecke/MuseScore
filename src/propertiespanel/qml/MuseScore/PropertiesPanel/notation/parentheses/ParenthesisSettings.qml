@@ -57,14 +57,14 @@ Column {
 
     PropertyCheckBox {
         id: syncPairCheckBox
+
         visible: propertyItem ? propertyItem.isVisible : false
+        text: qsTrc("propertiespanel", "Synchronize to matching parenthesis")
+        propertyItem: root.model ? root.model.syncPair : null
 
         navigation.name: "SyncToMatchingParenthesis"
         navigation.panel: root.navigationPanel
         navigation.row: root.navigationRowStart
-
-        text: qsTrc("propertiespanel", "Synchronize to matching parenthesis")
-        propertyItem: root.model ? root.model.syncPair : null
     }
 
     FlatRadioButtonGroupPropertyView {
@@ -72,11 +72,6 @@ Column {
 
         titleText: qsTrc("propertiespanel", "Style")
         propertyItem: root.model ? root.model.style : null
-
-        navigationName: "ParenthesisStyle"
-        navigationPanel: root.navigationPanel
-        navigationRowStart: syncPairCheckBox.navigation.row + 1
-
         model: [
             {
                 iconCode: IconCode.BRACKET_PARENTHESES,
@@ -89,6 +84,10 @@ Column {
                 title: qsTrc("propertiespanel", "Brackets", "parenthesis style")
             }
         ]
+
+        navigationName: "ParenthesisStyle"
+        navigationPanel: root.navigationPanel
+        navigationRowStart: syncPairCheckBox.navigation.row + 1
     }
 
     PropertyView {
@@ -124,14 +123,8 @@ Column {
                 anchors.right: parent.horizontalCenter
                 anchors.rightMargin: 4
 
-                navigation.name: "ParenthesisTopExtension"
-                navigation.panel: verticalExtension.navigationPanel
-                navigation.row: verticalExtension.navigationRowStart + 1
-                navigation.accessible.name: qsTrc("propertiespanel", "Top extension")
-
                 icon: IconCode.ARROW_UP
                 iconMode: IncrementalPropertyControl.Left
-
                 enabled: root.model && root.model.topExtension ? root.model.topExtension.isEnabled : false
                 isIndeterminate: root.model && root.model.topExtension ? root.model.topExtension.isUndefined : false
                 currentValue: root.model && root.model.topExtension && !root.model.topExtension.isUndefined
@@ -141,6 +134,11 @@ Column {
                 step: 0.1
                 decimals: 2
                 measureUnitsSymbol: qsTrc("global", "sp")
+
+                navigation.name: "ParenthesisTopExtension"
+                navigation.panel: verticalExtension.navigationPanel
+                navigation.row: verticalExtension.navigationRowStart + 1
+                navigation.accessible.name: qsTrc("propertiespanel", "Top extension")
 
                 onValueEdited: function(newValue) {
                     if (root.model && root.model.topExtension) {
@@ -157,14 +155,8 @@ Column {
                 anchors.leftMargin: 4
                 anchors.right: parent.right
 
-                navigation.name: "ParenthesisBottomExtension"
-                navigation.panel: verticalExtension.navigationPanel
-                navigation.row: topExtensionControl.navigation.row + 1
-                navigation.accessible.name: qsTrc("propertiespanel", "Bottom extension")
-
                 icon: IconCode.ARROW_DOWN
                 iconMode: IncrementalPropertyControl.Left
-
                 enabled: root.model && root.model.bottomExtension ? root.model.bottomExtension.isEnabled : false
                 isIndeterminate: root.model && root.model.bottomExtension ? root.model.bottomExtension.isUndefined : false
                 currentValue: root.model && root.model.bottomExtension && !root.model.bottomExtension.isUndefined
@@ -174,6 +166,11 @@ Column {
                 step: 0.1
                 decimals: 2
                 measureUnitsSymbol: qsTrc("global", "sp")
+
+                navigation.name: "ParenthesisBottomExtension"
+                navigation.panel: verticalExtension.navigationPanel
+                navigation.row: topExtensionControl.navigation.row + 1
+                navigation.accessible.name: qsTrc("propertiespanel", "Bottom extension")
 
                 onValueEdited: function(newValue) {
                     if (root.model && root.model.bottomExtension) {
@@ -187,10 +184,10 @@ Column {
     ExpandableBlank {
         id: showMoreSection
 
-        isExpanded: false
-        visible: root.isUniformRound || root.isUniformBracket || root.isMixedStyle
         width: parent.width
 
+        isExpanded: false
+        visible: root.isUniformRound || root.isUniformBracket || root.isMixedStyle
         title: isExpanded ? qsTrc("propertiespanel", "Show less") : qsTrc("propertiespanel", "Show more")
 
         navigation.name: "ParenthesisAdvancedSettings"
@@ -206,29 +203,34 @@ Column {
 
             ParenthesisGeometrySection {
                 id: inlineRoundSection
-                visible: root.isUniformRound
 
                 width: parent.width
+
+                visible: root.isUniformRound
                 model: root.model
+
                 navigationPanel: root.navigationPanel
                 navigationRowStart: showMoreSection.navigation.row + 1
             }
 
             BracketGeometrySection {
                 id: inlineBracketSection
-                visible: root.isUniformBracket
 
                 width: parent.width
+
+                visible: root.isUniformBracket
                 model: root.model
+
                 navigationPanel: root.navigationPanel
                 navigationRowStart: showMoreSection.navigation.row + 1
             }
 
             GridLayout {
                 id: mixedStyleButtons
-                visible: root.isMixedStyle
 
                 width: parent.width
+
+                visible: root.isMixedStyle
                 columns: 2
                 columnSpacing: 4
 

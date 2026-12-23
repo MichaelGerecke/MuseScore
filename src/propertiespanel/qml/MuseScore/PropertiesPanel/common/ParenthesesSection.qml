@@ -27,9 +27,10 @@ import MuseScore.PropertiesPanel
 FlatRadioButtonGroupPropertyView {
     id: root
 
-    titleText: qsTrc("propertiespanel", "Parentheses")
-    navigationName: "Parentheses"
     visible: propertyItem ? propertyItem.isVisible : false
+    titleText: qsTrc("propertiespanel", "Parentheses")
+
+    navigationName: "Parentheses"
 
     model: [
         {

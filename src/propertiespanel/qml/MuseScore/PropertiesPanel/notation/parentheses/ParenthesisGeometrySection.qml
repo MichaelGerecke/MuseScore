@@ -73,16 +73,15 @@ Column {
 
                 titleText: qsTrc("propertiespanel", "Middle")
                 propertyItem: root.model ? root.model.midWidth : null
-
-                navigationName: "ParenthesisMidWidth"
-                navigationPanel: root.navigationPanel
-                navigationRowStart: root.navigationRowStart
-
                 minValue: 0.01
                 maxValue: 99.99
                 step: 0.01
                 decimals: 2
                 measureUnitsSymbol: qsTrc("global", "sp")
+
+                navigationName: "ParenthesisMidWidth"
+                navigationPanel: root.navigationPanel
+                navigationRowStart: root.navigationRowStart
             }
 
             SpinBoxPropertyView {
@@ -95,16 +94,15 @@ Column {
 
                 titleText: qsTrc("propertiespanel", "End")
                 propertyItem: root.model ? root.model.endWidth : null
-
-                navigationName: "ParenthesisEndWidth"
-                navigationPanel: root.navigationPanel
-                navigationRowStart: middleWidthSection.navigationRowEnd + 1
-
                 minValue: 0.01
                 maxValue: 99.99
                 step: 0.01
                 decimals: 2
                 measureUnitsSymbol: qsTrc("global", "sp")
+
+                navigationName: "ParenthesisEndWidth"
+                navigationPanel: root.navigationPanel
+                navigationRowStart: middleWidthSection.navigationRowEnd + 1
             }
         }
     }
@@ -123,15 +121,14 @@ Column {
 
             titleText: qsTrc("propertiespanel", "Curvature")
             propertyItem: root.model ? root.model.curvature : null
-
-            navigationName: "ParenthesisCurvature"
-            navigationPanel: root.navigationPanel
-            navigationRowStart: endWidthSection.navigationRowEnd + 1
-
             minValue: 0.0
             maxValue: 10.0
             step: 0.01
             decimals: 2
+
+            navigationName: "ParenthesisCurvature"
+            navigationPanel: root.navigationPanel
+            navigationRowStart: endWidthSection.navigationRowEnd + 1
         }
     }
 }

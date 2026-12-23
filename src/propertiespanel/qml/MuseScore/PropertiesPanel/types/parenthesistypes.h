@@ -33,8 +33,8 @@ QML_ELEMENT;
 
 enum class Style {
     STYLE_NONE = -1,
-    STYLE_PARENTHESIS = int(engraving::ParenthesisStyle::PARENTHESIS),
-    STYLE_BRACKET = int(engraving::ParenthesisStyle::BRACKET),
+    STYLE_PARENTHESIS = static_cast<int>(engraving::ParenthesisStyle::PARENTHESIS),
+    STYLE_BRACKET = static_cast<int>(engraving::ParenthesisStyle::BRACKET),
 };
 
 Q_ENUM_NS(Style)

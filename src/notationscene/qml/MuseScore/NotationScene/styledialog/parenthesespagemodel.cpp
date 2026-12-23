@@ -23,7 +23,8 @@
 
 using namespace mu::notation;
 
-static const std::vector<StyleId> CATEGORY_STYLE_IDS {
+namespace {
+const std::vector<StyleId> CATEGORY_STYLE_IDS {
     StyleId::parenthesisStyleNotesAndRests,
     StyleId::parenthesisStyleAccidentals,
     StyleId::parenthesisStyleArticulations,
@@ -35,29 +36,27 @@ static const std::vector<StyleId> CATEGORY_STYLE_IDS {
     StyleId::parenthesisStyleOther,
 };
 
+std::set<StyleId> allParenthesesPageStyleIds()
+{
+    std::set<StyleId> ids(CATEGORY_STYLE_IDS.cbegin(), CATEGORY_STYLE_IDS.cend());
+    ids.insert({
+            StyleId::parenthesisInternalPadding,
+            StyleId::parenthesisExternalPadding,
+            StyleId::parenthesisVerticalExtension,
+            StyleId::parenthesisMinHeight,
+
+            StyleId::parenthesisMidWidth,
+            StyleId::parenthesisEndWidth,
+            StyleId::parenthesisCurvature,
+            StyleId::parenthesisBracketLineWidth,
+            StyleId::parenthesisBracketHookLen,
+        });
+    return ids;
+}
+} // namespace
+
 ParenthesesPageModel::ParenthesesPageModel(QObject* parent)
-    : AbstractStyleDialogModel(parent, {
-    StyleId::parenthesisStyleNotesAndRests,
-    StyleId::parenthesisStyleAccidentals,
-    StyleId::parenthesisStyleArticulations,
-    StyleId::parenthesisStyleDynamics,
-    StyleId::parenthesisStyleTempoAndExpression,
-    StyleId::parenthesisStyleLinesAndSlurs,
-    StyleId::parenthesisStyleClefsSignaturesAndBarlines,
-    StyleId::parenthesisStyleChordSymbolsAndFretboards,
-    StyleId::parenthesisStyleOther,
-
-    StyleId::parenthesisInternalPadding,
-    StyleId::parenthesisExternalPadding,
-    StyleId::parenthesisVerticalExtension,
-    StyleId::parenthesisMinHeight,
-
-    StyleId::parenthesisMidWidth,
-    StyleId::parenthesisEndWidth,
-    StyleId::parenthesisCurvature,
-    StyleId::parenthesisBracketLineWidth,
-    StyleId::parenthesisBracketHookLen,
-})
+    : AbstractStyleDialogModel(parent, allParenthesesPageStyleIds())
 {
 }
 

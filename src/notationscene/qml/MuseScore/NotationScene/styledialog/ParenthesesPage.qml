@@ -35,44 +35,48 @@ StyledFlickable {
     contentWidth: Math.max(contentLayout.implicitWidth, root.width)
     contentHeight: contentLayout.implicitHeight
 
-    readonly property int styleButtonWidth: 106
-    readonly property int styleButtonHeight: 70
-    readonly property int styleColumnSpacing: 12
-
     ParenthesesPageModel {
         id: pageModel
     }
 
-    readonly property var categoryItems: [
-        pageModel.styleNotesAndRests,
-        pageModel.styleAccidentals,
-        pageModel.styleArticulations,
-        pageModel.styleDynamics,
-        pageModel.styleTempoAndExpression,
-        pageModel.styleLinesAndSlurs,
-        pageModel.styleClefsSignaturesAndBarlines,
-        pageModel.styleChordSymbolsAndFretboards,
-        pageModel.styleOther
-    ]
+    QtObject {
+        id: prv
 
-    function allCategoriesEqual(targetStyle: int): bool {
-        let result = true
-        for (const item of root.categoryItems) {
-            if (!item || item.value !== targetStyle) {
-                result = false
-            }
-        }
-        return result
-    }
+        readonly property int styleButtonWidth: 106
+        readonly property int styleButtonHeight: 70
+        readonly property int styleColumnSpacing: 12
 
-    function anyCategoryNonDefault(): bool {
-        let result = false
-        for (const item of root.categoryItems) {
-            if (item && !item.isDefault) {
-                result = true
+        readonly property var categoryItems: [
+            pageModel.styleNotesAndRests,
+            pageModel.styleAccidentals,
+            pageModel.styleArticulations,
+            pageModel.styleDynamics,
+            pageModel.styleTempoAndExpression,
+            pageModel.styleLinesAndSlurs,
+            pageModel.styleClefsSignaturesAndBarlines,
+            pageModel.styleChordSymbolsAndFretboards,
+            pageModel.styleOther
+        ]
+
+        function allCategoriesEqual(targetStyle: int): bool {
+            let result = true
+            for (const item of prv.categoryItems) {
+                if (!item || item.value !== targetStyle) {
+                    result = false
+                }
             }
+            return result
         }
-        return result
+
+        function anyCategoryNonDefault(): bool {
+            let result = false
+            for (const item of prv.categoryItems) {
+                if (item && !item.isDefault) {
+                    result = true
+                }
+            }
+            return result
+        }
     }
 
     ColumnLayout {
@@ -89,12 +93,14 @@ StyledFlickable {
                 spacing: 12
 
                 RowLayout {
-                    spacing: root.styleColumnSpacing
+                    spacing: prv.styleColumnSpacing
 
                     FlatRadioButton {
                         id: masterRoundButton
-                        Layout.preferredWidth: root.styleButtonWidth
-                        Layout.preferredHeight: root.styleButtonHeight
+
+                        Layout.preferredWidth: prv.styleButtonWidth
+                        Layout.preferredHeight: prv.styleButtonHeight
+
                         autoExclusive: false
 
                         navigation.accessible.name: qsTrc("notation/editstyle/parentheses", "Parentheses")
@@ -102,7 +108,7 @@ StyledFlickable {
                         Binding {
                             target: masterRoundButton
                             property: "checked"
-                            value: root.allCategoriesEqual(ParenthesesPageModel.STYLE_PARENTHESIS)
+                            value: prv.allCategoriesEqual(ParenthesesPageModel.STYLE_PARENTHESIS)
                         }
 
                         onClicked: {
@@ -128,8 +134,10 @@ StyledFlickable {
 
                     FlatRadioButton {
                         id: masterBracketButton
-                        Layout.preferredWidth: root.styleButtonWidth
-                        Layout.preferredHeight: root.styleButtonHeight
+
+                        Layout.preferredWidth: prv.styleButtonWidth
+                        Layout.preferredHeight: prv.styleButtonHeight
+
                         autoExclusive: false
 
                         navigation.accessible.name: qsTrc("notation/editstyle/parentheses", "Brackets")
@@ -137,7 +145,7 @@ StyledFlickable {
                         Binding {
                             target: masterBracketButton
                             property: "checked"
-                            value: root.allCategoriesEqual(ParenthesesPageModel.STYLE_BRACKET)
+                            value: prv.allCategoriesEqual(ParenthesesPageModel.STYLE_BRACKET)
                         }
 
                         onClicked: {
@@ -166,7 +174,7 @@ StyledFlickable {
                         icon: IconCode.UNDO
                         transparent: true
                         toolTipTitle: qsTrc("global", "Reset to default")
-                        enabled: root.anyCategoryNonDefault()
+                        enabled: prv.anyCategoryNonDefault()
                         onClicked: {
                             pageModel.resetAllCategoryStyles()
                         }
@@ -199,16 +207,19 @@ StyledFlickable {
                                 required property var modelData
 
                                 Layout.fillWidth: true
-                                spacing: root.styleColumnSpacing
+                                spacing: prv.styleColumnSpacing
 
                                 Item {
-                                    Layout.preferredWidth: root.styleButtonWidth
+                                    Layout.preferredWidth: prv.styleButtonWidth
                                     Layout.preferredHeight: 24
 
                                     RoundedRadioButton {
                                         id: rowRoundRadio
+
                                         anchors.centerIn: parent
+
                                         autoExclusive: false
+
                                         navigation.accessible.name: categoryRow.modelData.label + " - " + qsTrc("notation/editstyle/parentheses", "Parentheses")
 
                                         Binding {
@@ -224,13 +235,16 @@ StyledFlickable {
                                 }
 
                                 Item {
-                                    Layout.preferredWidth: root.styleButtonWidth
+                                    Layout.preferredWidth: prv.styleButtonWidth
                                     Layout.preferredHeight: 24
 
                                     RoundedRadioButton {
                                         id: rowBracketRadio
+
                                         anchors.centerIn: parent
+
                                         autoExclusive: false
+
                                         navigation.accessible.name: categoryRow.modelData.label + " - " + qsTrc("notation/editstyle/parentheses", "Brackets")
 
                                         Binding {
@@ -284,7 +298,9 @@ StyledFlickable {
                     step: 0.05
                     decimals: 2
                     measureUnitsSymbol: qsTrc("global", "sp")
-                    onValueEdited: newValue => pageModel.internalPadding.value = newValue
+                    onValueEdited: function(newValue) {
+                        pageModel.internalPadding.value = newValue
+                    }
                 }
 
                 StyleResetButton {
@@ -304,7 +320,9 @@ StyledFlickable {
                     step: 0.05
                     decimals: 2
                     measureUnitsSymbol: qsTrc("global", "sp")
-                    onValueEdited: newValue => pageModel.externalPadding.value = newValue
+                    onValueEdited: function(newValue) {
+                        pageModel.externalPadding.value = newValue
+                    }
                 }
 
                 StyleResetButton {
@@ -324,7 +342,9 @@ StyledFlickable {
                     step: 0.05
                     decimals: 2
                     measureUnitsSymbol: qsTrc("global", "sp")
-                    onValueEdited: newValue => pageModel.verticalExtension.value = newValue
+                    onValueEdited: function(newValue) {
+                        pageModel.verticalExtension.value = newValue
+                    }
                 }
 
                 StyleResetButton {
@@ -344,7 +364,9 @@ StyledFlickable {
                     step: 0.05
                     decimals: 2
                     measureUnitsSymbol: qsTrc("global", "sp")
-                    onValueEdited: newValue => pageModel.minHeight.value = newValue
+                    onValueEdited: function(newValue) {
+                        pageModel.minHeight.value = newValue
+                    }
                 }
 
                 StyleResetButton {
@@ -388,7 +410,9 @@ StyledFlickable {
                             step: 0.01
                             decimals: 2
                             measureUnitsSymbol: qsTrc("global", "sp")
-                            onValueEdited: newValue => pageModel.midWidth.value = newValue
+                            onValueEdited: function(newValue) {
+                                pageModel.midWidth.value = newValue
+                            }
                         }
 
                         StyleResetButton {
@@ -410,7 +434,9 @@ StyledFlickable {
                             step: 0.01
                             decimals: 2
                             measureUnitsSymbol: qsTrc("global", "sp")
-                            onValueEdited: newValue => pageModel.endWidth.value = newValue
+                            onValueEdited: function(newValue) {
+                                pageModel.endWidth.value = newValue
+                            }
                         }
 
                         StyleResetButton {
@@ -431,7 +457,9 @@ StyledFlickable {
                             maxValue: 10.0
                             step: 0.01
                             decimals: 2
-                            onValueEdited: newValue => pageModel.curvature.value = newValue
+                            onValueEdited: function(newValue) {
+                                pageModel.curvature.value = newValue
+                            }
                         }
 
                         StyleResetButton {
@@ -467,7 +495,9 @@ StyledFlickable {
                             step: 0.01
                             decimals: 2
                             measureUnitsSymbol: qsTrc("global", "sp")
-                            onValueEdited: newValue => pageModel.bracketLineWidth.value = newValue
+                            onValueEdited: function(newValue) {
+                                pageModel.bracketLineWidth.value = newValue
+                            }
                         }
 
                         StyleResetButton {
@@ -489,7 +519,9 @@ StyledFlickable {
                             step: 0.05
                             decimals: 2
                             measureUnitsSymbol: qsTrc("global", "sp")
-                            onValueEdited: newValue => pageModel.bracketHookLen.value = newValue
+                            onValueEdited: function(newValue) {
+                                pageModel.bracketHookLen.value = newValue
+                            }
                         }
 
                         StyleResetButton {
