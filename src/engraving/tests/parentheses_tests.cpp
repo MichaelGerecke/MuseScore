@@ -860,3 +860,142 @@ TEST_F(Engraving_ParenthesesTests, chordCloneSetsNoteParenthesisTrack)
     delete cloned;
     delete score;
 }
+
+TEST_F(Engraving_ParenthesesTests, bracketExtremeClampingAndDegenerateHookMetrics)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Chord* chord = findChordInMeasure(m1, Fraction(0, 1), 0);
+    ASSERT_TRUE(chord);
+
+    Articulation* artic = Factory::createArticulation(chord);
+    artic->setSymId(SymId::articAccentAbove);
+    artic->setTrack(chord->track());
+    chord->add(artic);
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Add bracket articulation paren"), [&](Transaction& tx) {
+        EditParentheses::addParenthesesToItems(tx, { artic }, ParenthesisStyle::BRACKET);
+    });
+    const ParenthesisGroup* group = chord->findParenthesisGroupForItem(artic);
+    ASSERT_TRUE(group && group->leftParen() && group->rightParen());
+
+    Parenthesis* left = group->leftParen();
+    Parenthesis* right = group->rightParen();
+
+    // Force clamped minimum height (0.25sp), lineWidth > 0.5 * height (0.50sp > 0.125sp), and hookLen = 0sp (< lineWidth)
+    for (Parenthesis* paren : { left, right }) {
+        paren->setTopExtension(-5.0_sp);
+        paren->setBottomExtension(-5.0_sp);
+        paren->setProperty(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, 0.50_sp);
+        paren->setPropertyFlags(Pid::PARENTHESIS_BRACKET_LINE_WIDTH, PropertyFlags::UNSTYLED);
+        paren->setProperty(Pid::PARENTHESIS_BRACKET_HOOK_LEN, 0.0_sp);
+        paren->setPropertyFlags(Pid::PARENTHESIS_BRACKET_HOOK_LEN, PropertyFlags::UNSTYLED);
+    }
+
+    score->doLayout();
+
+    const double scale = left->spatium() * left->ldata()->intrinsicMag();
+    const double expectedHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * scale;
+    const double expectedLineWidth = 0.5 * expectedHeight;
+
+    for (const Parenthesis* paren : { left, right }) {
+        const Parenthesis::LayoutData* ldata = paren->ldata();
+        EXPECT_NEAR(ldata->height(), expectedHeight, 1e-5);
+        EXPECT_NEAR(ldata->midPointThickness(), expectedLineWidth, 1e-5);
+        EXPECT_NEAR(ldata->endPointThickness(), 0.0, 1e-6);
+
+        ASSERT_TRUE(ldata->path.has_value());
+        EXPECT_FALSE(ldata->path.value().isEmpty());
+        const RectF pathBbox = ldata->path.value().boundingRect();
+        EXPECT_TRUE(pathBbox.isValid());
+        EXPECT_NEAR(pathBbox.width(), expectedLineWidth, 1e-5);
+        EXPECT_NEAR(pathBbox.height(), expectedHeight, 1e-5);
+
+        const Shape shape = paren->shape();
+        ASSERT_EQ(shape.elements().size(), 3u);
+        for (const ShapeElement& elem : shape.elements()) {
+            EXPECT_TRUE(elem.isValid());
+            EXPECT_TRUE(std::isfinite(elem.x()) && std::isfinite(elem.y()));
+            EXPECT_GT(elem.width(), 0.0);
+            EXPECT_GT(elem.height(), 0.0);
+        }
+        EXPECT_NEAR(shape.bbox().width(), expectedLineWidth, 1e-5);
+        EXPECT_NEAR(shape.bbox().height(), expectedHeight, 1e-5);
+    }
+
+    EXPECT_LT(left->pos().x(), right->pos().x());
+
+    delete score;
+}
+
+TEST_F(Engraving_ParenthesesTests, harmonyLayoutDataResetAcrossSmuflBracketAndRoundTransitions)
+{
+    MasterScore* score = loadScore(u"single_staff.mscx");
+    ASSERT_TRUE(score);
+
+    Segment* seg = score->firstMeasure()->findSegment(SegmentType::ChordRest, Fraction(0, 1));
+    ASSERT_TRUE(seg);
+
+    Harmony* harmony = Factory::createHarmony(seg);
+    harmony->setTrack(0);
+    harmony->setHarmony(u"Dm7");
+    seg->add(harmony);
+    harmony->setParenthesesMode(ParenthesesMode::BOTH, /*addToLinked*/ false, /*generated*/ false);
+
+    Parenthesis* left = harmony->leftParen();
+    Parenthesis* right = harmony->rightParen();
+    ASSERT_TRUE(left && right);
+
+    // 1) SMuFL glyph active for unmodified round parentheses
+    score->style().set(Sid::harmonyParenUseSmuflSym, true);
+    score->doLayout();
+    EXPECT_NE(left->ldata()->symId(), SymId::noSym);
+    EXPECT_GT(left->ldata()->symScale(), 0.0);
+    EXPECT_FALSE(left->ldata()->path.has_value());
+    EXPECT_FALSE(left->ldata()->hasShoulderWidth);
+
+    // 2) Switch to BRACKET: symId/symScale/hasShoulderWidth must reset cleanly
+    left->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    right->setParenthesisStyle(ParenthesisStyle::BRACKET);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_NEAR(left->ldata()->symScale(), 1.0, 1e-6);
+    EXPECT_FALSE(left->ldata()->hasShoulderWidth);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.0, 1e-6);
+    ASSERT_TRUE(left->ldata()->path.has_value());
+    EXPECT_FALSE(left->ldata()->path.value().isEmpty());
+    EXPECT_EQ(left->shape().elements().size(), 3u);
+
+    // 3) Switch to extended PARENTHESIS: vector fallback sets shoulderWidth & path, keeps symId cleared
+    left->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+    right->setParenthesisStyle(ParenthesisStyle::PARENTHESIS);
+    left->setTopExtension(0.3_sp);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_TRUE(left->ldata()->hasShoulderWidth);
+    EXPECT_GT(left->ldata()->endPointThickness(), 0.0);
+    ASSERT_TRUE(left->ldata()->path.has_value());
+    EXPECT_FALSE(left->ldata()->path.value().isEmpty());
+
+    // 4) Return to unmodified PARENTHESIS with SMuFL enabled: vector path & shoulderWidth must be cleared
+    left->setTopExtension(0.0_sp);
+    score->doLayout();
+    EXPECT_NE(left->ldata()->symId(), SymId::noSym);
+    EXPECT_FALSE(left->ldata()->path.has_value());
+    EXPECT_FALSE(left->ldata()->hasShoulderWidth);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), Parenthesis::PARENTHESIS_END_WIDTH, 1e-6);
+
+    // 5) Disable SMuFL style: returns cleanly to Harmony default vector formula without stale symId/symScale
+    score->style().set(Sid::harmonyParenUseSmuflSym, false);
+    score->doLayout();
+    EXPECT_EQ(left->ldata()->symId(), SymId::noSym);
+    EXPECT_NEAR(left->ldata()->symScale(), 1.0, 1e-6);
+    EXPECT_TRUE(left->ldata()->hasShoulderWidth);
+    EXPECT_NEAR(left->ldata()->endPointThickness(), 0.03, 1e-6);
+    ASSERT_TRUE(left->ldata()->path.has_value());
+    EXPECT_FALSE(left->ldata()->path.value().isEmpty());
+
+    delete score;
+}

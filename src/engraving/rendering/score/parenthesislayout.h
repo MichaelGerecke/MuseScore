@@ -42,34 +42,32 @@ public:
 
     static double computeParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeInternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
-
     static void createPathAndShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void createSmuflShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
+
 private:
     static void layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void applyVerticalExtensions(const Parenthesis* item, Parenthesis::LayoutData* ldata);
-    static bool hasLocalGeometryOverride(const Parenthesis* item);
-    static void finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
-    static void populateStyleLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, double mag, double intrinsicMag);
-    static void createBracketPathAndShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
-    static void layoutParentheses(Parenthesis* leftParen, Parenthesis* rightParen, Shape& dummyItemShape, bool itemAddToSkyline,
-                                  const LayoutContext& ctx);
-
     static void setLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void setClefValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
-    static void setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
-    static void setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
-    static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
     static void setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner, const ParenthesisGroup* group,
                                const LayoutContext& ctx);
     static void setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static void setHarmonyValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void setClefValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static void setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx);
+    static void finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata);
     static void applyShapeToLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
                                          double intrinsicMag, const LayoutContext& ctx);
+    static void applyVerticalExtensions(const Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static bool hasLocalGeometryOverride(const Parenthesis* item);
+    static void populateStyleLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, double mag, double intrinsicMag);
 
+    static void createBracketPathAndShape(Parenthesis* item, Parenthesis::LayoutData* ldata);
+    static void layoutParentheses(Parenthesis* leftParen, Parenthesis* rightParen, Shape& dummyItemShape, bool itemAddToSkyline,
+                                  const LayoutContext& ctx);
     static Shape getParentShape(const EngravingItem* parent);
     static Shape getGroupShape(const EngravingItem* owner, const ParenthesisGroup* group);
     static Shape getNoteShape(const Note* note, Parenthesis* paren);
-
     static bool isInternalParenPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2);
     static double computeMidPointThickness(const Parenthesis* item, double height, double intrinsicMag, double exponent = 0.33);

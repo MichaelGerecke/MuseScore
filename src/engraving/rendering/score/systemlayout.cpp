@@ -2585,11 +2585,8 @@ double SystemLayout::minDistance(const System* top, const System* bottom, const 
 static bool itemIsPlacedAbove(const EngravingItem* item)
 {
     if (item->isParenthesis()) {
-        if (const EngravingItem* owner = item->ownershipParentItem()) {
-            if (const ParenthesisGroup* group = owner->findParenthesisGroup(toParenthesis(item)); group && !group->empty()) {
-                return itemIsPlacedAbove(group->elements().front());
-            }
-            return itemIsPlacedAbove(owner);
+        if (const EngravingItem* target = toParenthesis(item)->targetItem()) {
+            return itemIsPlacedAbove(target);
         }
     }
     if (item->isArticulationFamily()) {

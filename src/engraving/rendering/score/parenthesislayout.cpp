@@ -44,9 +44,15 @@
 using namespace mu::engraving;
 using namespace mu::engraving::rendering::score;
 
-static constexpr Spatium MAX_MID_THICKNESS = 0.2_sp;
+namespace {
+constexpr Spatium MAX_MID_THICKNESS = 0.2_sp;
 
-static PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem* owner)
+struct BracketMetrics {
+    double lineWidth = 0.0;
+    double hookLen = 0.0;
+};
+
+PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem* owner)
 {
     PointF pos;
     for (const EngravingItem* cur = item; cur && cur != owner; cur = cur->layoutParent()) {
@@ -55,7 +61,7 @@ static PointF posRelativeToOwner(const EngravingItem* item, const EngravingItem*
     return pos;
 }
 
-static std::optional<double> validMinHorizontalDistance(const Shape& f, const Shape& s, double spatium)
+std::optional<double> validMinHorizontalDistance(const Shape& f, const Shape& s, double spatium)
 {
     const double dist = HorizontalSpacing::minHorizontalDistance(f, s, spatium);
     if (!std::isfinite(dist) || dist <= -0.5 * DBL_MAX) {
@@ -64,7 +70,7 @@ static std::optional<double> validMinHorizontalDistance(const Shape& f, const Sh
     return dist;
 }
 
-static bool isStandalonePalettePrototype(const Parenthesis* item)
+bool isStandalonePalettePrototype(const Parenthesis* item)
 {
     if (!item || !item->score() || !item->score()->isPaletteScore()) {
         return false;
@@ -74,17 +80,7 @@ static bool isStandalonePalettePrototype(const Parenthesis* item)
     return !owner || owner->type() == ElementType::DUMMY;
 }
 
-static ParenthesesMode resolvedPaletteMode(const Parenthesis* item)
-{
-    const ParenthesesMode mode = item->paletteMode();
-    if (mode != ParenthesesMode::NONE) {
-        return mode;
-    }
-
-    return item->direction() == DirectionH::RIGHT ? ParenthesesMode::RIGHT : ParenthesesMode::LEFT;
-}
-
-static SymId paletteGhostSymbolForTarget(ElementType targetType)
+SymId paletteGhostSymbolForTarget(ElementType targetType)
 {
     switch (targetType) {
     case ElementType::ARTICULATION:
@@ -94,7 +90,7 @@ static SymId paletteGhostSymbolForTarget(ElementType targetType)
     }
 }
 
-static double effectiveRoundMidPointThickness(const Parenthesis* item, const Parenthesis::LayoutData* ldata)
+double effectiveRoundMidPointThickness(const Parenthesis* item, const Parenthesis::LayoutData* ldata)
 {
     const double spatium = item->spatium();
     const double intrinsicMag = ldata->intrinsicMag();
@@ -105,8 +101,18 @@ static double effectiveRoundMidPointThickness(const Parenthesis* item, const Par
     return std::min(ldata->midPointThickness.value(), maxMidPointThickness);
 }
 
-static void appendRoundParenthesisPath(PainterPath& path, double xTip, double height, double shoulderX, double midPointThickness,
-                                       bool leftSide)
+// Clamp lineWidth to at most half the height so opposing hooks never overlap on compact brackets,
+// and ensure hookLen is at least lineWidth so the vertical spine remains visible.
+BracketMetrics computeBracketMetrics(const Parenthesis* item, double height, double scale)
+{
+    const double rawLineWidth = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->bracketLineWidth().val()) * scale;
+    const double lineWidth = height > 0.0 ? std::clamp(rawLineWidth, 0.0, 0.5 * height) : rawLineWidth;
+    const double hookLen = std::max(item->bracketHookLen().val() * scale, lineWidth);
+    return { lineWidth, hookLen };
+}
+
+void appendRoundParenthesisPath(PainterPath& path, double xTip, double height, double shoulderX, double midPointThickness,
+                                bool leftSide)
 {
     const double shoulderYOffset = 0.2 * height;
     const double direction = leftSide ? -1.0 : 1.0;
@@ -125,7 +131,7 @@ static void appendRoundParenthesisPath(PainterPath& path, double xTip, double he
     path.cubicTo(bezier1back, bezier2back, topPt);
 }
 
-static void appendBracketPath(PainterPath& path, double xTip, double height, double lineWidth, double hookLen, bool leftSide)
+void appendBracketPath(PainterPath& path, double xTip, double height, double lineWidth, double hookLen, bool leftSide)
 {
     const double direction = leftSide ? -1.0 : 1.0;
     const double outerX = xTip + direction * hookLen;
@@ -141,6 +147,7 @@ static void appendBracketPath(PainterPath& path, double xTip, double height, dou
     path.lineTo(PointF(xTip, lineWidth));
     path.closeSubpath();
 }
+} // namespace
 
 void ParenthesisLayout::layoutParentheses(const EngravingItem* parent, const LayoutContext& ctx)
 {
@@ -273,107 +280,6 @@ void ParenthesisLayout::layoutChordParentheses(const Chord* chord, const LayoutC
     }
 }
 
-void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* rightParen, Shape& dummyItemShape, bool itemAddToSkyline,
-                                          const LayoutContext& ctx)
-{
-    UNUSED(ctx);
-    if (!leftParen && !rightParen) {
-        return;
-    }
-
-    if (!leftParen || !rightParen) {
-        // 1 parenthesis
-        Parenthesis* paren = leftParen ? leftParen : rightParen;
-        Parenthesis::LayoutData* ldata = paren->mutldata();
-        const bool leftBracket = paren->direction() == DirectionH::LEFT;
-        if (itemAddToSkyline) {
-            if (!leftBracket) {
-                // Space against existing item shape
-                if (const std::optional<double> minDist
-                        = validMinHorizontalDistance(dummyItemShape, paren->shape().translated(ldata->pos()), paren->spatium())) {
-                    ldata->moveX(*minDist);
-                }
-            } else {
-                // Space following item shape against this
-                if (const std::optional<double> minDist
-                        = validMinHorizontalDistance(paren->shape().translated(ldata->pos()), dummyItemShape, paren->spatium())) {
-                    ldata->moveX(-*minDist);
-                }
-            }
-        }
-
-        return;
-    }
-
-    // 2 parentheses
-    assert(leftParen && rightParen);
-
-    if (!itemAddToSkyline) {
-        return;
-    }
-
-    Parenthesis::LayoutData* leftLdata = leftParen->mutldata();
-    Parenthesis::LayoutData* rightLdata = rightParen->mutldata();
-
-    const double itemLeftX = dummyItemShape.bbox().x();
-    const double parentWidth = dummyItemShape.bbox().width();
-    const double itemRightX = itemLeftX + parentWidth;
-
-    if (const std::optional<double> leftParenPadding
-            = validMinHorizontalDistance(leftParen->shape().translated(leftLdata->pos()), dummyItemShape, leftParen->spatium())) {
-        leftLdata->moveX(-*leftParenPadding);
-    }
-
-    const Shape leftShape = leftParen->shape().translated(leftLdata->pos() + leftParen->staffOffset());
-    const Shape rightShape = rightParen->shape().translated(rightLdata->pos());
-    const std::optional<double> rightAgainstItem = validMinHorizontalDistance(dummyItemShape, rightShape, rightParen->spatium());
-    const std::optional<double> rightAgainstLeft = validMinHorizontalDistance(leftShape, rightShape, rightParen->spatium());
-
-    const double baseRight = rightAgainstItem.value_or(0.0);
-    const double rightParenPadding = rightAgainstLeft.has_value()
-                                     ? std::max(baseRight, *rightAgainstLeft)
-                                     : baseRight;
-    rightLdata->moveX(rightParenPadding);
-
-    const bool hasBracket = leftParen->parenthesisStyle() == ParenthesisStyle::BRACKET
-                            || rightParen->parenthesisStyle() == ParenthesisStyle::BRACKET;
-    if (hasBracket) {
-        // Split hook clearance evenly across both brackets to keep narrow symbol centered
-        if (rightAgainstLeft.has_value() && *rightAgainstLeft > baseRight) {
-            const double shift = 0.5 * (*rightAgainstLeft - baseRight);
-            leftLdata->moveX(-shift);
-            rightLdata->moveX(-shift);
-        }
-        return;
-    }
-
-    if (!rightAgainstLeft.has_value()) {
-        return;
-    }
-
-    // If the right parenthesis has been padded against the left parenthesis, this means the parenthesis -> parenthesis padding distance
-    // is larger than the width of the item the parentheses surrounds. In this case, the result is visually unbalanced.  Move both parens
-    // to the left (relative to the segment) in order to centre the item: (b  ) -> ( b )
-    const double itemWidth = parentWidth;
-    double parenPadding = computeInternalParenthesisPadding(leftParen, rightParen);
-
-    if (itemWidth >= parenPadding) {
-        return;
-    }
-
-    // Move parentheses to place item in the middle
-    const double leftParenX = leftLdata->pos().x() + leftParen->ldata()->bbox().x() + leftParen->ldata()->midPointThickness;
-    const double rightParenX = rightLdata->pos().x() + rightParen->ldata()->bbox().x() + rightParen->width()
-                               - rightParen->ldata()->midPointThickness;
-
-    const double leftParenToItem = itemLeftX - leftParenX;
-    const double itemToRightParen = rightParenX - itemRightX;
-    const double parenToItemDist = (leftParenToItem + itemToRightParen) / 2;
-
-    leftLdata->moveX(-(parenToItemDist - leftParenToItem));
-    rightLdata->moveX(-(itemToRightParen - parenToItemDist));
-}
-
 void ParenthesisLayout::layoutParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
 {
     if (isStandalonePalettePrototype(item)) {
@@ -395,214 +301,6 @@ void ParenthesisLayout::layoutParenthesis(Parenthesis* item, Parenthesis::Layout
     }
 }
 
-void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
-{
-    UNUSED(ctx);
-
-    static constexpr double PALETTE_BASE_HEIGHT_SP = 2.0;
-    static constexpr double PALETTE_MAX_EXTENSION_SP = 1.5;
-    static constexpr double PALETTE_MAX_HEIGHT_SP = 4.0;
-    static constexpr double PALETTE_ROUND_MIN_HALF_GAP_SP = 0.275;
-    static constexpr double PALETTE_BRACKET_MIN_HALF_GAP_SP = 0.20;
-    static constexpr double PALETTE_GHOST_TARGET_HEIGHT_RATIO = 0.55;
-    static constexpr double PALETTE_GHOST_MAX_WIDTH_RATIO = 0.85;
-    static constexpr double PALETTE_GHOST_CLEARANCE_SP = 0.18;
-
-    ldata->setIsSkipDraw(false);
-    ldata->setPos(PointF());
-    ldata->reset();
-    ldata->path.reset();
-    ldata->shoulderWidth.reset();
-    ldata->hasShoulderWidth = false;
-    ldata->symId.reset();
-    ldata->paletteGhostSymId.reset();
-    ldata->paletteGhostPos.reset();
-    ldata->paletteGhostScale.reset();
-
-    const double spatium = item->spatium();
-    if (!std::isfinite(spatium) || spatium <= 0.0) {
-        ldata->setShape(Shape());
-        return;
-    }
-
-    ldata->setMag(1.0);
-    ldata->intrinsicMag = 1.0;
-
-    // Clamp extensions so extreme custom presets remain legible inside the palette tile
-    const double baseHeight = PALETTE_BASE_HEIGHT_SP * spatium;
-    const double topExt = std::clamp(item->topExtension().val(), -PALETTE_MAX_EXTENSION_SP, PALETTE_MAX_EXTENSION_SP) * spatium;
-    const double bottomExt = std::clamp(item->bottomExtension().val(), -PALETTE_MAX_EXTENSION_SP, PALETTE_MAX_EXTENSION_SP) * spatium;
-    const double minHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * spatium;
-    const double maxHeight = PALETTE_MAX_HEIGHT_SP * spatium;
-    const double height = std::clamp(baseHeight + topExt + bottomExt, minHeight, maxHeight);
-
-    ldata->baseHeight = baseHeight;
-    ldata->startY = 0.0;
-    ldata->height = height;
-
-    populateStyleLayoutValues(item, ldata, /*mag*/ 1.0, /*intrinsicMag*/ 1.0);
-
-    const ParenthesesMode mode = resolvedPaletteMode(item);
-    const bool drawPair = mode == ParenthesesMode::BOTH;
-    const bool drawLeft = drawPair || mode == ParenthesesMode::LEFT;
-    const bool drawRight = drawPair || mode == ParenthesesMode::RIGHT;
-
-    SymId ghostSym = paletteGhostSymbolForTarget(item->paletteTargetType());
-    double ghostScale = 1.0;
-    RectF ghostBbox;
-    if (ghostSym != SymId::noSym) {
-        ghostBbox = item->symBbox(ghostSym);
-        if (ghostBbox.width() > 0.0 && ghostBbox.height() > 0.0) {
-            // Keep ghost size anchored to the reference height
-            const double ghostRefHeight = std::min(height, baseHeight);
-            const double scaleByHeight = (PALETTE_GHOST_TARGET_HEIGHT_RATIO * ghostRefHeight) / ghostBbox.height();
-            const double scaleByWidth = (PALETTE_GHOST_MAX_WIDTH_RATIO * ghostRefHeight) / ghostBbox.width();
-            ghostScale = std::clamp(std::min(scaleByHeight, scaleByWidth), 0.20, 1.80);
-        } else {
-            ghostSym = SymId::noSym;
-        }
-    }
-
-    const bool hasGhost = ghostSym != SymId::noSym;
-    const bool needsHorizontalOffset = drawPair || hasGhost;
-    const double ghostHalfWidth = hasGhost ? 0.5 * ghostBbox.width() * ghostScale : 0.0;
-    const double ghostHalfHeight = hasGhost ? 0.5 * ghostBbox.height() * ghostScale : 0.0;
-    const double ghostClearance = PALETTE_GHOST_CLEARANCE_SP * spatium;
-
-    PainterPath path;
-    RectF visualBbox;
-    auto uniteBbox = [&visualBbox](const RectF& rect) {
-        if (!visualBbox.isValid()) {
-            visualBbox = rect;
-        } else {
-            visualBbox.unite(rect);
-        }
-    };
-
-    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
-        const double lineWidth = std::clamp(std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->bracketLineWidth().val()) * spatium,
-                                            0.0, 0.5 * height);
-        const double hookLen = std::max(item->bracketHookLen().val() * spatium, lineWidth);
-        ldata->midPointThickness.set_value(lineWidth);
-
-        if (!muse::RealIsNull(lineWidth)) {
-            double halfGap = 0.0;
-            if (needsHorizontalOffset) {
-                halfGap = PALETTE_BRACKET_MIN_HALF_GAP_SP * spatium;
-                if (hasGhost) {
-                    const double innerSpineReach = std::max(0.0, hookLen - lineWidth);
-                    halfGap = std::max(halfGap, ghostHalfWidth + ghostClearance - innerSpineReach);
-                    if (ghostHalfHeight > std::max(0.0, 0.5 * height - lineWidth)) {
-                        halfGap = std::max(halfGap, ghostHalfWidth + 0.15 * spatium);
-                    }
-                }
-            }
-
-            if (drawLeft) {
-                const double xTip = needsHorizontalOffset ? -halfGap : 0.0;
-                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ true);
-                uniteBbox(RectF(PointF(xTip - hookLen, 0.0), PointF(xTip, height)).normalized());
-            }
-            if (drawRight) {
-                const double xTip = needsHorizontalOffset ? halfGap : 0.0;
-                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ false);
-                uniteBbox(RectF(PointF(xTip, 0.0), PointF(xTip + hookLen, height)).normalized());
-            }
-        }
-    } else {
-        const double midPointThickness = effectiveRoundMidPointThickness(item, ldata);
-        const double shoulderX = ldata->hasShoulderWidth ? ldata->shoulderWidth.value() : 0.0;
-        const double strokeWidth = ldata->endPointThickness * spatium;
-        const double halfStroke = 0.5 * strokeWidth;
-
-        // Exact horizontal bounds of the cubic Bezier curves (handles curvature == 0.0 cleanly)
-        const double outerReach = 0.75 * (shoulderX + midPointThickness) + halfStroke;
-        const double innerBulge = std::max(0.0, 0.75 * (midPointThickness - shoulderX)) + halfStroke;
-
-        double halfGap = 0.0;
-        if (needsHorizontalOffset) {
-            halfGap = PALETTE_ROUND_MIN_HALF_GAP_SP * spatium;
-            if (hasGhost) {
-                const double innerBellyOffset = 0.75 * (shoulderX - midPointThickness) - halfStroke;
-                halfGap = std::max(halfGap, ghostHalfWidth + ghostClearance - innerBellyOffset);
-                if (ghostHalfHeight > 0.35 * height) {
-                    halfGap = std::max(halfGap, ghostHalfWidth + 0.15 * spatium + halfStroke);
-                }
-            }
-        }
-
-        if (drawLeft) {
-            const double xTip = needsHorizontalOffset ? -halfGap : 0.0;
-            appendRoundParenthesisPath(path, xTip, height, shoulderX, midPointThickness, /*leftSide*/ true);
-            uniteBbox(RectF(PointF(xTip - outerReach, -halfStroke), PointF(xTip + innerBulge, height + halfStroke)).normalized());
-        }
-        if (drawRight) {
-            const double xTip = needsHorizontalOffset ? halfGap : 0.0;
-            appendRoundParenthesisPath(path, xTip, height, shoulderX, midPointThickness, /*leftSide*/ false);
-            uniteBbox(RectF(PointF(xTip - innerBulge, -halfStroke), PointF(xTip + outerReach, height + halfStroke)).normalized());
-        }
-    }
-
-    if (ghostSym != SymId::noSym) {
-        const double centerY = 0.5 * height;
-        const PointF ghostPos(-ghostBbox.center().x() * ghostScale,
-                              centerY - ghostBbox.center().y() * ghostScale);
-        ldata->paletteGhostSymId = ghostSym;
-        ldata->paletteGhostPos = ghostPos;
-        ldata->paletteGhostScale = ghostScale;
-
-        const RectF drawnGhostRect(ghostPos.x() + ghostBbox.x() * ghostScale,
-                                   ghostPos.y() + ghostBbox.y() * ghostScale,
-                                   ghostBbox.width() * ghostScale,
-                                   ghostBbox.height() * ghostScale);
-        uniteBbox(drawnGhostRect);
-    }
-
-    ldata->path = path;
-    ldata->setShape(visualBbox.isValid() ? Shape(visualBbox, item) : Shape());
-    ldata->setPos(PointF());
-}
-
-bool ParenthesisLayout::isInternalParenPadding(const EngravingItem* item1, const EngravingItem* item2)
-{
-    const Chord* chord1 = toChord(item1->findAncestor(ElementType::CHORD));
-    const Chord* chord2 = toChord(item2->findAncestor(ElementType::CHORD));
-    const EngravingObject* parent1 = item1->ownershipParent();
-    const EngravingObject* parent2 = item2->ownershipParent();
-
-    bool internalPadding = (item1->isParenthesis() && parent1 == item2)
-                           || (item2->isParenthesis() && parent2 == item1)
-                           || parent1 == parent2
-                           || (chord1 && chord2 && chord1 == chord2);
-
-    return internalPadding;
-}
-
-double ParenthesisLayout::computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2)
-{
-    const Parenthesis* paren = item1->isParenthesis() ? toParenthesis(item1) : toParenthesis(item2);
-    const EngravingItem* parent = paren ? paren->ownershipParentItem() : nullptr;
-    if (!parent) {
-        return 0.0;
-    }
-
-    const EngravingItem* paddingTarget = parent;
-    if (const ParenthesisGroup* group = parent->findParenthesisGroup(paren); group && !group->empty()) {
-        paddingTarget = group->elements().front();
-    }
-
-    ElementType type1 = item1->type();
-    ElementType type2 = item2->type();
-
-    const ParenPaddingTable& paddingTable = parent->score()->paddingTables().parenthesisPaddingTableFor(paddingTarget);
-
-    double padding = paddingTable.padding(type1, type2);
-
-    double scaling = (item1->mag() + item2->mag()) / 2;
-    padding *= scaling;
-    return padding;
-}
-
 double ParenthesisLayout::computeParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2)
 {
     if (isInternalParenPadding(item1, item2)) {
@@ -617,7 +315,7 @@ double ParenthesisLayout::computeInternalParenthesisPadding(const EngravingItem*
     bool parenFirst = item1->isParenthesis();
     const Parenthesis* paren = parenFirst ? toParenthesis(item1) : toParenthesis(item2);
     const EngravingItem* owner = paren ? paren->ownershipParentItem() : nullptr;
-    const ParenthesisGroup* group = owner ? owner->findParenthesisGroup(paren) : nullptr;
+    const ParenthesisGroup* group = paren ? paren->enclosingGroup() : nullptr;
     const EngravingItem* other = parenFirst ? item2 : item1;
     const double spatium = item1->style().spatium();
     const double scaling = (item1->mag() + item2->mag()) / 2;
@@ -749,13 +447,13 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
     PointF startPoint;
     const double strokeWidth = ldata->endPointThickness * spatium * ldata->intrinsicMag();
     const double midThickness = std::max(2.0 * midPointThickness, strokeWidth);
-    int nbShapes = round(2.0 * heightInSpatium);
+    int nbShapes = static_cast<int>(std::lround(2.0 * heightInSpatium));
     nbShapes = std::clamp(nbShapes, 3, 10);
     const PointF bezier1mid = bezier1for - PointF(midPointThickness * direction, 0.0);
     const PointF bezier2mid = bezier2for - PointF(midPointThickness * direction, 0.0);
     const CubicBezier b(startPoint, bezier1mid, bezier2mid, endNormalised);
     for (int i = 1; i <= nbShapes; i++) {
-        double percent = pow(sin(0.5 * M_PI * (double(i) / double(nbShapes))), 2);
+        double percent = std::pow(std::sin(0.5 * M_PI * (static_cast<double>(i) / static_cast<double>(nbShapes))), 2.0);
         const PointF point = b.pointAtPercent(percent);
         RectF re = RectF(startPoint, point).normalized();
         const double taper = 1.0 - 2.0 * std::abs(0.5 - percent);
@@ -773,59 +471,173 @@ void ParenthesisLayout::createPathAndShape(Parenthesis* item, Parenthesis::Layou
     item->setPos(start);
 }
 
-void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis::LayoutData* ldata)
-{
-    const double spatium = item->spatium();
-    const bool leftBracket = item->direction() == DirectionH::LEFT;
-    const double startY = ldata->startY;
-    const double height = ldata->height;
-    const double xPos = ldata->pos().x();
-    const double intrinsicMag = ldata->intrinsicMag();
-
-    if (!std::isfinite(height) || height <= 0.0) {
-        LOGE() << "Error: bracket height is invalid";
-        return;
-    }
-
-    const double lineWidth = std::clamp(std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->bracketLineWidth().val())
-                                        * spatium * intrinsicMag,
-                                        0.0, 0.5 * height);
-    const double hookLen = std::max(item->bracketHookLen().val() * spatium * intrinsicMag, lineWidth);
-    ldata->midPointThickness.set_value(lineWidth);
-
-    if (muse::RealIsNull(lineWidth)) {
-        ldata->path = PainterPath();
-        ldata->setShape(Shape());
-        item->setPos(PointF(xPos, startY));
-        return;
-    }
-
-    // Place inner hook tips at x = 0 so local coordinates match round parentheses
-    PainterPath path;
-    appendBracketPath(path, /*xTip*/ 0.0, height, lineWidth, hookLen, leftBracket);
-    ldata->path = path;
-
-    const double direction = leftBracket ? -1.0 : 1.0;
-    const double outerX = direction * hookLen;
-    const double innerX = direction * (hookLen - lineWidth);
-    const double tipX = 0.0;
-
-    // Use three rectangles so enclosed symbols can extend into the bracket cutout
-    Shape shape(Shape::Type::Composite);
-    shape.add(RectF(PointF(outerX, 0.0), PointF(innerX, height)).normalized(), item);
-    shape.add(RectF(PointF(outerX, 0.0), PointF(tipX, lineWidth)).normalized(), item);
-    shape.add(RectF(PointF(outerX, height - lineWidth), PointF(tipX, height)).normalized(), item);
-    ldata->setShape(shape);
-
-    item->setPos(PointF(xPos, startY));
-}
-
 void ParenthesisLayout::createSmuflShape(Parenthesis* item, Parenthesis::LayoutData* ldata)
 {
     Shape bbox = Shape(item->symBbox(ldata->symId), item);
     double scale = item->ldata()->symScale;
     bbox.scale(SizeF(scale, scale));
     ldata->setShape(bbox);
+}
+
+void ParenthesisLayout::layoutPaletteParenthesis(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
+{
+    UNUSED(ctx);
+
+    static constexpr double PALETTE_BASE_HEIGHT_SP = 2.0;
+    static constexpr double PALETTE_MAX_EXTENSION_SP = 1.5;
+    static constexpr double PALETTE_MAX_HEIGHT_SP = 4.0;
+    static constexpr double PALETTE_ROUND_MIN_HALF_GAP_SP = 0.275;
+    static constexpr double PALETTE_BRACKET_MIN_HALF_GAP_SP = 0.20;
+    static constexpr double PALETTE_GHOST_TARGET_HEIGHT_RATIO = 0.55;
+    static constexpr double PALETTE_GHOST_MAX_WIDTH_RATIO = 0.85;
+    static constexpr double PALETTE_GHOST_CLEARANCE_SP = 0.18;
+
+    ldata->setIsSkipDraw(false);
+    ldata->setPos(PointF());
+    ldata->reset();
+
+    const double spatium = item->spatium();
+    if (!std::isfinite(spatium) || spatium <= 0.0) {
+        ldata->setShape(Shape());
+        return;
+    }
+
+    ldata->setMag(1.0);
+    ldata->intrinsicMag = 1.0;
+
+    // Clamp extensions so extreme custom presets remain legible inside the palette tile
+    const double baseHeight = PALETTE_BASE_HEIGHT_SP * spatium;
+    const double topExt = std::clamp(item->topExtension().val(), -PALETTE_MAX_EXTENSION_SP, PALETTE_MAX_EXTENSION_SP) * spatium;
+    const double bottomExt = std::clamp(item->bottomExtension().val(), -PALETTE_MAX_EXTENSION_SP, PALETTE_MAX_EXTENSION_SP) * spatium;
+    const double minHeight = Parenthesis::MIN_CLAMPED_HEIGHT.val() * spatium;
+    const double maxHeight = PALETTE_MAX_HEIGHT_SP * spatium;
+    const double height = std::clamp(baseHeight + topExt + bottomExt, minHeight, maxHeight);
+
+    ldata->baseHeight = baseHeight;
+    ldata->startY = 0.0;
+    ldata->height = height;
+
+    populateStyleLayoutValues(item, ldata, /*mag*/ 1.0, /*intrinsicMag*/ 1.0);
+
+    const ParenthesesMode mode = item->effectiveApplyMode();
+    const bool drawPair = mode == ParenthesesMode::BOTH;
+    const bool drawLeft = drawPair || mode == ParenthesesMode::LEFT;
+    const bool drawRight = drawPair || mode == ParenthesesMode::RIGHT;
+
+    SymId ghostSym = paletteGhostSymbolForTarget(item->paletteTargetType());
+    double ghostScale = 1.0;
+    RectF ghostBbox;
+    if (ghostSym != SymId::noSym) {
+        ghostBbox = item->symBbox(ghostSym);
+        if (ghostBbox.width() > 0.0 && ghostBbox.height() > 0.0) {
+            // Keep ghost size anchored to the reference height
+            const double ghostRefHeight = std::min(height, baseHeight);
+            const double scaleByHeight = (PALETTE_GHOST_TARGET_HEIGHT_RATIO * ghostRefHeight) / ghostBbox.height();
+            const double scaleByWidth = (PALETTE_GHOST_MAX_WIDTH_RATIO * ghostRefHeight) / ghostBbox.width();
+            ghostScale = std::clamp(std::min(scaleByHeight, scaleByWidth), 0.20, 1.80);
+        } else {
+            ghostSym = SymId::noSym;
+        }
+    }
+
+    const bool hasGhost = ghostSym != SymId::noSym;
+    const bool needsHorizontalOffset = drawPair || hasGhost;
+    const double ghostHalfWidth = hasGhost ? 0.5 * ghostBbox.width() * ghostScale : 0.0;
+    const double ghostHalfHeight = hasGhost ? 0.5 * ghostBbox.height() * ghostScale : 0.0;
+    const double ghostClearance = PALETTE_GHOST_CLEARANCE_SP * spatium;
+
+    PainterPath path;
+    RectF visualBbox;
+    auto uniteBbox = [&visualBbox](const RectF& rect) {
+        if (!visualBbox.isValid()) {
+            visualBbox = rect;
+        } else {
+            visualBbox.unite(rect);
+        }
+    };
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
+        const BracketMetrics metrics = computeBracketMetrics(item, height, spatium);
+        const double lineWidth = metrics.lineWidth;
+        const double hookLen = metrics.hookLen;
+        ldata->midPointThickness.set_value(lineWidth);
+
+        if (!muse::RealIsNull(lineWidth)) {
+            double halfGap = 0.0;
+            if (needsHorizontalOffset) {
+                halfGap = PALETTE_BRACKET_MIN_HALF_GAP_SP * spatium;
+                if (hasGhost) {
+                    const double innerSpineReach = std::max(0.0, hookLen - lineWidth);
+                    halfGap = std::max(halfGap, ghostHalfWidth + ghostClearance - innerSpineReach);
+                    if (ghostHalfHeight > std::max(0.0, 0.5 * height - lineWidth)) {
+                        halfGap = std::max(halfGap, ghostHalfWidth + 0.15 * spatium);
+                    }
+                }
+            }
+
+            if (drawLeft) {
+                const double xTip = needsHorizontalOffset ? -halfGap : 0.0;
+                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ true);
+                uniteBbox(RectF(PointF(xTip - hookLen, 0.0), PointF(xTip, height)).normalized());
+            }
+            if (drawRight) {
+                const double xTip = needsHorizontalOffset ? halfGap : 0.0;
+                appendBracketPath(path, xTip, height, lineWidth, hookLen, /*leftSide*/ false);
+                uniteBbox(RectF(PointF(xTip, 0.0), PointF(xTip + hookLen, height)).normalized());
+            }
+        }
+    } else {
+        const double midPointThickness = effectiveRoundMidPointThickness(item, ldata);
+        const double shoulderX = ldata->hasShoulderWidth ? ldata->shoulderWidth.value() : 0.0;
+        const double strokeWidth = ldata->endPointThickness * spatium;
+        const double halfStroke = 0.5 * strokeWidth;
+
+        // Exact horizontal bounds of the cubic Bezier curves (handles curvature == 0.0 cleanly)
+        const double outerReach = 0.75 * (shoulderX + midPointThickness) + halfStroke;
+        const double innerBulge = std::max(0.0, 0.75 * (midPointThickness - shoulderX)) + halfStroke;
+
+        double halfGap = 0.0;
+        if (needsHorizontalOffset) {
+            halfGap = PALETTE_ROUND_MIN_HALF_GAP_SP * spatium;
+            if (hasGhost) {
+                const double innerBellyOffset = 0.75 * (shoulderX - midPointThickness) - halfStroke;
+                halfGap = std::max(halfGap, ghostHalfWidth + ghostClearance - innerBellyOffset);
+                if (ghostHalfHeight > 0.35 * height) {
+                    halfGap = std::max(halfGap, ghostHalfWidth + 0.15 * spatium + halfStroke);
+                }
+            }
+        }
+
+        if (drawLeft) {
+            const double xTip = needsHorizontalOffset ? -halfGap : 0.0;
+            appendRoundParenthesisPath(path, xTip, height, shoulderX, midPointThickness, /*leftSide*/ true);
+            uniteBbox(RectF(PointF(xTip - outerReach, -halfStroke), PointF(xTip + innerBulge, height + halfStroke)).normalized());
+        }
+        if (drawRight) {
+            const double xTip = needsHorizontalOffset ? halfGap : 0.0;
+            appendRoundParenthesisPath(path, xTip, height, shoulderX, midPointThickness, /*leftSide*/ false);
+            uniteBbox(RectF(PointF(xTip - innerBulge, -halfStroke), PointF(xTip + outerReach, height + halfStroke)).normalized());
+        }
+    }
+
+    if (ghostSym != SymId::noSym) {
+        const double centerY = 0.5 * height;
+        const PointF ghostPos(-ghostBbox.center().x() * ghostScale,
+                              centerY - ghostBbox.center().y() * ghostScale);
+        ldata->paletteGhostSymId = ghostSym;
+        ldata->paletteGhostPos = ghostPos;
+        ldata->paletteGhostScale = ghostScale;
+
+        const RectF drawnGhostRect(ghostPos.x() + ghostBbox.x() * ghostScale,
+                                   ghostPos.y() + ghostBbox.y() * ghostScale,
+                                   ghostBbox.width() * ghostScale,
+                                   ghostBbox.height() * ghostScale);
+        uniteBbox(drawnGhostRect);
+    }
+
+    ldata->path = path;
+    ldata->setShape(visualBbox.isValid() ? Shape(visualBbox, item) : Shape());
+    ldata->setPos(PointF());
 }
 
 void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
@@ -838,15 +650,8 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
     ldata->setIsSkipDraw(false);
     ldata->setPos(PointF());
     ldata->reset();
-    ldata->path.reset();
-    ldata->shoulderWidth.reset();
-    ldata->hasShoulderWidth = false;
-    ldata->symId.reset();
-    ldata->paletteGhostSymId.reset();
-    ldata->paletteGhostPos.reset();
-    ldata->paletteGhostScale.reset();
 
-    if (const ParenthesisGroup* group = owner->findParenthesisGroup(item)) {
+    if (const ParenthesisGroup* group = item->enclosingGroup()) {
         setGroupValues(item, ldata, owner, group, ctx);
         return;
     }
@@ -878,38 +683,48 @@ void ParenthesisLayout::setLayoutValues(Parenthesis* item, Parenthesis::LayoutDa
     }
 }
 
-void ParenthesisLayout::setClefValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
+void ParenthesisLayout::setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
+                                       const ParenthesisGroup* group, const LayoutContext& ctx)
 {
-    const EngravingItem* parent = item->ownershipParentItem();
-    const Fraction tick = parent->tick();
-    const Measure* measure = item->findMeasure();
-
-    double offset = -parent->pos().y();
-
-    if (!measure || tick != measure->endTick()) {
-        ldata->startY.mut_value() += offset;
+    Shape groupShape = getGroupShape(owner, group);
+    if (groupShape.empty()) {
+        ldata->setIsSkipDraw(true);
         return;
     }
 
-    const double spatium = item->spatium();
-    const Staff* staff = parent->staff();
-    const Fraction tickPrev = tick - Fraction::eps();
-    const StaffType* st = staff->staffType(tick);
-    const StaffType* stPrev = !tickPrev.negative() ? item->staff()->staffType(tickPrev) : nullptr;
+    double maxMag = owner->mag();
+    double maxIntrinsicMag = computeIntrinsicMag(owner);
+    bool foundActive = false;
+    for (const EngravingItem* el : group->elements()) {
+        if (!el || el->ldata()->isSkipDraw()) {
+            continue;
+        }
+        if (!foundActive) {
+            maxMag = el->mag();
+            maxIntrinsicMag = computeIntrinsicMag(el);
+            foundActive = true;
+        } else {
+            maxMag = std::max(maxMag, el->mag());
+            maxIntrinsicMag = std::max(maxIntrinsicMag, computeIntrinsicMag(el));
+        }
+    }
 
-    offset += (st->yoffset().val() - (stPrev ? stPrev->yoffset().val() : 0)) * spatium;
-    ldata->startY.mut_value() += offset;
+    applyShapeToLayoutValues(item, ldata, groupShape, maxMag, maxIntrinsicMag, ctx);
 }
 
-void ParenthesisLayout::setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
+void ParenthesisLayout::setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
 {
-    const TimeSig* parentTs = toTimeSig(item->ownershipParent());
-    if (ctx.conf().styleV(Sid::timeSigPlacement).value<TimeSigPlacement>() == TimeSigPlacement::NORMAL) {
+    EngravingItem* parent = item->layoutParent();
+    if (!parent) {
         return;
     }
 
-    double yOffset = -parentTs->pos().y();
-    ldata->startY.mut_value() += yOffset;
+    Shape targetShape = getParentShape(parent);
+    if (targetShape.empty() && parent->ldata()->bbox().isValid()) {
+        targetShape.add(parent->ldata()->bbox(), parent);
+    }
+
+    applyShapeToLayoutValues(item, ldata, targetShape, parent->mag(), computeIntrinsicMag(parent), ctx);
 }
 
 void ParenthesisLayout::setChordValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
@@ -1029,48 +844,53 @@ void ParenthesisLayout::setHarmonyValues(Parenthesis* item, Parenthesis::LayoutD
     ldata->setPosX(item->direction() == DirectionH::RIGHT ? bbox.right() + PADDING : bbox.left() - PADDING);
 }
 
-void ParenthesisLayout::setGroupValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const EngravingItem* owner,
-                                       const ParenthesisGroup* group, const LayoutContext& ctx)
+void ParenthesisLayout::setClefValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
 {
-    Shape groupShape = getGroupShape(owner, group);
-    if (groupShape.empty()) {
-        ldata->setIsSkipDraw(true);
+    const EngravingItem* parent = item->ownershipParentItem();
+    const Fraction tick = parent->tick();
+    const Measure* measure = item->findMeasure();
+
+    double offset = -parent->pos().y();
+
+    if (!measure || tick != measure->endTick()) {
+        ldata->startY.mut_value() += offset;
         return;
     }
 
-    double maxMag = owner->mag();
-    double maxIntrinsicMag = computeIntrinsicMag(owner);
-    bool foundActive = false;
-    for (const EngravingItem* el : group->elements()) {
-        if (!el || el->ldata()->isSkipDraw()) {
-            continue;
-        }
-        if (!foundActive) {
-            maxMag = el->mag();
-            maxIntrinsicMag = computeIntrinsicMag(el);
-            foundActive = true;
-        } else {
-            maxMag = std::max(maxMag, el->mag());
-            maxIntrinsicMag = std::max(maxIntrinsicMag, computeIntrinsicMag(el));
-        }
-    }
+    const double spatium = item->spatium();
+    const Staff* staff = parent->staff();
+    const Fraction tickPrev = tick - Fraction::eps();
+    const StaffType* st = staff->staffType(tick);
+    const StaffType* stPrev = !tickPrev.negative() ? item->staff()->staffType(tickPrev) : nullptr;
 
-    applyShapeToLayoutValues(item, ldata, groupShape, maxMag, maxIntrinsicMag, ctx);
+    offset += (st->yoffset().val() - (stPrev ? stPrev->yoffset().val() : 0)) * spatium;
+    ldata->startY.mut_value() += offset;
 }
 
-void ParenthesisLayout::setDefaultValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
+void ParenthesisLayout::setTimeSigValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const LayoutContext& ctx)
 {
-    EngravingItem* parent = item->layoutParent();
-    if (!parent) {
+    const TimeSig* parentTs = toTimeSig(item->ownershipParent());
+    if (ctx.conf().styleV(Sid::timeSigPlacement).value<TimeSigPlacement>() == TimeSigPlacement::NORMAL) {
         return;
     }
 
-    Shape targetShape = getParentShape(parent);
-    if (targetShape.empty() && parent->ldata()->bbox().isValid()) {
-        targetShape.add(parent->ldata()->bbox(), parent);
-    }
+    double yOffset = -parentTs->pos().y();
+    ldata->startY.mut_value() += yOffset;
+}
 
-    applyShapeToLayoutValues(item, ldata, targetShape, parent->mag(), computeIntrinsicMag(parent), ctx);
+void ParenthesisLayout::finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
+{
+    ldata->intrinsicMag = 1.0;
+    applyVerticalExtensions(item, ldata);
+
+    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasLocalGeometryOverride(item)) {
+        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
+    } else {
+        ldata->endPointThickness.set_value(Parenthesis::PARENTHESIS_END_WIDTH);
+        if (!muse::RealIsEqual(ldata->height, ldata->baseHeight)) {
+            ldata->midPointThickness.set_value(ldata->height / 60.0 * ldata->mag());
+        }
+    }
 }
 
 void ParenthesisLayout::applyShapeToLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, const Shape& targetShape, double mag,
@@ -1170,27 +990,12 @@ bool ParenthesisLayout::hasLocalGeometryOverride(const Parenthesis* item)
            || isOverridden(Pid::PARENTHESIS_CURVATURE, Sid::parenthesisCurvature);
 }
 
-void ParenthesisLayout::finalizeMeasureParenthesisValues(Parenthesis* item, Parenthesis::LayoutData* ldata)
-{
-    ldata->intrinsicMag = 1.0;
-    applyVerticalExtensions(item, ldata);
-
-    if (item->parenthesisStyle() == ParenthesisStyle::BRACKET || hasLocalGeometryOverride(item)) {
-        populateStyleLayoutValues(item, ldata, ldata->mag(), ldata->intrinsicMag());
-    } else {
-        ldata->endPointThickness.set_value(Parenthesis::PARENTHESIS_END_WIDTH);
-        if (!muse::RealIsEqual(ldata->height, ldata->baseHeight)) {
-            ldata->midPointThickness.set_value(ldata->height / 60.0 * ldata->mag());
-        }
-    }
-}
-
 void ParenthesisLayout::populateStyleLayoutValues(Parenthesis* item, Parenthesis::LayoutData* ldata, double mag, double intrinsicMag)
 {
     const double spatium = item->spatium();
     if (item->parenthesisStyle() == ParenthesisStyle::BRACKET) {
-        const double lineWidth = std::max(Parenthesis::MIN_LINE_WIDTH.val(), item->bracketLineWidth().val());
-        ldata->midPointThickness.set_value(lineWidth * spatium * intrinsicMag);
+        const BracketMetrics metrics = computeBracketMetrics(item, ldata->height, spatium * intrinsicMag);
+        ldata->midPointThickness.set_value(metrics.lineWidth);
         ldata->endPointThickness.set_value(0.0);
         return;
     }
@@ -1213,44 +1018,151 @@ void ParenthesisLayout::populateStyleLayoutValues(Parenthesis* item, Parenthesis
     ldata->hasShoulderWidth = true;
 }
 
-double ParenthesisLayout::computeMidPointThickness(const Parenthesis* item, double height, double intrinsicMag, double exponent)
+void ParenthesisLayout::createBracketPathAndShape(Parenthesis* item, Parenthesis::LayoutData* ldata)
 {
-    const double sp = item->spatium();
-    const double sp0 = item->defaultSpatium();
+    const double spatium = item->spatium();
+    const bool leftBracket = item->direction() == DirectionH::LEFT;
+    const double startY = ldata->startY;
+    const double height = ldata->height;
+    const double xPos = ldata->pos().x();
+    const double intrinsicMag = ldata->intrinsicMag();
 
-    IF_ASSERT_FAILED(sp > 0.0 && sp0 > 0.0) {
-        LOGE() << "spatium or default spatium is 0";
-        return 0.0;
+    if (!std::isfinite(height) || height <= 0.0) {
+        LOGE() << "Error: bracket height is invalid";
+        return;
     }
 
-    if (height <= 0.0) {
-        return 0.0;
+    const BracketMetrics metrics = computeBracketMetrics(item, height, spatium * intrinsicMag);
+    const double lineWidth = metrics.lineWidth;
+    const double hookLen = metrics.hookLen;
+    ldata->midPointThickness.set_value(lineWidth);
+
+    if (muse::RealIsNull(lineWidth)) {
+        ldata->path = PainterPath();
+        ldata->setShape(Shape());
+        item->setPos(PointF(xPos, startY));
+        return;
     }
 
-    const double exponentComplement = 1.0 - exponent;
-    const double normalizedHeight = height / sp;
+    // Place inner hook tips at x = 0 so local coordinates match round parentheses
+    PainterPath path;
+    appendBracketPath(path, /*xTip*/ 0.0, height, lineWidth, hookLen, leftBracket);
+    ldata->path = path;
 
-    // Scale factor that keeps the normalized formula compatible with the
-    // original formula at the default spatium.
-    const double scaleNormalization = sp / std::pow(sp0, exponentComplement);
-    return std::pow(normalizedHeight, exponent) * scaleNormalization * intrinsicMag;
+    const double direction = leftBracket ? -1.0 : 1.0;
+    const double outerX = direction * hookLen;
+    const double innerX = direction * (hookLen - lineWidth);
+    const double tipX = 0.0;
+
+    // Use three rectangles so enclosed symbols can extend into the bracket cutout
+    Shape shape(Shape::Type::Composite);
+    shape.add(RectF(PointF(outerX, 0.0), PointF(innerX, height)).normalized(), item);
+    shape.add(RectF(PointF(outerX, 0.0), PointF(tipX, lineWidth)).normalized(), item);
+    shape.add(RectF(PointF(outerX, height - lineWidth), PointF(tipX, height)).normalized(), item);
+    ldata->setShape(shape);
+
+    item->setPos(PointF(xPos, startY));
 }
 
-double ParenthesisLayout::computeIntrinsicMag(const EngravingItem* parent)
+void ParenthesisLayout::layoutParentheses(Parenthesis* leftParen, Parenthesis* rightParen, Shape& dummyItemShape, bool itemAddToSkyline,
+                                          const LayoutContext& ctx)
 {
-    if (!parent) {
-        return 1.0;
-    }
-    if (parent->isChordRest()) {
-        return toChordRest(parent)->intrinsicMag();
+    UNUSED(ctx);
+    if (!leftParen && !rightParen) {
+        return;
     }
 
-    const Staff* staff = parent->staff();
-    const double staffMag = staff ? staff->staffMag(parent) : 1.0;
-    if (muse::RealIsNull(staffMag)) {
-        return 1.0;
+    if (!leftParen || !rightParen) {
+        // 1 parenthesis
+        Parenthesis* paren = leftParen ? leftParen : rightParen;
+        Parenthesis::LayoutData* ldata = paren->mutldata();
+        const bool leftBracket = paren->direction() == DirectionH::LEFT;
+        if (itemAddToSkyline) {
+            if (!leftBracket) {
+                // Space against existing item shape
+                if (const std::optional<double> minDist
+                        = validMinHorizontalDistance(dummyItemShape, paren->shape().translated(ldata->pos()), paren->spatium())) {
+                    ldata->moveX(*minDist);
+                }
+            } else {
+                // Space following item shape against this
+                if (const std::optional<double> minDist
+                        = validMinHorizontalDistance(paren->shape().translated(ldata->pos()), dummyItemShape, paren->spatium())) {
+                    ldata->moveX(-*minDist);
+                }
+            }
+        }
+
+        return;
     }
-    return parent->mag() / staffMag;
+
+    // 2 parentheses
+    assert(leftParen && rightParen);
+
+    if (!itemAddToSkyline) {
+        return;
+    }
+
+    Parenthesis::LayoutData* leftLdata = leftParen->mutldata();
+    Parenthesis::LayoutData* rightLdata = rightParen->mutldata();
+
+    const double itemLeftX = dummyItemShape.bbox().x();
+    const double parentWidth = dummyItemShape.bbox().width();
+    const double itemRightX = itemLeftX + parentWidth;
+
+    if (const std::optional<double> leftParenPadding
+            = validMinHorizontalDistance(leftParen->shape().translated(leftLdata->pos()), dummyItemShape, leftParen->spatium())) {
+        leftLdata->moveX(-*leftParenPadding);
+    }
+
+    const Shape leftShape = leftParen->shape().translated(leftLdata->pos() + leftParen->staffOffset());
+    const Shape rightShape = rightParen->shape().translated(rightLdata->pos());
+    const std::optional<double> rightAgainstItem = validMinHorizontalDistance(dummyItemShape, rightShape, rightParen->spatium());
+    const std::optional<double> rightAgainstLeft = validMinHorizontalDistance(leftShape, rightShape, rightParen->spatium());
+
+    const double baseRight = rightAgainstItem.value_or(0.0);
+    const double rightParenPadding = rightAgainstLeft.has_value()
+                                     ? std::max(baseRight, *rightAgainstLeft)
+                                     : baseRight;
+    rightLdata->moveX(rightParenPadding);
+
+    const bool hasBracket = leftParen->parenthesisStyle() == ParenthesisStyle::BRACKET
+                            || rightParen->parenthesisStyle() == ParenthesisStyle::BRACKET;
+    if (hasBracket) {
+        // Split hook clearance evenly across both brackets to keep narrow symbol centered
+        if (rightAgainstLeft.has_value() && *rightAgainstLeft > baseRight) {
+            const double shift = 0.5 * (*rightAgainstLeft - baseRight);
+            leftLdata->moveX(-shift);
+            rightLdata->moveX(-shift);
+        }
+        return;
+    }
+
+    if (!rightAgainstLeft.has_value()) {
+        return;
+    }
+
+    // If the right parenthesis has been padded against the left parenthesis, this means the parenthesis -> parenthesis padding distance
+    // is larger than the width of the item the parentheses surrounds. In this case, the result is visually unbalanced.  Move both parens
+    // to the left (relative to the segment) in order to centre the item: (b  ) -> ( b )
+    const double itemWidth = parentWidth;
+    double parenPadding = computeInternalParenthesisPadding(leftParen, rightParen);
+
+    if (itemWidth >= parenPadding) {
+        return;
+    }
+
+    // Move parentheses to place item in the middle
+    const double leftParenX = leftLdata->pos().x() + leftParen->ldata()->bbox().x() + leftParen->ldata()->midPointThickness;
+    const double rightParenX = rightLdata->pos().x() + rightParen->ldata()->bbox().x() + rightParen->width()
+                               - rightParen->ldata()->midPointThickness;
+
+    const double leftParenToItem = itemLeftX - leftParenX;
+    const double itemToRightParen = rightParenX - itemRightX;
+    const double parenToItemDist = (leftParenToItem + itemToRightParen) / 2;
+
+    leftLdata->moveX(-(parenToItemDist - leftParenToItem));
+    rightLdata->moveX(-(itemToRightParen - parenToItemDist));
 }
 
 Shape ParenthesisLayout::getParentShape(const EngravingItem* parent)
@@ -1317,4 +1229,79 @@ Shape ParenthesisLayout::getNoteShape(const Note* note, Parenthesis* paren)
     });
 
     return noteShape;
+}
+
+bool ParenthesisLayout::isInternalParenPadding(const EngravingItem* item1, const EngravingItem* item2)
+{
+    const Chord* chord1 = toChord(item1->findAncestor(ElementType::CHORD));
+    const Chord* chord2 = toChord(item2->findAncestor(ElementType::CHORD));
+    const EngravingObject* parent1 = item1->ownershipParent();
+    const EngravingObject* parent2 = item2->ownershipParent();
+
+    bool internalPadding = (item1->isParenthesis() && parent1 == item2)
+                           || (item2->isParenthesis() && parent2 == item1)
+                           || parent1 == parent2
+                           || (chord1 && chord2 && chord1 == chord2);
+
+    return internalPadding;
+}
+
+double ParenthesisLayout::computeExternalParenthesisPadding(const EngravingItem* item1, const EngravingItem* item2)
+{
+    const Parenthesis* paren = item1->isParenthesis() ? toParenthesis(item1) : toParenthesis(item2);
+    const EngravingItem* paddingTarget = paren ? paren->targetItem() : nullptr;
+    if (!paddingTarget || !paddingTarget->score()) {
+        return 0.0;
+    }
+
+    ElementType type1 = item1->type();
+    ElementType type2 = item2->type();
+
+    const ParenPaddingTable& paddingTable = paddingTarget->score()->paddingTables().parenthesisPaddingTableFor(paddingTarget);
+
+    double padding = paddingTable.padding(type1, type2);
+
+    double scaling = (item1->mag() + item2->mag()) / 2;
+    padding *= scaling;
+    return padding;
+}
+
+double ParenthesisLayout::computeMidPointThickness(const Parenthesis* item, double height, double intrinsicMag, double exponent)
+{
+    const double sp = item->spatium();
+    const double sp0 = item->defaultSpatium();
+
+    IF_ASSERT_FAILED(sp > 0.0 && sp0 > 0.0) {
+        LOGE() << "spatium or default spatium is 0";
+        return 0.0;
+    }
+
+    if (height <= 0.0) {
+        return 0.0;
+    }
+
+    const double exponentComplement = 1.0 - exponent;
+    const double normalizedHeight = height / sp;
+
+    // Scale factor that keeps the normalized formula compatible with the
+    // original formula at the default spatium.
+    const double scaleNormalization = sp / std::pow(sp0, exponentComplement);
+    return std::pow(normalizedHeight, exponent) * scaleNormalization * intrinsicMag;
+}
+
+double ParenthesisLayout::computeIntrinsicMag(const EngravingItem* parent)
+{
+    if (!parent) {
+        return 1.0;
+    }
+    if (parent->isChordRest()) {
+        return toChordRest(parent)->intrinsicMag();
+    }
+
+    const Staff* staff = parent->staff();
+    const double staffMag = staff ? staff->staffMag(parent) : 1.0;
+    if (muse::RealIsNull(staffMag)) {
+        return 1.0;
+    }
+    return parent->mag() / staffMag;
 }

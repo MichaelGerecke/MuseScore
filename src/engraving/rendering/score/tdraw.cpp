@@ -2587,9 +2587,7 @@ void TDraw::draw(const Parenthesis* item, muse::draw::Painter* painter, const Pa
     }
 
     const Color penColor = item->curColor(opt);
-    const bool isPalettePrototype = item->score() && item->score()->isPaletteScore()
-                                    && (!parent || parent->type() == ElementType::DUMMY);
-    if (isPalettePrototype && ldata->paletteGhostSymId != SymId::noSym) {
+    if (ldata->paletteGhostSymId != SymId::noSym) {
         static constexpr double PALETTE_GHOST_ALPHA = 0.32;
         Color ghostColor = penColor;
         ghostColor.setAlpha(static_cast<int>(ghostColor.alpha() * PALETTE_GHOST_ALPHA + 0.5));

@@ -176,8 +176,7 @@ bool Autoplace::itemsShouldIgnoreEachOther(const EngravingItem* itemToAutoplace,
     }
 
     if (itemInSkyline->isParenthesis() && skylineItemOwner) {
-        if (const ParenthesisGroup* group = skylineItemOwner->findParenthesisGroup(toParenthesis(itemInSkyline));
-            group && !group->empty()) {
+        if (const ParenthesisGroup* group = toParenthesis(itemInSkyline)->enclosingGroup(); group && !group->empty()) {
             if (group->contains(itemToAutoplace)) {
                 return true;
             }
